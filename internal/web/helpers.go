@@ -1,0 +1,139 @@
+package web
+
+import (
+	"encoding/base64"
+	"fmt"
+	"html/template"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sil3ntcor3/rulewarden/internal/diff"
+	"github.com/sil3ntcor3/rulewarden/internal/rules"
+)
+
+func flashEncode(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+func flashDecode(s string) string {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || !utf8.Valid(b) || len(b) > 500 {
+		return ""
+	}
+	return string(b)
+}
+
+var funcs = template.FuncMap{
+	"abbr":       abbr,
+	"ago":        ago,
+	"ts":         func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
+	"add":        func(a, b int) int { return a + b },
+	"join":       strings.Join,
+	"lower":      strings.ToLower,
+	"upper":      strings.ToUpper,
+	"hasPrefix":  strings.HasPrefix,
+	"trimPrefix": strings.TrimPrefix,
+	"rule":       rules.RenderRule,
+	"line":       func(chain string, r *rules.Rule) string { return "-A " + chain + " " + rules.RenderRule(r) },
+	"contains": func(list []string, s string) bool {
+		for _, x := range list {
+			if x == s {
+				return true
+			}
+		}
+		return false
+	},
+	"dataPNG": func(b []byte) template.URL {
+		// Only ever called with PNG bytes produced by the server (TOTP QR code).
+		return template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(b)) //nolint:gosec // base64 of server-generated PNG bytes
+	},
+	"verdictClass": func(v string) string {
+		switch v {
+		case "ACCEPT", "DROP", "REJECT", "UNKNOWN", "RETURN", "LOG":
+			return "v-" + v
+		}
+		return "v-jump"
+	},
+	"counts": func(c diff.Chain) string {
+		a, r, m, mv := c.Counts()
+		var parts []string
+		for _, p := range []struct {
+			n    int
+			word string
+		}{{a, "added"}, {r, "removed"}, {m, "modified"}, {mv, "moved"}} {
+			if p.n > 0 {
+				parts = append(parts, strconv.Itoa(p.n)+" "+p.word)
+			}
+		}
+		return strings.Join(parts, ", ")
+	},
+	"seconds": func(d time.Duration) int { return int(d / time.Second) },
+	"list":    func(v ...string) []string { return v },
+	"dict": func(kv ...any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			if k, ok := kv[i].(string); ok {
+				m[k] = kv[i+1]
+			}
+		}
+		return m
+	},
+}
+
+// abbr formats counters: 12.4k, 3.1M.
+func abbr(n uint64) string {
+	switch {
+	case n >= 1_000_000_000:
+		return fmt.Sprintf("%.1fG", float64(n)/1e9)
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	case n >= 10_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1e3)
+	}
+	return strconv.FormatUint(n, 10)
+}
+
+func ago(t time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
+}
+
+func formInt(r *http.Request, key string, def int) int {
+	v := strings.TrimSpace(r.PostFormValue(key))
+	if v == "" {
+		v = strings.TrimSpace(r.URL.Query().Get(key))
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+func pathInt(r *http.Request, key string) (int, bool) {
+	n, err := strconv.Atoi(r.PathValue(key))
+	return n, err == nil
+}
+
+var knownTables = []string{"filter", "nat", "mangle", "raw"}
+
+func validTable(t string) bool {
+	for _, k := range knownTables {
+		if k == t {
+			return true
+		}
+	}
+	return false
+}

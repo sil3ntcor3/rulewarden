@@ -1,0 +1,11 @@
+{{define "content"}}
+<h1>Sign in to rulewarden</h1>
+{{with .Data.Error}}<div class="errors" role="alert">{{.}}</div>{{end}}
+<form method="post" action="/login">
+  <label for="username">Username</label>
+  <input id="username" name="username" required autocomplete="username" value="{{.Data.Username}}" autofocus>
+  <label for="password">Password</label>
+  <input id="password" type="password" name="password" required autocomplete="current-password">
+  <div class="actions"><button class="primary" type="submit">Sign in</button></div>
+</form>
+{{end}}

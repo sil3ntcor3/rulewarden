@@ -1,0 +1,85 @@
+{{define "content"}}
+{{with .Data}}
+<nav class="tabs" aria-label="Tables">
+  {{range .Tables}}<a href="/ruleset/{{.}}" {{if eq . $.Data.Table}}aria-current="page"{{end}}>{{.}}</a>{{end}}
+  {{if .Native}}<a href="/ruleset/nft">nftables (read-only)</a>{{end}}
+</nav>
+<div class="cols">
+  <aside class="chainlist" aria-label="Chains in {{.Table}}">
+    {{range .Groups}}
+      <h3>{{.Title}}{{if .Owner}} {{if .Locked}}🔒{{else}}🔓{{end}}{{end}}</h3>
+      {{range .Chains}}<a href="/ruleset/{{$.Data.Table}}/{{.Name}}" {{if eq .Name $.Data.Chain}}aria-current="page"{{end}}><span>{{.Name}}</span><span class="muted">{{len .Rules}}</span></a>{{end}}
+    {{end}}
+    {{if $.Can "operator"}}
+    <form method="post" action="/ruleset/{{.Table}}/chains" class="edit-only">
+      <label for="newchain">New chain</label>
+      <input id="newchain" name="name" maxlength="28" placeholder="RW-WEB" required pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]*">
+      <div class="actions"><button type="submit">Create in draft</button></div>
+    </form>
+    {{end}}
+  </aside>
+  <section aria-labelledby="chain-h">
+    <h1 id="chain-h">{{.Table}} / {{.Chain}} {{template "owner" .Owner}}
+      {{if .IsNew}}<span class="tag">new in draft</span>{{end}}{{if .IsDeleted}}<span class="tag">deleted in draft</span>{{end}}{{if .Changed}}<span class="tag">changed in draft</span>{{end}}</h1>
+    {{if .Locked}}<div class="notice warn">🔒 Owned by {{.Owner.Name}}: read-only until an admin unlocks {{.Owner.Name}}'s rules in Settings → Protection. <details><summary>Why?</summary>{{.Owner.Name}} manages these rules itself and rewrites them (for Docker: when containers or the daemon restart). Editing them can break {{.Owner.Name}}, and your edits would not survive its next update.</details></div>
+    {{else if eq .Owner.Kind "tool"}}<div class="notice warn">🔓 {{.Owner.Name}}'s rules are unlocked. Changes here are <strong>runtime only</strong>: {{.Owner.Name}} may overwrite them and they are not restored at boot.</div>{{end}}
+    {{if not ($.Can "operator")}}<p class="muted">Read-only (viewer).</p>{{end}}
+    <p class="small-screen-note notice">Use a larger screen for editing.</p>
+    {{range .Issues}}<div class="errors" role="alert">{{.Path}}: {{.Msg}}</div>{{end}}
+    <div class="actions">
+      {{if .CanEdit}}<a class="btn primary edit-only" href="/ruleset/{{.Table}}/{{.Chain}}/rules/new">+ Add rule</a>{{end}}
+      <a class="btn" href="?counters={{if .Counters}}0{{else}}1{{end}}">{{if .Counters}}Hide{{else}}Show{{end}} counters</a>
+      <label class="inline"><span class="sr-only">Filter rows</span><input type="search" id="row-filter" placeholder="Filter rows" aria-controls="rules-table"></label>
+      {{if .Policy}}{{if $.Can "operator"}}{{if not .Locked}}
+      <form method="post" action="/ruleset/{{.Table}}/{{.Chain}}/policy" class="edit-only" data-confirm-if="DROP" data-confirm="Set the policy to DROP? Traffic no rule accepts will be dropped. Lockout analysis runs on the draft page before anything is applied.">
+        <label class="inline" for="policy">Policy</label>
+        <select id="policy" name="policy">{{range $p := (list "ACCEPT" "DROP")}}<option {{if eq $p $.Data.Policy}}selected{{end}}>{{$p}}</option>{{end}}</select>
+        <button type="submit">Set in draft</button>
+      </form>{{end}}{{end}}{{end}}
+      {{if .CanEdit}}{{if not .Live}}{{else}}{{if not .Live.Builtin}}
+      <form method="post" action="/ruleset/{{.Table}}/{{.Chain}}/delete" class="edit-only" data-confirm="Delete chain {{.Chain}} in your draft? Rules that jump to it must be removed too.">
+        <button type="submit" class="danger">Delete chain</button>
+      </form>{{end}}{{end}}{{end}}
+    </div>
+    <table id="rules-table">
+      <thead><tr><th scope="col"><span class="sr-only">Move</span></th><th scope="col">#</th><th scope="col">Proto</th><th scope="col">Source</th><th scope="col">Destination</th><th scope="col">Match</th><th scope="col">Target</th><th scope="col">Comment</th><th scope="col">Owner</th>{{if .Counters}}<th scope="col" class="num">Packets</th><th scope="col" class="num">Bytes</th>{{end}}<th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody {{if .CanEdit}}data-sortable="/ruleset/{{.Table}}/{{.Chain}}/rules"{{end}}>
+      {{range .Rows}}
+      <tr class="rule d-{{.Kind}}{{if .Locked}} locked{{end}}" {{if .Index}}data-index="{{.Index}}"{{end}} {{if .Editable}}data-movable="1"{{end}}>
+        <td>{{if .Editable}}<span class="handle" aria-hidden="true" title="Drag to reorder">⠿</span>{{else if .Locked}}<span aria-label="locked">🔒</span>{{end}}</td>
+        <td class="num">{{if .Index}}{{.Index}}{{else}}–{{end}}</td>
+        <td class="mono">{{.Sum.Proto}}</td>
+        <td class="mono spec">{{.Sum.Src}}</td>
+        <td class="mono spec">{{.Sum.Dst}}</td>
+        <td class="mono spec">{{.Sum.Match}}</td>
+        <td>{{if .Hook}}<a href="/ruleset/{{$.Data.Table}}/{{.Hook}}">→ {{.Hook}}</a> <span class="tag">hook</span>{{else}}<span class="pill {{verdictClass .Sum.Target}}">{{.Sum.Target}}</span>{{end}}</td>
+        <td>{{.Sum.Comment}}</td>
+        <td>{{template "owner" .Owner}}{{if .Runtime}} <span class="tag runtime">runtime only</span>{{end}}
+          {{if eq .Kind "added"}} <span class="tag">+ added</span>{{else if eq .Kind "modified"}} <span class="tag">~ modified</span>{{else if eq .Kind "moved"}} <span class="tag">↕ moved</span>{{else if eq .Kind "removed"}} <span class="tag">– deleted</span>{{end}}
+          {{if not .Rule.Modelled}} <span class="tag" title="Uses options rulewarden can't edit field by field">raw</span>{{end}}</td>
+        {{if $.Data.Counters}}<td class="num" title="{{.Rule.Counters.Packets}}">{{abbr .Rule.Counters.Packets}}</td><td class="num" title="{{.Rule.Counters.Bytes}}">{{abbr .Rule.Counters.Bytes}}</td>{{end}}
+        <td>
+          <details class="row-detail"><summary>⋯<span class="sr-only"> rule {{.Index}} details and actions</span></summary>
+            <pre>{{.Line}}</pre>
+            {{if .Editable}}
+            <div class="actions edit-only">
+              <a class="btn" href="/ruleset/{{$.Data.Table}}/{{$.Data.Chain}}/rules/{{.Index}}/edit">Edit</a>
+              <form method="post" action="/ruleset/{{$.Data.Table}}/{{$.Data.Chain}}/rules/{{.Index}}/move"><input type="hidden" name="dir" value="up"><button type="submit">Move up</button></form>
+              <form method="post" action="/ruleset/{{$.Data.Table}}/{{$.Data.Chain}}/rules/{{.Index}}/move"><input type="hidden" name="dir" value="down"><button type="submit">Move down</button></form>
+              <form method="post" action="/ruleset/{{$.Data.Table}}/{{$.Data.Chain}}/rules/{{.Index}}/delete" data-confirm="Delete rule {{.Index}} in your draft?"><button type="submit" class="danger">Delete</button></form>
+            </div>
+            {{else if .Locked}}<p class="muted">Locked: owned by {{.Owner.Name}}.{{if $.Can "admin"}} <a href="/admin/settings">Unlock {{.Owner.Name}}'s rules…</a>{{end}}</p>{{end}}
+          </details>
+        </td>
+      </tr>
+      {{else}}
+      <tr><td colspan="12" class="muted">No rules in {{.Chain}}.{{if .CanEdit}} <a href="/ruleset/{{.Table}}/{{.Chain}}/rules/new">Add rule</a>{{end}}</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{if .Policy}}<p class="policy-footer">If no rule matches: <span class="pill {{verdictClass .Policy}}">{{.Policy}}</span></p>
+    {{else}}<p class="policy-footer muted">If no rule matches, the packet returns to the chain that jumped here.</p>{{end}}
+  </section>
+</div>
+{{end}}
+{{end}}

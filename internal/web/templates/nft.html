@@ -1,0 +1,8 @@
+{{define "content"}}
+<h1>Native nftables tables (read-only)</h1>
+<p class="notice warn">⚠ These tables are not iptables and rulewarden does not manage or evaluate them. They filter independently: a drop in any of them overrides an accept in iptables.</p>
+{{range .Data.NativeTables}}
+<h2>{{.Family}} {{.Name}} <span class="badge">{{.Owner}}</span></h2>
+<pre>{{index $.Data.NativeText (print .Family " " .Name)}}</pre>
+{{else}}<p>No native nftables tables found.</p>{{end}}
+{{end}}

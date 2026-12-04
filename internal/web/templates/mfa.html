@@ -1,0 +1,20 @@
+{{define "content"}}
+<h1>Two-factor authentication</h1>
+{{with .Data.Error}}<div class="errors" role="alert">{{.}}</div>{{end}}
+<form method="post" action="/login/2fa">
+  <input type="hidden" name="kind" value="totp">
+  <label for="code">6-digit code from your authenticator app</label>
+  <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required autofocus>
+  <div class="actions"><button class="primary" type="submit">Verify</button></div>
+</form>
+<details>
+  <summary>Use a recovery code instead</summary>
+  <form method="post" action="/login/2fa">
+    <input type="hidden" name="kind" value="recovery">
+    <label for="rcode">Recovery code</label>
+    <input id="rcode" name="code" autocomplete="off" spellcheck="false" required>
+    <div class="actions"><button type="submit">Use recovery code</button></div>
+  </form>
+</details>
+<form method="post" action="/logout"><button type="submit" class="btn-link">Cancel and sign out</button></form>
+{{end}}

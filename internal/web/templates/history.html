@@ -1,0 +1,12 @@
+{{define "content"}}
+<h1>History</h1>
+<table>
+  <thead><tr><th scope="col">Version</th><th scope="col">Kind</th><th scope="col">Status</th><th scope="col">Author</th><th scope="col">When</th><th scope="col">Comment</th></tr></thead>
+  <tbody>
+  {{range .Data.Page.Items}}
+  <tr><td><a href="/history/{{.ID}}">v{{.ID}}</a></td><td>{{.Kind}}</td><td>{{.Status}}</td><td>{{if .AuthorName}}{{.AuthorName}}{{else}}system{{end}}</td><td title="{{ts .CreatedAt}}">{{ago .CreatedAt}}</td><td>{{.Comment}}{{with .OwnersTouched}} <span class="tag runtime">{{join . ", "}}</span>{{end}}</td></tr>
+  {{else}}<tr><td colspan="6" class="muted">No versions yet.</td></tr>{{end}}
+  </tbody>
+</table>
+<p class="muted">{{.Data.Page.Total}} version(s).</p>
+{{end}}

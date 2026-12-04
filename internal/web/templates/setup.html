@@ -1,0 +1,19 @@
+{{define "content"}}
+<h1>Welcome to rulewarden</h1>
+<p>Create the first admin account. You need the one-time <strong>setup token</strong> printed in the web container's log:</p>
+<pre>docker compose logs web | grep -i "setup token"</pre>
+{{with .Data.Fingerprint}}<div class="notice warn"><strong>Check the certificate.</strong> This server uses a self-signed certificate. Its SHA-256 fingerprint must match the one in the log:<br><code>{{.}}</code></div>{{end}}
+{{with .Data.Error}}<div class="errors" role="alert">{{.}}</div>{{end}}
+<form method="post" action="/setup" autocomplete="off">
+  <label for="token">Setup token</label>
+  <input id="token" name="token" required autocomplete="off" spellcheck="false">
+  <label for="username">Admin username</label>
+  <input id="username" name="username" required maxlength="64" value="{{.Data.Username}}" autocomplete="username">
+  <label for="password">Password</label>
+  <input id="password" type="password" name="password" required minlength="12" autocomplete="new-password" aria-describedby="pwhelp">
+  <p id="pwhelp" class="muted">At least 12 characters. A passphrase of several words is ideal. Common passwords are refused.</p>
+  <label for="password2">Repeat password</label>
+  <input id="password2" type="password" name="password2" required autocomplete="new-password">
+  <div class="actions"><button class="primary" type="submit">Create admin account</button></div>
+</form>
+{{end}}
