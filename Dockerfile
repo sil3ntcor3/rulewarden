@@ -43,7 +43,9 @@ LABEL org.opencontainers.image.title="rulewarden-executor" \
       org.opencontainers.image.description="Safe-by-default web UI for iptables (privileged executor)" \
       org.opencontainers.image.source="https://github.com/sil3ntcor3/rulewarden" \
       org.opencontainers.image.licenses="Apache-2.0"
+# upgrade picks up Debian security fixes released after the pinned base digest.
 RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends iptables nftables \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/rulewarden-executor /usr/local/bin/rulewarden-executor
