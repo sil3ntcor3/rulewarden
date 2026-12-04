@@ -1,0 +1,250 @@
+package rules
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// restoreTable accumulates one "*table ... COMMIT" section of an iptables-restore
+// --noflush payload. Declarations come first, then -F lines, then -A lines, so jumps to
+// chains declared in the same transaction resolve.
+type restoreTable struct {
+	name    string
+	decls   []string
+	flushes []string
+	appends []string
+	deletes []string // -X lines, emitted in a separate (phase 2) transaction
+}
+
+type restoreDoc struct {
+	tables []*restoreTable
+}
+
+func (d *restoreDoc) table(name string) *restoreTable {
+	for _, t := range d.tables {
+		if t.name == name {
+			return t
+		}
+	}
+	t := &restoreTable{name: name}
+	d.tables = append(d.tables, t)
+	return t
+}
+
+// declare emits ":NAME POLICY [0:0]" (policy "-" for user chains). For an existing user
+// chain this flushes it; for a built-in chain it only sets the policy.
+func (t *restoreTable) declare(name, policy string) {
+	t.decls = append(t.decls, fmt.Sprintf(":%s %s [0:0]", name, policy))
+}
+
+// fill emits the -A lines for c's rules.
+func (t *restoreTable) fill(c *Chain) {
+	for _, r := range c.Rules {
+		t.appends = append(t.appends, ruleLine(c.Name, r))
+	}
+}
+
+// replace emits the lines that make chain name hold exactly c.
+func (t *restoreTable) replace(c *Chain, builtin bool) {
+	if builtin {
+		t.declare(c.Name, c.Policy)
+		t.flushes = append(t.flushes, "-F "+c.Name)
+	} else {
+		t.declare(c.Name, "-")
+	}
+	t.fill(c)
+}
+
+func (d *restoreDoc) phase1() string {
+	var b strings.Builder
+	for _, t := range d.tables {
+		if len(t.decls)+len(t.flushes)+len(t.appends) == 0 {
+			continue
+		}
+		b.WriteString("*" + t.name + "\n")
+		for _, group := range [][]string{t.decls, t.flushes, t.appends} {
+			for _, l := range group {
+				b.WriteString(l + "\n")
+			}
+		}
+		b.WriteString("COMMIT\n")
+	}
+	return b.String()
+}
+
+func (d *restoreDoc) phase2() string {
+	var b strings.Builder
+	for _, t := range d.tables {
+		if len(t.deletes) == 0 {
+			continue
+		}
+		b.WriteString("*" + t.name + "\n")
+		for _, l := range t.deletes {
+			b.WriteString(l + "\n")
+		}
+		b.WriteString("COMMIT\n")
+	}
+	return b.String()
+}
+
+// checkPayload is the last line of defence: every line must be free of control
+// characters and must be a table header, chain declaration, -F/-A/-X line or COMMIT.
+func checkPayload(s string) error {
+	for _, l := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
+		if l == "" && s == "" {
+			return nil
+		}
+		for i := 0; i < len(l); i++ {
+			if isUnsafeByte(l[i]) {
+				return errors.New("payload line contains a control character")
+			}
+		}
+		switch {
+		case l == "COMMIT", strings.HasPrefix(l, "*"), strings.HasPrefix(l, ":"),
+			strings.HasPrefix(l, "-A "), strings.HasPrefix(l, "-F "), strings.HasPrefix(l, "-X "):
+		default:
+			return fmt.Errorf("unexpected payload line %q", truncate(l, 40))
+		}
+	}
+	return nil
+}
+
+// BuildRestore renders the iptables-restore --noflush payload that applies cs to base,
+// touching only the chains cs names. It validates first (ApplyChangeSet) and returns an
+// *IssuesError if anything is wrong.
+//
+// phase1 holds one "*table ... COMMIT" section per table with changes:
+//   - create or replace of a user chain: ":NAME - [0:0]" then its -A lines;
+//   - replace of a built-in chain: ":NAME POLICY [0:0]", "-F NAME", then its -A lines;
+//   - set-policy: ":NAME POLICY [0:0]" only;
+//   - delete: ":NAME - [0:0]", which flushes the chain.
+//
+// phase2 removes deleted chains with -X, once phase 1 has dropped every reference to
+// them; it is empty when nothing is deleted.
+func BuildRestore(base *Ruleset, cs ChangeSet) (phase1, phase2 string, err error) {
+	result, issues := ApplyChangeSet(base, cs)
+	if len(issues) > 0 {
+		return "", "", &IssuesError{Issues: issues}
+	}
+	var d restoreDoc
+	for _, ch := range cs.Changes {
+		t := d.table(ch.Table)
+		builtin := IsBuiltin(ch.Table, ch.Chain)
+		switch ch.Op {
+		case OpCreate, OpReplace:
+			t.replace(result.Lookup(ch.Table, ch.Chain), builtin)
+		case OpSetPolicy:
+			t.declare(ch.Chain, ch.Policy)
+		case OpDelete:
+			t.declare(ch.Chain, "-")
+			t.deletes = append(t.deletes, "-X "+ch.Chain)
+		}
+	}
+	phase1, phase2 = d.phase1(), d.phase2()
+	if err := checkPayload(phase1); err != nil {
+		return "", "", err
+	}
+	if err := checkPayload(phase2); err != nil {
+		return "", "", err
+	}
+	return phase1, phase2, nil
+}
+
+// BuildRollback renders the iptables-restore --noflush payload that puts every chain cs
+// touches back exactly as it is in base: replaced chains and policies are restored,
+// deleted chains are recreated with their base contents, and chains cs creates are
+// flushed. Remove those created chains afterwards with BuildRollbackPhase2.
+//
+// The rollback is built from base alone, so it can be prepared (and tested with
+// iptables-restore --test) before the apply.
+func BuildRollback(base *Ruleset, cs ChangeSet) (string, error) {
+	d, err := rollbackDoc(base, cs)
+	if err != nil {
+		return "", err
+	}
+	s := d.phase1()
+	if err := checkPayload(s); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+// BuildRollbackPhase2 renders the second rollback transaction: -X for every chain cs
+// creates. It is empty when cs creates nothing.
+func BuildRollbackPhase2(base *Ruleset, cs ChangeSet) (string, error) {
+	d, err := rollbackDoc(base, cs)
+	if err != nil {
+		return "", err
+	}
+	s := d.phase2()
+	if err := checkPayload(s); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+func rollbackDoc(base *Ruleset, cs ChangeSet) (*restoreDoc, error) {
+	if base == nil {
+		return nil, errors.New("base ruleset is missing")
+	}
+	var d restoreDoc
+	seen := map[string]bool{}
+	for _, ch := range cs.Changes {
+		key := ch.Table + "/" + ch.Chain
+		if _, ok := BuiltinChains[ch.Table]; !ok {
+			return nil, fmt.Errorf("%s: unknown table", key)
+		}
+		if chainNameProblem(ch.Chain) != "" && !IsBuiltin(ch.Table, ch.Chain) {
+			return nil, fmt.Errorf("%s: invalid chain name", key)
+		}
+		if seen[key] {
+			return nil, fmt.Errorf("%s: chain is changed more than once", key)
+		}
+		seen[key] = true
+		bc := base.Lookup(ch.Table, ch.Chain)
+		t := d.table(ch.Table)
+		builtin := IsBuiltin(ch.Table, ch.Chain)
+		switch ch.Op {
+		case OpCreate:
+			if bc != nil {
+				return nil, fmt.Errorf("%s: created chain already exists in base", key)
+			}
+			t.declare(ch.Chain, "-")
+			t.deletes = append(t.deletes, "-X "+ch.Chain)
+		case OpReplace, OpDelete:
+			if bc == nil {
+				return nil, fmt.Errorf("%s: chain does not exist in base", key)
+			}
+			if err := checkRollbackChain(ch.Table, bc); err != nil {
+				return nil, fmt.Errorf("%s: %w", key, err)
+			}
+			t.replace(bc, builtin)
+		case OpSetPolicy:
+			if bc == nil || !builtin {
+				return nil, fmt.Errorf("%s: no such built-in chain in base", key)
+			}
+			if err := checkRollbackChain(ch.Table, bc); err != nil {
+				return nil, fmt.Errorf("%s: %w", key, err)
+			}
+			t.declare(ch.Chain, bc.Policy)
+		default:
+			return nil, fmt.Errorf("%s: unknown operation %q", key, ch.Op)
+		}
+	}
+	return &d, nil
+}
+
+// checkRollbackChain applies the line-safety and placement checks to a base chain. Its
+// rules came from the live ruleset, so the strict schema is not applied.
+func checkRollbackChain(table string, c *Chain) error {
+	if IsBuiltin(table, c.Name) && c.Policy != "ACCEPT" && c.Policy != "DROP" {
+		return fmt.Errorf("invalid policy %q", c.Policy)
+	}
+	for i, r := range c.Rules {
+		if iss := validateRule(table, c.Name, r, false); len(iss) > 0 {
+			return fmt.Errorf("rule %d: %s", i+1, iss[0])
+		}
+	}
+	return nil
+}
