@@ -7,3 +7,6 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 WORKDIR /src
+# Non-root by default. scripts/dev.sh passes the caller's uid, or --user 0:0 (in a netns with
+# only NET_ADMIN/NET_RAW) for the integration tests.
+USER 65532:65532
