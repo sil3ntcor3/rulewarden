@@ -7,10 +7,11 @@ firewall without SSH-ing in and typing `iptables` commands by hand. Every change
 a staged draft, a rule-level diff, validation, an atomic apply and an automatic rollback
 timer, so a bad rule can't permanently lock you out.
 
-> **Status: design phase.** Nothing here is usable yet. See [`docs/`](docs/) for the design,
-> and the [CHANGELOG](CHANGELOG.md) for progress.
+> **Status: MVP, not released.** Working end to end, but not yet production-hardened and no
+> images are published. Try it only on a host you can reach from a console. See
+> [`docs/`](docs/) for the design and the [CHANGELOG](CHANGELOG.md) for progress.
 
-## Planned features
+## Features
 
 - Browse the filter, nat, mangle and raw tables, including chains, policies, counters and rule order.
 - Create, edit, delete and reorder rules in a staged draft, and review a diff before applying.
@@ -31,6 +32,37 @@ Managing the host firewall from a container requires host networking and `CAP_NE
 **Anyone who can apply rules in rulewarden effectively controls the host's network stack.**
 Expose the UI only to trusted networks, enable 2FA, and read [SECURITY.md](SECURITY.md) and
 the threat model in [`docs/`](docs/) before deploying.
+
+## Quick start (from source)
+
+You need Docker with Compose on an Ubuntu or Debian host.
+
+```bash
+git clone https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
+docker build --target executor -t sil3ntcor3/rulewarden-executor:dev .
+docker build --target web -t sil3ntcor3/rulewarden:dev .
+cp .env.example .env        # then set RULEWARDEN_SECRET_KEY (openssl rand -base64 32) and RULEWARDEN_LISTEN
+RULEWARDEN_VERSION=dev docker compose up -d
+docker compose logs web | grep setup_token
+```
+
+Open `https://<RULEWARDEN_LISTEN>/setup`, check the certificate fingerprint printed in the
+log, enter the setup token and create the first admin. Every apply rolls back automatically
+unless you confirm it. If you ever lose access, run
+`docker compose run --rm executor rollback-pending` from a console (see the
+[operations runbook](docs/operations-runbook.md)).
+
+Persistence across reboots is not in the MVP: applied rules last until the next reboot or
+until another tool rewrites them.
+
+## Development
+
+The host needs only Docker; Go runs in a dev container.
+
+```bash
+scripts/dev.sh make lint test   # gofmt, vet, golangci-lint, unit tests
+scripts/integration.sh          # kernel tests as root in a throwaway network namespace
+```
 
 ## Scope
 
