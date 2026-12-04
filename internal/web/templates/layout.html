@@ -21,6 +21,13 @@
   <a href="/apply">Review and confirm</a>
 </div>
 {{end}}
+{{if and .Drift .Authed}}
+<div class="banner banner-warn" role="status">
+  <strong>⚠ Rules changed outside rulewarden</strong>
+  <span>{{.Drift.Count}} change(s) since {{ago .Drift.Since}} differ from the last confirmed version.</span>
+  <a href="/drift">Review drift</a>
+</div>
+{{end}}
 {{if .ExecErr}}<div class="banner banner-error" role="alert">⛔ {{.ExecErr}} See the operations runbook.</div>{{end}}
 {{if and .Exec .Exec.ReadOnly}}<div class="banner banner-warn" role="alert">⚠ Read-only mode: {{.Exec.ReadOnlyReason}}</div>{{end}}
 {{if .Authed}}
@@ -41,6 +48,7 @@
   {{if .Can "operator"}}<a href="/draft" {{if eq .Nav "draft"}}aria-current="page"{{end}}>Draft &amp; apply</a>{{end}}
   <a href="/apply" {{if eq .Nav "apply"}}aria-current="page"{{end}}>Pending apply</a>
   <a href="/history" {{if eq .Nav "history" "version"}}aria-current="page"{{end}}>History</a>
+  <a href="/drift" {{if eq .Nav "drift"}}aria-current="page"{{end}}>Drift{{if .Drift}} <span class="badge warn">{{.Drift.Count}}</span>{{end}}</a>
   <a href="/coexistence" {{if eq .Nav "coexistence"}}aria-current="page"{{end}}>Coexistence</a>
   {{if .Can "admin"}}
   <a href="/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Audit log</a>

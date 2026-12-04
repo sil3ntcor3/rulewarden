@@ -162,15 +162,16 @@ type ownerState struct {
 }
 
 type settingsPage struct {
-	Owners       []ownerState
-	ForeignEdits bool
-	SteppedUp    bool
-	Backend      string
+	Owners        []ownerState
+	ForeignEdits  bool
+	SteppedUp     bool
+	Backend       string
+	DriftInterval int
 }
 
 func (s *Server) settingsView(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
-	p := settingsPage{SteppedUp: s.Auth.RecentlyReauthenticated(sc.Session, stepUpWindow)}
+	p := settingsPage{SteppedUp: s.Auth.RecentlyReauthenticated(sc.Session, stepUpWindow), DriftInterval: s.driftIntervalSeconds(r.Context())}
 	unl := s.unlockedOwners(r.Context())
 	present := map[string]bool{}
 	if ls, err := s.live(r.Context(), false); err == nil {

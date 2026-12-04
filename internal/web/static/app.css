@@ -154,6 +154,9 @@ details.row-detail summary { cursor: pointer; }
 /* Probe table */
 .probe-regressed { background: var(--diff-del-bg); font-weight: 700; }
 .risk-box { border: 2px solid var(--danger); border-radius: var(--radius); padding: .75rem 1rem; margin: 1rem 0; }
+.badge.warn { border-color: var(--warn); }
+.inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.inline-form input[type=number] { width: 6rem; }
 .caution-box { border: 2px solid var(--warn); border-radius: var(--radius); padding: .75rem 1rem; margin: 1rem 0; }
 .countdown { font-size: 2.2rem; font-variant-numeric: tabular-nums; font-weight: 700; }
 .recovery-codes { columns: 2; font-family: var(--mono); font-size: 1.05rem; }

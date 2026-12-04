@@ -45,6 +45,7 @@ const (
 	DriftDetected      Type = "drift.detected"
 	DriftAdopted       Type = "drift.adopted"
 	DriftDiscarded     Type = "drift.discarded"
+	DriftCleared       Type = "drift.cleared"
 	HookRepaired       Type = "hook.repaired"
 	ExecutorEvent      Type = "executor.event"
 	SetupCompleted     Type = "setup.completed"
@@ -56,7 +57,7 @@ var allTypes = []Type{
 	UserCreated, UserUpdated, UserDeleted, UserUnlocked,
 	SettingsChanged, ProtectionUnlocked, ProtectionLocked,
 	ApplyRequested, ApplyApplied, ApplyFailed, ApplyConfirmed, ApplyRolledBack,
-	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, HookRepaired,
+	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, DriftCleared, HookRepaired,
 	ExecutorEvent, SetupCompleted,
 }
 

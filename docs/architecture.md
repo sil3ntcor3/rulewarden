@@ -294,6 +294,31 @@ with the last confirmed version:
 | A tool reverted a rulewarden edit | Docker rebuilt `DOCKER` and dropped a rule you edited in v43 | Notice: "Docker overwrote your change from v43", with an option to re-apply it |
 | Native nft table changed | VPN client reconnected | Info only |
 
+How the comparison works (`internal/drift`):
+
+- Rules are compared by **owner, not by chain**. A built-in chain such as FORWARD holds both
+  unowned rules and Docker's jumps, and Docker's `DOCKER-USER` holds rulewarden's FORWARD hook.
+  Each chain is split into its rulewarden/unowned rules and its tool-owned rules, and each part
+  is diffed on canonical text, so counters and Docker's churn never raise the banner.
+- A hook counts as moved when the rules in front of it changed, even if the hook itself did
+  not: that is what a tool re-inserting its jumps looks like.
+- Rulewarden/unowned and hook drift is recorded as one open `drift_event` per chain and class
+  (`managed:filter/INPUT`, `hook:filter/DOCKER-USER`), with `drift.detected` in the audit log.
+  An open event is updated when its diff changes, and resolved as `adopted`, `discarded`
+  (a confirmed version made it go away) or `cleared` (it went away by itself).
+- Scans are skipped while an apply is pending, because live is then expected to differ.
+- **Adopt** checks a fingerprint of the drift the user reviewed, so it never records a
+  change the user has not seen.
+- **Discard** and history revert use the same restore: target's rulewarden/unowned rules,
+  with the tool's changes since target replayed onto them (the rollback three-way merge),
+  and a hook that was first in its chain put first again.
+- **Apply gate:** an apply is refused while a chain with unresolved drift would still differ
+  from the last confirmed version afterwards. Otherwise the new version's snapshot would record
+  changes nobody reviewed. A discard draft passes the gate by construction.
+
+Not yet implemented (later Phase 3 work): hook **auto-repair**, "a tool reverted a rulewarden
+edit" notices, native nft table changes, and checking the persistence file's hash.
+
 ### 5.4 Lockout analysis
 
 Before apply, web evaluates the **draft** and the **live** ruleset with a small packet

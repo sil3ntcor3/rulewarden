@@ -206,6 +206,12 @@ func TestApplies(t *testing.T) {
 	if err := s.InsertApply(ctx, Apply{ApplyID: "ap-x", VersionID: v.ID, RollbackSeconds: 5, Deadline: now}); err == nil {
 		t.Error("rollback_seconds below 15 accepted")
 	}
+	if got, err := s.ApplyForVersion(ctx, v.ID); err != nil || got.ApplyID != "ap-1" {
+		t.Errorf("ApplyForVersion = %+v, %v", got, err)
+	}
+	if _, err := s.ApplyForVersion(ctx, v3.ID+100); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ApplyForVersion(missing) = %v", err)
+	}
 	p, err := s.PendingApply(ctx)
 	if err != nil || p.ApplyID != "ap-1" || p.Outcome != OutcomePending || !p.RequestedAt.Equal(now) || p.RequestedBy != alice.ID {
 		t.Fatalf("PendingApply = %+v, %v", p, err)
@@ -434,6 +440,23 @@ func TestDriftEvents(t *testing.T) {
 	}
 	if _, err := s.GetDriftEvent(ctx, 999); !errors.Is(err, ErrNotFound) {
 		t.Errorf("GetDriftEvent(999) = %v", err)
+	}
+
+	// The diff of an open event can be updated; a resolved one can't.
+	if err := s.UpdateDriftDiff(ctx, d3.ID, "+ grown"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetDriftEvent(ctx, d3.ID); got.DiffText != "+ grown" {
+		t.Errorf("diff = %q", got.DiffText)
+	}
+	if err := s.ResolveDriftEvent(ctx, d3.ID, DriftCleared, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateDriftDiff(ctx, d3.ID, "x"); !errors.Is(err, ErrConflict) {
+		t.Errorf("update resolved = %v", err)
+	}
+	if err := s.UpdateDriftDiff(ctx, 999, "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("update missing = %v", err)
 	}
 }
 

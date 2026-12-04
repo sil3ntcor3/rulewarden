@@ -17,6 +17,7 @@ const (
 	DriftDiscarded DriftResolution = "discarded"
 	DriftRepaired  DriftResolution = "repaired"
 	DriftIgnored   DriftResolution = "ignored"
+	DriftCleared   DriftResolution = "cleared" // the live ruleset matched the last confirmed version again
 )
 
 // DriftEvent is a detected difference between the live ruleset and the last confirmed
@@ -109,7 +110,7 @@ func (s *Store) ListDriftEvents(ctx context.Context, f DriftFilter) ([]DriftEven
 // version it was recorded as (0 for none). It returns ErrConflict if the event is not open.
 func (s *Store) ResolveDriftEvent(ctx context.Context, id int64, resolution DriftResolution, by, versionID int64) error {
 	switch resolution {
-	case DriftAdopted, DriftDiscarded, DriftRepaired, DriftIgnored:
+	case DriftAdopted, DriftDiscarded, DriftRepaired, DriftIgnored, DriftCleared:
 	default:
 		return fmt.Errorf("%w: drift resolution %q", ErrInvalid, resolution)
 	}
@@ -125,4 +126,22 @@ func (s *Store) ResolveDriftEvent(ctx context.Context, id int64, resolution Drif
 			version_id = ? WHERE id = ?`, string(resolution), nullID(by), fmtTime(s.Now()), nullID(versionID), id)
 		return err
 	})
+}
+
+// UpdateDriftDiff replaces the diff of an open drift event (the drift grew or shrank between
+// scans). It returns ErrConflict if the event is no longer open.
+func (s *Store) UpdateDriftDiff(ctx context.Context, id int64, diff string) error {
+	res, err := s.w.ExecContext(ctx, `UPDATE drift_events SET diff_text = ? WHERE id = ? AND resolution = ?`, diff, id, string(DriftOpen))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		if _, err := s.GetDriftEvent(ctx, id); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: drift event %d is not open", ErrConflict, id)
+	}
+	return nil
 }

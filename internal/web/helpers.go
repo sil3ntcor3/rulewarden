@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sil3ntcor3/rulewarden/internal/diff"
+	"github.com/sil3ntcor3/rulewarden/internal/drift"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 )
 
@@ -30,6 +31,8 @@ var funcs = template.FuncMap{
 	"ts":         func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
 	"add":        func(a, b int) int { return a + b },
 	"join":       strings.Join,
+	"itemsSeen":  func(items []drift.Item, seen map[string]time.Time) itemsSeen { return itemsSeen{items, seen} },
+	"lines":      func(s string) []string { return strings.Split(strings.TrimRight(s, "\n"), "\n") },
 	"lower":      strings.ToLower,
 	"upper":      strings.ToUpper,
 	"hasPrefix":  strings.HasPrefix,

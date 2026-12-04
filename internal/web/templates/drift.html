@@ -1,0 +1,66 @@
+{{define "driftitem"}}<div class="diff" aria-label="{{.Table}}/{{.Chain}}">{{range lines .Text}}{{if hasPrefix . "+ "}}<div class="add">{{.}}</div>{{else if hasPrefix . "- "}}<div class="del">{{.}}</div>{{else if hasPrefix . "~ "}}<div class="mov">{{.}}</div>{{else}}<div><strong>{{trimPrefix . "# "}}</strong></div>{{end}}{{end}}</div>{{end}}
+{{define "driftitems"}}{{range .Items}}
+{{with index $.Seen .Scope}}<p class="muted">First seen {{ago .}}.</p>{{end}}
+{{template "driftitem" .}}
+{{end}}{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>Drift</h1>
+{{if not .Confirmed.ID}}
+<p>There is no confirmed version with a recorded ruleset yet, so there is nothing to compare with.</p>
+{{else}}
+<p>Live ruleset compared with the last confirmed version, <a href="/history/{{.Confirmed.ID}}">v{{.Confirmed.ID}}</a> ({{.Confirmed.Kind}}, {{ago .Confirmed.CreatedAt}}). <span class="muted">Lines marked + are live but not in v{{.Confirmed.ID}}; − are in v{{.Confirmed.ID}} but gone; ~ moved.</span></p>
+{{if .Pending}}<p class="notice warn">⏱ An apply is pending. Until it is confirmed or rolled back, differences are expected and drift isn't recorded.</p>{{end}}
+
+{{if or .Managed .Hooks}}
+{{if .Managed}}
+<h2>Changed outside rulewarden</h2>
+<p>Rules in rulewarden's chains or in unowned chains were added, removed or changed by something else, for example <code>iptables</code> run by hand.</p>
+{{template "driftitems" (itemsSeen .Managed .FirstSeen)}}
+{{end}}
+{{if .Hooks}}
+<h2>rulewarden hooks</h2>
+<p>A jump into a rulewarden chain is missing, new, or has other rules in front of it now (for example after a Docker restart). Until it is fixed, rulewarden's rules in that chain may not run first, or at all.</p>
+{{template "driftitems" (itemsSeen .Hooks .FirstSeen)}}
+{{end}}
+{{if $.Can "operator"}}
+<h2>Resolve</h2>
+<div class="cards">
+<form method="post" action="/drift/adopt" class="card">
+  <h3>Adopt</h3>
+  <p>Record the live ruleset as a new confirmed version. Nothing is applied to the kernel.</p>
+  <input type="hidden" name="fp" value="{{.Fingerprint}}">
+  <label for="dc">Why is this change wanted?</label>
+  <input id="dc" name="comment" maxlength="500" required>
+  <div class="actions"><button type="submit" {{if .Pending}}disabled{{end}}>Adopt as a new version</button></div>
+</form>
+<form method="post" action="/drift/discard" class="card">
+  <h3>Discard</h3>
+  <p>Prepare a draft that restores v{{.Confirmed.ID}} for these chains. Tool-owned rules stay as they are. You review and apply it like any other draft, with a rollback timer.</p>
+  {{if .HasDraft}}<label class="inline"><input type="checkbox" name="replace" value="1"> Replace my current draft</label>{{end}}
+  <div class="actions"><button type="submit" class="danger">Prepare discard draft</button></div>
+</form>
+</div>
+{{end}}
+{{else}}
+<p class="ok">✓ rulewarden's and unowned chains match v{{.Confirmed.ID}}.</p>
+{{end}}
+
+<details{{if and .Tool (not .Managed) (not .Hooks)}} open{{end}}>
+  <summary>Tool-owned changes ({{len .Tool}})</summary>
+  <p class="muted">Docker, ufw and other tools rewrite their own rules all the time, for example when a container starts. This is informational; nothing needs doing.</p>
+  {{range .Tool}}<p><strong>{{if .Owner}}{{.Owner}}{{else}}tool{{end}}</strong></p>{{template "driftitem" .}}{{end}}
+</details>
+{{end}}
+
+{{if .Resolved}}
+<h2>Recently resolved</h2>
+<table>
+  <thead><tr><th scope="col">Detected</th><th scope="col">Where</th><th scope="col">Resolution</th><th scope="col">When</th></tr></thead>
+  <tbody>
+  {{range .Resolved}}<tr><td>{{ts .DetectedAt}}</td><td class="mono">{{.Scope}}</td><td>{{.Resolution}}{{if .VersionID}} → <a href="/history/{{.VersionID}}">v{{.VersionID}}</a>{{end}}</td><td>{{if not .ResolvedAt.IsZero}}{{ago .ResolvedAt}}{{end}}</td></tr>{{end}}
+  </tbody>
+</table>
+{{end}}
+{{end}}
+{{end}}

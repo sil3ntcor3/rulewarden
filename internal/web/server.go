@@ -185,6 +185,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /history/{id}", s.minRole(v, s.historyView))
 	mux.HandleFunc("POST /history/{id}/revert", s.minRole(o, s.historyRevert))
 	mux.HandleFunc("GET /coexistence", s.minRole(v, s.coexistence))
+	mux.HandleFunc("GET /drift", s.minRole(v, s.driftView))
+	mux.HandleFunc("POST /drift/adopt", s.minRole(o, s.driftAdopt))
+	mux.HandleFunc("POST /drift/discard", s.minRole(o, s.driftDiscard))
 
 	mux.HandleFunc("GET /audit", s.minRole(a, s.auditList))
 	mux.HandleFunc("GET /audit/export", s.minRole(a, s.auditExport))
@@ -193,6 +196,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/users/{id}/{action}", s.minRole(a, s.userAction))
 	mux.HandleFunc("GET /admin/settings", s.minRole(a, s.settingsView))
 	mux.HandleFunc("POST /admin/settings/protection", s.minRole(a, s.protectionSet))
+	mux.HandleFunc("POST /admin/settings/drift", s.minRole(a, s.driftSettingSet))
 	mux.HandleFunc("POST /admin/reauth", s.minRole(a, s.reauth))
 
 	mux.HandleFunc("GET /account", s.minRole(v, s.accountView))
@@ -298,6 +302,7 @@ type pageData struct {
 	Exec     *executor.Status
 	ExecErr  string
 	Pending  *pendingView
+	Drift    *driftBanner
 	Flash    string
 	FlashErr string
 	ReqID    string
@@ -336,6 +341,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, page
 			pd.Exec = st
 			pd.Pending = s.pendingFromStatus(r.Context(), st)
 		}
+		pd.Drift = s.openDriftBanner(r.Context())
 	}
 	var buf strings.Builder
 	if err := t.ExecuteTemplate(&buf, "layout.html", pd); err != nil {
