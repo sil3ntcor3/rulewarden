@@ -40,8 +40,10 @@ anything in the apply, rollback, ownership or executor code.
 
 1. Discover read-only first. Get explicit approval before the first state-changing command.
 2. Before each live-ruleset change: `sudo iptables-save > ~/fw-baseline-<ts>.rules`, then arm a
-   dead-man switch: `sudo systemd-run --on-active=5min --unit=rw-deadman-<ts> /bin/sh -c '/usr/sbin/iptables-restore < /home/<user>/fw-baseline-<ts>.rules'`.
-   Cancel it (`systemctl stop rw-deadman-<ts>.timer`) only after confirming SSH still works.
+   dead-man switch: `sudo systemd-run --on-active=5min --timer-property=AccuracySec=1s --unit=rw-deadman-<ts> /bin/sh -c '/usr/sbin/iptables-restore < /home/<user>/fw-baseline-<ts>.rules'`.
+   Arm it only when the maintainer is ready to click Apply (drafting changes nothing live):
+   a 5-minute window does not survive a slow round trip. Cancel it
+   (`systemctl stop rw-deadman-<ts>.timer`) only after confirming SSH still works.
 3. Never block 22/tcp or the admin workstation's source IP. Never touch the real host's Docker or ufw chains: the product's tool-owned editing is tested only in network namespaces with fixtures.
 4. At the end of the session, diff the live ruleset against the baseline and show the result to
    the maintainer.
