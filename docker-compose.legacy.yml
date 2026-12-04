@@ -1,0 +1,15 @@
+# Override for hosts on the iptables-legacy backend. The legacy tools need NET_RAW and share
+# the xtables lock with the host's iptables. The lock file must already exist on the host
+# (create it with: sudo touch /run/xtables.lock), otherwise compose refuses to start rather
+# than creating a directory in its place.
+services:
+  executor:
+    cap_add: [NET_ADMIN, NET_RAW]
+    environment:
+      RULEWARDEN_BACKEND: legacy
+    volumes:
+      - type: bind
+        source: /run/xtables.lock
+        target: /run/xtables.lock
+        bind:
+          create_host_path: false

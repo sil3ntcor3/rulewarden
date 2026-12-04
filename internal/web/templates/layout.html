@@ -1,0 +1,60 @@
+{{define "layout.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true,"historyCacheSize":0}'>
+<title>{{.Title}} · rulewarden</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="data:,">
+<script src="/static/theme.js"></script>
+<script src="/static/vendor/htmx-2.0.11.min.js" defer></script>
+<script src="/static/vendor/sortable-1.15.7.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+{{if .Pending}}
+<div class="banner banner-pending" role="status">
+  <strong>⏱ Apply pending</strong>
+  <span>by {{.Pending.Actor}}{{if .Pending.VersionID}} (v{{.Pending.VersionID}}){{end}}. Rolls back automatically in <span class="countdown-inline" data-deadline="{{.Pending.Deadline.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.Pending.Remaining}} s</span> unless confirmed.</span>
+  <a href="/apply">Review and confirm</a>
+</div>
+{{end}}
+{{if .ExecErr}}<div class="banner banner-error" role="alert">⛔ {{.ExecErr}} See the operations runbook.</div>{{end}}
+{{if and .Exec .Exec.ReadOnly}}<div class="banner banner-warn" role="alert">⚠ Read-only mode: {{.Exec.ReadOnlyReason}}</div>{{end}}
+{{if .Authed}}
+<header class="topbar">
+  <a class="brand" href="/">rulewarden</a>
+  {{if .Cfg.HostLabel}}<span class="badge">host: {{.Cfg.HostLabel}}</span>{{end}}
+  {{if .Exec}}<span class="badge" title="iptables backend">{{if eq .Exec.Backend "nft"}}nf_tables{{else}}{{.Exec.Backend}}{{end}}</span>{{end}}
+  <span class="spacer"></span>
+  {{if .Can "operator"}}<a class="btn" href="/draft">Draft</a>{{end}}
+  <button type="button" class="btn" id="theme-toggle" aria-label="Toggle light or dark theme">◐</button>
+  <a href="/account">{{.S.User.Username}}</a> <span class="badge">{{.S.Role}}</span>
+  <form method="post" action="/logout"><button type="submit" class="btn-link">Sign out</button></form>
+</header>
+<div class="layout">
+<nav class="side" aria-label="Main">
+  <a href="/" {{if eq .Nav "dashboard"}}aria-current="page"{{end}}>Dashboard</a>
+  <a href="/ruleset/filter/INPUT" {{if eq .Nav "chain" "nft" "editor"}}aria-current="page"{{end}}>Ruleset</a>
+  {{if .Can "operator"}}<a href="/draft" {{if eq .Nav "draft"}}aria-current="page"{{end}}>Draft &amp; apply</a>{{end}}
+  <a href="/apply" {{if eq .Nav "apply"}}aria-current="page"{{end}}>Pending apply</a>
+  <a href="/history" {{if eq .Nav "history" "version"}}aria-current="page"{{end}}>History</a>
+  <a href="/coexistence" {{if eq .Nav "coexistence"}}aria-current="page"{{end}}>Coexistence</a>
+  {{if .Can "admin"}}
+  <a href="/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Audit log</a>
+  <a href="/admin/users" {{if eq .Nav "users"}}aria-current="page"{{end}}>Users</a>
+  <a href="/admin/settings" {{if eq .Nav "settings"}}aria-current="page"{{end}}>Settings</a>
+  {{end}}
+  <a href="/account" {{if eq .Nav "account" "password" "enroll"}}aria-current="page"{{end}}>Account</a>
+</nav>
+<main id="main">
+{{template "flash" .}}
+{{template "content" .}}
+</main>
+</div>
+{{else}}<main id="main" class="center-box">{{template "flash" .}}{{template "content" .}}</main>{{end}}
+</body>
+</html>
+{{end}}

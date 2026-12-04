@@ -1,0 +1,21 @@
+{{define "content"}}
+<h1>Audit log</h1>
+<form method="get" action="/audit" class="actions">
+  <label class="inline" for="cat">Category</label>
+  <select id="cat" name="category"><option value="">all</option>{{range (list "auth" "2fa" "user" "apply" "revert" "settings" "protection" "executor" "setup")}}<option {{if eq . $.Data.Category}}selected{{end}}>{{.}}</option>{{end}}</select>
+  <label class="inline" for="q">Search</label><input id="q" name="q" value="{{.Data.Text}}">
+  <button type="submit">Filter</button>
+  <a class="btn" href="/audit/export?category={{.Data.Category}}&amp;q={{.Data.Text}}">Export NDJSON</a>
+  <a class="btn" href="/audit?verify=1">Verify hash chain</a>
+</form>
+{{if .Data.Verified}}<p class="notice ok">✓ The hash chain is intact.</p>{{else if .Data.BrokenAt}}<p class="notice danger" role="alert">⛔ The hash chain is broken at event {{.Data.BrokenAt}}. The audit log may have been tampered with.</p>{{end}}
+<table>
+  <thead><tr><th scope="col">#</th><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">IP</th><th scope="col">Event</th><th scope="col">Target</th><th scope="col">Details</th></tr></thead>
+  <tbody>
+  {{range .Data.Page.Records}}
+  <tr><td>{{.ID}}</td><td>{{ts .TS}}</td><td>{{if .ActorName}}{{.ActorName}}{{else}}system{{end}}</td><td class="mono">{{.ActorIP}}</td><td>{{.Type}}</td><td>{{.Target}}</td><td class="mono">{{printf "%s" .Details}}</td></tr>
+  {{else}}<tr><td colspan="7" class="muted">No events.</td></tr>{{end}}
+  </tbody>
+</table>
+<p class="muted">{{.Data.Page.Total}} event(s).{{if gt .Data.Page.Total (add .Data.Offset 100)}} <a href="/audit?category={{.Data.Category}}&amp;q={{.Data.Text}}&amp;offset={{add .Data.Offset 100}}">Older</a>{{end}}</p>
+{{end}}

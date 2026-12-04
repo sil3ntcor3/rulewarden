@@ -1,0 +1,23 @@
+{{define "apply-status"}}
+<div id="apply-status" {{if .Data.Pending}}hx-get="/apply/status" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+{{with .Data.Pending}}
+  <p>Apply <code>{{.ApplyID}}</code> by {{.Actor}}{{if .VersionID}} (<a href="/history/{{.VersionID}}">v{{.VersionID}}</a>){{end}}.</p>
+  <p>Rolls back in <span class="countdown" data-deadline="{{.Deadline.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.Remaining}} s</span> unless confirmed.</p>
+  <p class="muted">If you can see this page, your connection to the host still works. If the new rules cut you off, do nothing: the executor rolls back at the deadline, even if this browser is closed.</p>
+  <div class="actions">
+    {{if .CanConfirm}}<form method="post" action="/apply/confirm"><input type="hidden" name="apply_id" value="{{.ApplyID}}"><button class="primary" type="submit" autofocus>Confirm: keep the change</button></form>{{end}}
+    {{if $.Can "operator"}}<form method="post" action="/apply/rollback"><input type="hidden" name="apply_id" value="{{.ApplyID}}"><button class="danger" type="submit">Roll back now</button></form>{{end}}
+  </div>
+{{else}}
+  {{with .Data.Version}}
+    <p>Latest apply: <a href="/history/{{.ID}}">v{{.ID}}</a> · <strong>{{.Status}}</strong>{{with .Comment}} · {{.}}{{end}}.</p>
+    {{if eq (print .Status) "rolled_back"}}<p class="notice warn">The change was rolled back. Your draft still holds it, so you can adjust and apply again.</p>{{end}}
+    {{if eq (print .Status) "failed"}}<p class="notice danger">The change failed and nothing was kept.</p>{{end}}
+  {{else}}<p>No apply is pending.</p>{{end}}
+{{end}}
+</div>
+{{end}}
+{{define "content"}}
+<h1>Apply</h1>
+{{template "apply-status" .}}
+{{end}}

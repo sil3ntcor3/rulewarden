@@ -1,0 +1,77 @@
+{{define "preview"}}<div id="preview" aria-live="polite">{{if .Errors}}<ul class="errors">{{range .Errors}}<li>{{if .Field}}<a href="#f-{{.Field}}">{{.Field}}</a>: {{end}}{{.Msg}}</li>{{end}}</ul>{{end}}{{if .Line}}<pre>-A {{.Chain}} {{.Line}}</pre>{{end}}</div>{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>{{$.Title}}</h1>
+<p><a href="/ruleset/{{.Table}}/{{.Chain}}">← Back to {{.Table}} / {{.Chain}}</a></p>
+{{if .Runtime}}<div class="notice warn">🔓 This chain belongs to another tool. The change is <span class="tag runtime">runtime only</span>: it may be overwritten and is not restored at boot.</div>{{end}}
+{{if .Errors}}<div class="errors" role="alert"><p><strong>Fix these problems:</strong></p><ul>{{range .Errors}}<li>{{if .Field}}<a href="#f-{{.Field}}">{{.Field}}</a>: {{end}}{{.Msg}}</li>{{end}}</ul></div>{{end}}
+<form method="post" action="/ruleset/{{.Table}}/{{.Chain}}/rules" id="rule-form"
+      hx-post="/ruleset/{{.Table}}/{{.Chain}}/rules/preview" hx-trigger="input changed delay:300ms, change" hx-target="#preview" hx-swap="outerHTML">
+  <input type="hidden" name="index" value="{{.Form.Index}}">
+  <fieldset>
+    <legend>Mode</legend>
+    <label class="inline"><input type="radio" name="mode" value="form" {{if eq .Form.Mode "form"}}checked{{end}}> Form</label>
+    <label class="inline"><input type="radio" name="mode" value="raw" {{if eq .Form.Mode "raw"}}checked{{end}}> Raw line (expert)</label>
+  </fieldset>
+  <fieldset>
+    <legend>Basics</legend>
+    <div class="grid2">
+      <div><label for="f-position">Position (1 = top, empty = bottom)</label>
+        <input id="f-position" name="position" type="number" min="1" max="{{add .ChainLen 1}}" value="{{if .Form.Position}}{{.Form.Position}}{{end}}"></div>
+      <div><label for="f-comment">Comment</label>
+        <input id="f-comment" name="comment" maxlength="255" value="{{.Form.Comment}}" pattern="[A-Za-z0-9 _.,:/@()+\-]*" aria-describedby="commenthelp">
+        <p id="commenthelp" class="muted">Letters, digits, space and _ . , : / @ ( ) + -</p></div>
+    </div>
+  </fieldset>
+  <div data-mode="raw" {{if ne .Form.Mode "raw"}}class="hidden"{{end}}>
+    <fieldset><legend>Raw rule</legend>
+      <label for="f-raw">Everything after <code>-A {{.Chain}}</code></label>
+      <textarea id="f-raw" name="raw" spellcheck="false">{{.Form.Raw}}</textarea>
+      <p class="muted">Parsed into the same model and validated with the same schema. Unsupported options are rejected.</p>
+    </fieldset>
+  </div>
+  <div data-mode="form" {{if eq .Form.Mode "raw"}}class="hidden"{{end}}>
+  <fieldset>
+    <legend>Match</legend>
+    <div class="grid2">
+      <div><label for="f-proto">Protocol</label>
+        <select id="f-proto" name="proto">{{range $p := (list "" "tcp" "udp" "icmp" "sctp")}}<option value="{{$p}}" {{if eq $p $.Data.Form.Proto}}selected{{end}}>{{if $p}}{{$p}}{{else}}all{{end}}</option>{{end}}</select></div>
+      <div><label for="f-src">Source</label><input id="f-src" name="src" value="{{.Form.Src}}" placeholder="any, 192.0.2.0/24 or a range">
+        <label class="inline"><input type="checkbox" name="src_not" {{if .Form.SrcNot}}checked{{end}}> not</label></div>
+      <div><label for="f-dst">Destination</label><input id="f-dst" name="dst" value="{{.Form.Dst}}" placeholder="any">
+        <label class="inline"><input type="checkbox" name="dst_not" {{if .Form.DstNot}}checked{{end}}> not</label></div>
+      <div><label for="f-in">In interface</label><input id="f-in" name="in" value="{{.Form.In}}" placeholder="any, eth0, wg+">
+        <label class="inline"><input type="checkbox" name="in_not" {{if .Form.InNot}}checked{{end}}> not</label></div>
+      <div><label for="f-out">Out interface</label><input id="f-out" name="out" value="{{.Form.Out}}" placeholder="any">
+        <label class="inline"><input type="checkbox" name="out_not" {{if .Form.OutNot}}checked{{end}}> not</label></div>
+      <div><label for="f-dport">Destination port(s)</label><input id="f-dport" name="dport" value="{{.Form.DPort}}" placeholder="443, 1000:2000 or 80,443">
+        <label class="inline"><input type="checkbox" name="dport_not" {{if .Form.DPortNot}}checked{{end}}> not</label></div>
+      <div><label for="f-sport">Source port(s)</label><input id="f-sport" name="sport" value="{{.Form.SPort}}"></div>
+    </div>
+    <fieldset id="f-state"><legend>Connection state</legend>
+      {{range .States}}<label class="inline"><input type="checkbox" name="state" value="{{.}}" {{if contains $.Data.Form.States .}}checked{{end}}> {{.}}</label>{{end}}
+    </fieldset>
+  </fieldset>
+  <fieldset>
+    <legend>Action</legend>
+    <label for="f-target">Target</label>
+    <select id="f-target" name="target">{{range .Targets}}<option {{if eq . $.Data.Form.Target}}selected{{end}}>{{.}}</option>{{end}}</select>
+    <div data-target="JUMP"><label for="f-jump_to">Jump to chain</label>
+      <select id="f-jump_to" name="jump_to"><option value="">–</option>{{range .JumpTargets}}<option {{if eq . $.Data.Form.JumpTo}}selected{{end}}>{{.}}</option>{{end}}</select></div>
+    <div data-target="REJECT"><label for="f-reject_with">Reject with</label>
+      <select id="f-reject_with" name="reject_with"><option value="">default</option>{{range .RejectWith}}<option {{if eq . $.Data.Form.RejectWith}}selected{{end}}>{{.}}</option>{{end}}</select></div>
+    <div data-target="LOG"><label for="f-log_prefix">Log prefix</label><input id="f-log_prefix" name="log_prefix" maxlength="29" value="{{.Form.LogPrefix}}"></div>
+    <div data-target="DNAT"><label for="f-to_dest">To destination</label><input id="f-to_dest" name="to_dest" value="{{.Form.ToDest}}" placeholder="192.0.2.20:8080"></div>
+    <div data-target="SNAT"><label for="f-to_source">To source</label><input id="f-to_source" name="to_source" value="{{.Form.ToSource}}" placeholder="203.0.113.5"></div>
+    <div data-target="REDIRECT MASQUERADE"><label for="f-to_ports">To ports</label><input id="f-to_ports" name="to_ports" value="{{.Form.ToPorts}}" placeholder="8080"></div>
+  </fieldset>
+  </div>
+  <h2>Preview</h2>
+  {{template "preview" (dict "Chain" .Chain "Line" (trimPrefix .Preview (print "-A " .Chain " ")) "Errors" nil)}}
+  <div class="actions">
+    <button class="primary" type="submit" >Save to draft</button>
+    <a class="btn" href="/ruleset/{{.Table}}/{{.Chain}}">Cancel</a>
+  </div>
+</form>
+{{end}}
+{{end}}

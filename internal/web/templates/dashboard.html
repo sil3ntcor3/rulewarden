@@ -1,0 +1,42 @@
+{{define "content"}}
+<h1>Dashboard</h1>
+{{with .Data}}
+<div class="cards">
+  <section class="card">
+    <h2>Status</h2>
+    {{if $.Pending}}<p>⏱ An apply is pending. <a href="/apply">Review it</a>.</p>
+    {{else if .Versions}}{{with index .Versions 0}}<p>✓ Latest version <a href="/history/{{.ID}}">v{{.ID}}</a> ({{.Kind}}, {{.Status}}) {{ago .CreatedAt}}.</p>{{end}}
+    {{else}}<p>No versions recorded yet.</p>{{end}}
+    {{if $.Exec}}<p class="muted">Backend {{$.Exec.Backend}} · {{$.Exec.IptablesVersion}} · {{.RuleCount}} rules live.</p>
+    <p class="muted">Persistence: not managed in this version. Rules applied here are lost at reboot unless saved by other means (for example <code>netfilter-persistent save</code>).</p>{{end}}
+    {{if .DraftCount}}<p><a href="/draft">Your draft has {{.DraftCount}} changed chain(s).</a></p>{{end}}
+  </section>
+  <section class="card">
+    <h2>Exposure (filter INPUT)</h2>
+    <p>Policy: <span class="pill {{verdictClass .Policy}}">{{.Policy}}</span></p>
+    {{if .Open}}<ul>{{range .Open}}<li class="mono">{{.}}</li>{{end}}</ul>{{else}}<p class="muted">No port-specific ACCEPT rules found.</p>{{end}}
+    {{if .AllIfaces}}<p class="notice warn">⚠ The UI listens on all interfaces ({{$.Cfg.Listen}}). Set <code>RULEWARDEN_LISTEN</code> to a LAN or VPN address to limit who can reach it.</p>{{end}}
+  </section>
+  <section class="card">
+    <h2>Coexistence</h2>
+    {{if .Tools}}<p>Tool-owned rules: {{range .Tools}}<span class="badge owner-tool">{{.}}</span> {{end}}</p>{{else}}<p>No other firewall tools detected.</p>{{end}}
+    {{if .Native}}<p class="notice warn">⚠ Native nftables tables: {{join .Native ", "}}. They filter independently: a drop there overrides an accept here. <a href="/ruleset/nft">View</a></p>{{end}}
+    <p><a href="/coexistence">Details</a></p>
+  </section>
+  <section class="card">
+    <h2>Recent history</h2>
+    {{if .Versions}}<ul>{{range .Versions}}<li><a href="/history/{{.ID}}">v{{.ID}}</a> {{.Kind}} · {{.Status}} · {{if .AuthorName}}{{.AuthorName}}{{else}}system{{end}} · {{ago .CreatedAt}}{{with .Comment}} · {{.}}{{end}}</li>{{end}}</ul>{{else}}<p class="muted">Nothing yet.</p>{{end}}
+  </section>
+  {{if .Events}}
+  <section class="card">
+    <h2>Recent sign-in events</h2>
+    <ul>{{range .Events}}<li>{{.Type}} · {{.ActorName}} · {{.ActorIP}} · {{ago .TS}}</li>{{end}}</ul>
+    <p><a href="/audit">Audit log</a></p>
+  </section>
+  {{end}}
+</div>
+{{if not .Versions}}
+<div class="notice">Your current rules are shown as they are. You can edit them directly, or add new rules to rulewarden's own <code>RW-*</code> chains (recommended: one hook rule switches them all off). Docker's and other tools' rules are locked until an admin unlocks them.</div>
+{{end}}
+{{end}}
+{{end}}

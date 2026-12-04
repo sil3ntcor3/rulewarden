@@ -1,0 +1,50 @@
+{{define "content"}}
+<h1>Account</h1>
+{{if .Data.Codes}}
+<div class="notice warn" role="alert"><strong>New recovery codes.</strong> Save them now; the old ones no longer work.</div>
+<ul class="recovery-codes">{{range .Data.Codes}}<li>{{.}}</li>{{end}}</ul>
+{{end}}
+<div class="cards">
+  <section class="card">
+    <h2>Profile</h2>
+    <p><strong>{{.S.User.Username}}</strong> · {{.S.Role}}</p>
+    <p class="muted">Last sign-in {{ago .S.User.LastLoginAt}}.</p>
+    <p><a href="/account/password">Change password</a></p>
+  </section>
+  <section class="card">
+    <h2>Two-factor authentication</h2>
+    {{if .S.User.TOTPEnabled}}
+      <p>✓ On.{{if .S.User.Require2FA}} Required by an admin.{{end}}</p>
+      <details><summary>Regenerate recovery codes</summary>
+        <form method="post" action="/account/2fa/recovery">
+          <label for="rp">Password</label><input id="rp" type="password" name="password" required autocomplete="current-password">
+          <label for="rc">Current 6-digit code</label><input id="rc" name="code" inputmode="numeric" required autocomplete="one-time-code">
+          <div class="actions"><button type="submit">Regenerate</button></div>
+        </form>
+      </details>
+      {{if not .S.User.Require2FA}}
+      <details><summary>Turn off</summary>
+        <form method="post" action="/account/2fa/disable" data-confirm="Turn off two-factor authentication?">
+          <label for="dp">Password</label><input id="dp" type="password" name="password" required autocomplete="current-password">
+          <label for="dc">Current 6-digit code</label><input id="dc" name="code" inputmode="numeric" required autocomplete="one-time-code">
+          <div class="actions"><button class="danger" type="submit">Turn off 2FA</button></div>
+        </form>
+      </details>
+      {{end}}
+    {{else}}
+      <p>Off. Strongly recommended for admins and operators.</p>
+      <p class="muted">Setting it up needs a recent sign-in. If it asks, sign out and in again first.</p>
+      <p><a class="btn primary" href="/account/2fa/enroll">Set up</a></p>
+    {{end}}
+  </section>
+  <section class="card">
+    <h2>Sessions</h2>
+    <p>{{.Data.Sessions}} active session(s), including this one.</p>
+    <form method="post" action="/account/sessions/revoke"><button type="submit">Sign out everywhere else</button></form>
+  </section>
+  <section class="card">
+    <h2>Display</h2>
+    <p><button type="button" class="btn" id="density-toggle">Toggle compact rows</button></p>
+  </section>
+</div>
+{{end}}

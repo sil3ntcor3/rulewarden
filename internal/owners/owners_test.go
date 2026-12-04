@@ -1,0 +1,161 @@
+package owners
+
+import (
+	"os"
+	"testing"
+
+	"github.com/sil3ntcor3/rulewarden/internal/rules"
+)
+
+func mustParse(t *testing.T, text string) *rules.Ruleset {
+	t.Helper()
+	rs, err := rules.Parse(text)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return rs
+}
+
+func TestClassifyDockerFixture(t *testing.T) {
+	b, err := os.ReadFile("../rules/testdata/docker29-nft.rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := mustParse(t, string(b))
+	tools := Classifier{}.Classify(rs)
+	if len(tools) != 1 || tools[0] != "docker" {
+		t.Fatalf("tools = %v, want [docker]", tools)
+	}
+	// Every rule in this Docker-only host fixture must be attributed to Docker.
+	for _, tb := range rs.Tables {
+		for _, ch := range tb.Chains {
+			if ch.Builtin && ch.Owner.Kind != rules.OwnerUnowned {
+				t.Errorf("%s/%s: builtin owner %v", tb.Name, ch.Name, ch.Owner)
+			}
+			if !ch.Builtin && (ch.Owner.Kind != rules.OwnerTool || ch.Owner.Name != "docker") {
+				t.Errorf("%s/%s: chain owner %v", tb.Name, ch.Name, ch.Owner)
+			}
+			for i, r := range ch.Rules {
+				if r.Owner.Kind != rules.OwnerTool || r.Owner.Name != "docker" {
+					t.Errorf("%s/%s rule %d (%s): owner %v, want docker", tb.Name, ch.Name, i+1, r.Raw, r.Owner)
+				}
+			}
+		}
+	}
+}
+
+func TestClassifyMixed(t *testing.T) {
+	const doc = `*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:RW-INPUT - [0:0]
+:MYCHAIN - [0:0]
+:ufw-before-input - [0:0]
+:f2b-sshd - [0:0]
+:IN_public - [0:0]
+:WEIRD - [0:0]
+:DOCKER-USER - [0:0]
+:RW-FORWARD - [0:0]
+-A FORWARD -j DOCKER-USER
+-A DOCKER-USER -j RW-FORWARD
+-A DOCKER-USER -j RETURN
+-A INPUT -j RW-INPUT
+-A INPUT -j ufw-before-input
+-A INPUT -p tcp -m tcp --dport 22 -j f2b-sshd
+-A INPUT -s 198.51.100.7/32 -j DROP
+-A INPUT -i docker0 -j ACCEPT
+-A INPUT -j MYCHAIN
+-A RW-INPUT -p tcp -m tcp --dport 443 -j ACCEPT
+-A MYCHAIN -j RETURN
+-A ufw-before-input -i lo -j ACCEPT
+-A f2b-sshd -j RETURN
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A POSTROUTING -s 10.8.0.0/24 -o eth0 -j MASQUERADE
+-A POSTROUTING -s 172.17.0.0/16 ! -o docker0 -j MASQUERADE
+COMMIT
+`
+	rs := mustParse(t, doc)
+	c := Classifier{Extra: []Prefix{{Prefix: "WEIRD", Owner: "custom"}}}
+	tools := c.Classify(rs)
+	want := []string{"custom", "docker", "fail2ban", "firewalld", "ufw"}
+	if len(tools) != len(want) {
+		t.Fatalf("tools = %v, want %v", tools, want)
+	}
+	for i := range want {
+		if tools[i] != want[i] {
+			t.Fatalf("tools = %v, want %v", tools, want)
+		}
+	}
+
+	f := rs.Table("filter")
+	in := f.Chain("INPUT").Rules
+	expect := []rules.Owner{
+		{Kind: rules.OwnerRulewarden},
+		{Kind: rules.OwnerTool, Name: "ufw"},
+		{Kind: rules.OwnerTool, Name: "fail2ban"},
+		{Kind: rules.OwnerUnowned},
+		{Kind: rules.OwnerUnowned}, // a user rule about docker0 is NOT Docker's
+		{Kind: rules.OwnerUnowned}, // jump to an unowned user chain
+	}
+	for i, w := range expect {
+		if in[i].Owner != w {
+			t.Errorf("INPUT rule %d owner %v, want %v", i+1, in[i].Owner, w)
+		}
+	}
+	if o := f.Chain("MYCHAIN").Owner; o.Kind != rules.OwnerUnowned {
+		t.Errorf("MYCHAIN owner %v", o)
+	}
+	if o := f.Chain("RW-INPUT").Rules[0].Owner; o.Kind != rules.OwnerRulewarden {
+		t.Errorf("RW-INPUT rule owner %v", o)
+	}
+	if o := f.Chain("WEIRD").Owner; o.Name != "custom" {
+		t.Errorf("WEIRD owner %v", o)
+	}
+	du := f.Chain("DOCKER-USER").Rules
+	if du[0].Owner.Kind != rules.OwnerRulewarden {
+		t.Errorf("hook in DOCKER-USER owner %v, want rulewarden", du[0].Owner)
+	}
+	if du[1].Owner.Name != "docker" {
+		t.Errorf("DOCKER-USER RETURN owner %v, want docker", du[1].Owner)
+	}
+	if o := f.Chain("FORWARD").Rules[0].Owner; o.Name != "docker" {
+		t.Errorf("FORWARD -j DOCKER-USER owner %v", o)
+	}
+	// nat: a VPN masquerade is unowned; the Docker bridge masquerade pattern is Docker's even
+	// without DOCKER chains (the pattern itself is the evidence).
+	post := rs.Table("nat").Chain("POSTROUTING").Rules
+	if post[0].Owner.Kind != rules.OwnerUnowned {
+		t.Errorf("VPN masquerade owner %v", post[0].Owner)
+	}
+	if post[1].Owner.Name != "docker" {
+		t.Errorf("docker masquerade owner %v", post[1].Owner)
+	}
+}
+
+func TestParseNftTables(t *testing.T) {
+	out := "table ip nat\ntable ip filter\ntable ip6 filter\ntable ip raw\ntable inet vpnclient\ntable inet firewalld\ntable ip docker-bridges\ntable bridge filter\ngarbage\n"
+	got := ParseNftTables(out)
+	if len(got) != 3 {
+		t.Fatalf("got %v", got)
+	}
+	if got[0].Name != "vpnclient" || got[0].Owner != "vpnclient" || got[0].Family != "inet" {
+		t.Errorf("got[0] = %+v", got[0])
+	}
+	if got[1].Owner != "firewalld" || got[2].Owner != "docker" {
+		t.Errorf("owners = %+v", got)
+	}
+}
+
+func TestIsDockerBridge(t *testing.T) {
+	for in, want := range map[string]bool{"docker0": true, "br-1a2b3c4d5e6f": true, "br-lan": false, "eth0": false} {
+		if IsDockerBridge(in) != want {
+			t.Errorf("IsDockerBridge(%q) != %v", in, want)
+		}
+	}
+}

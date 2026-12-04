@@ -1,0 +1,34 @@
+{{define "content"}}
+{{if .Data.RecoveryCodes}}
+<h1>Two-factor authentication is on</h1>
+<div class="notice warn" role="alert"><strong>Save these recovery codes now.</strong> Each works once if you lose your authenticator. They will not be shown again.</div>
+<ul class="recovery-codes">{{range .Data.RecoveryCodes}}<li>{{.}}</li>{{end}}</ul>
+<p><a class="btn primary" href="/">I saved them, continue</a></p>
+{{else if .Data.NeedReauth}}
+<h1>Set up two-factor authentication</h1>
+{{with .Data.Error}}<div class="errors" role="alert">{{.}}</div>{{end}}
+<p>Confirm your password to continue.{{if .Data.HasTOTP}} This replaces your current authenticator.{{end}}</p>
+<form method="post" action="/account/reauth">
+  <label for="rp">Password</label><input id="rp" type="password" name="password" required autocomplete="current-password">
+  {{if .Data.HasTOTP}}<label for="rc">Current 6-digit code</label><input id="rc" name="code" inputmode="numeric" autocomplete="one-time-code" required>{{end}}
+  <div class="actions"><button class="primary" type="submit">Continue</button></div>
+</form>
+{{if .Data.Forced}}<form method="post" action="/logout"><button type="submit" class="btn-link">Sign out</button></form>{{end}}
+{{else}}
+<h1>Set up two-factor authentication</h1>
+{{if .Data.Forced}}<p class="notice warn">An admin requires two-factor authentication for your account. Set it up to continue.</p>{{end}}
+{{with .Data.Error}}<div class="errors" role="alert">{{.}}</div>{{end}}
+<ol>
+  <li>Scan this QR code with an authenticator app (for example Aegis, 2FAS or 1Password).</li>
+  <li>Enter the 6-digit code it shows.</li>
+</ol>
+<img class="qr" src="{{dataPNG .Data.QRPNG}}" alt="QR code for your authenticator app. If you can't scan it, enter the secret below.">
+<p>Can't scan? Enter this secret manually: <code>{{.Data.Secret}}</code></p>
+<form method="post" action="/account/2fa/enroll">
+  <label for="code">Code from the app</label>
+  <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required>
+  <div class="actions"><button class="primary" type="submit">Turn on two-factor authentication</button></div>
+</form>
+{{if .Data.Forced}}<form method="post" action="/logout"><button type="submit" class="btn-link">Sign out</button></form>{{end}}
+{{end}}
+{{end}}

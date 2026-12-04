@@ -27,7 +27,7 @@ sudo iptables -P INPUT ACCEPT               # only if rulewarden had set a DROP 
 ### 1.2 Roll back a pending apply from the CLI
 
 ```bash
-docker compose run --rm rulewarden-executor rollback-pending
+docker compose run --rm executor rollback-pending
 ```
 
 ### 1.3 Stop rulewarden from re-applying on start
@@ -36,7 +36,7 @@ The executor re-applies the last **confirmed** state when it starts. If that sta
 problem:
 
 ```bash
-docker compose stop rulewarden-executor
+docker compose stop executor
 # Edit or remove the persisted state, then restore manually as needed:
 sudo mv /etc/iptables/rules.v4 /etc/iptables/rules.v4.disabled
 ```

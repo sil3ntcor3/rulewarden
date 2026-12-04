@@ -1,0 +1,66 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Draft and apply</h1>
+{{if .RevertOf}}<p class="notice">This draft restores <a href="/history/{{.RevertOf}}">v{{.RevertOf}}</a>.</p>{{end}}
+{{if .Error}}<div class="errors" role="alert"><p><strong>{{.Error}}</strong></p>{{if .ErrDetails}}<ul>{{range .ErrDetails}}<li class="mono">{{.}}</li>{{end}}</ul>{{end}}</div>{{end}}
+{{if not .Draft.ChangeSet.Changes}}
+<p>Your draft is empty. Edit any chain under <a href="/ruleset/filter/INPUT">Ruleset</a>; changes collect here until you apply them.</p>
+{{else}}
+<p>{{len .Draft.ChangeSet.Changes}} changed chain(s) · last edited {{ago .Draft.UpdatedAt}}.</p>
+{{if .Pending}}<div class="notice warn">⏱ Another apply is pending. Wait for it to be confirmed or rolled back.</div>{{end}}
+{{if .Conflicts}}
+<div class="caution-box" role="alert">
+  <h2>⚠ Draft is out of date</h2>
+  <p>These chains changed on the host since you edited them: {{join .Conflicts ", "}}.</p>
+  <div class="actions">
+    <form method="post" action="/draft/rebase" data-confirm="Rebase? Your version of each conflicting chain will replace the live one, including the changes made meanwhile."><button type="submit">Rebase draft (keep my version)</button></form>
+    <form method="post" action="/draft/discard" data-confirm="Discard the whole draft?"><button type="submit" class="danger">Discard draft</button></form>
+  </div>
+</div>
+{{end}}
+{{if .Issues}}
+<div class="errors" role="alert"><h2>Validation problems</h2><ul>{{range .Issues}}<li><code>{{.Path}}</code>: {{.Msg}}</li>{{end}}</ul></div>
+{{end}}
+{{if .Chains}}
+<h2>Impact</h2>
+<ul>
+  {{range .Cautions}}<li>⚠ {{.}}</li>{{end}}
+  {{range .Chains}}<li>{{.Table}}/{{.Chain}}: {{.Status}}{{with counts .}} ({{.}}){{end}}</li>{{end}}
+</ul>
+<h2>Lockout analysis</h2>
+{{template "probes" .Report.Lockout}}
+<p class="muted">The evaluator follows raw, mangle, nat and filter for packets to this host. {{if .Native}}Native nftables tables ({{.Native}}) are not evaluated and may drop traffic independently.{{end}}</p>
+{{if .Report.DockerRelevant}}
+<h2>Docker impact</h2>
+{{if .Report.Docker}}{{template "probes" .Report.Docker}}{{else}}<p class="muted">No published ports or bridge networks found.</p>{{end}}
+{{end}}
+{{if .Acks}}
+<div class="caution-box"><h2>🔓 Tool-owned changes</h2>
+<p>This draft changes rules owned by: {{join .Acks ", "}}. These changes are <strong>runtime only</strong>: the tool may overwrite them, and they are not restored at boot.</p>
+{{if .LockedAcks}}<p class="notice danger">Locked: {{join .LockedAcks ", "}}. An admin must unlock them in Settings → Protection before this draft can be applied.</p>{{end}}
+{{if .ForeignDeny}}<p class="notice danger">This host sets <code>RULEWARDEN_FOREIGN_EDITS=deny</code>: the executor refuses edits to other tools' rules.</p>{{end}}
+</div>
+{{end}}
+<h2>Diff</h2>
+{{range .Chains}}{{template "chaindiff" .}}{{end}}
+{{end}}
+
+<h2>Apply</h2>
+<form method="post" action="/draft/apply" id="apply-form" {{if eq .Level "risky"}}class="risk-box" data-phrase="{{.Phrase}}"{{else if ne .Level "normal"}}class="caution-box"{{end}}>
+  {{if eq .Level "risky"}}<p><strong>⛔ This change may lock you out.</strong> At least one probe above goes from ACCEPT to DROP, REJECT or UNKNOWN. The timer is shortened so an outage is shorter if you can't confirm.</p>{{end}}
+  <label for="comment">Comment{{if ne .Level "normal"}} (required){{end}}</label>
+  <input id="comment" name="comment" maxlength="500" {{if ne .Level "normal"}}required{{end}}>
+  <label for="timer">Roll back automatically after (seconds)</label>
+  <input id="timer" name="timer" type="number" min="15" max="600" value="{{.Timer}}" required>
+  {{range .Acks}}<label class="inline"><input type="checkbox" name="ack_{{.}}" value="1" required> I understand {{.}} may overwrite these changes and that they are not restored at boot.</label>{{end}}
+  {{if eq .Level "risky"}}<label for="phrase">Type <code>{{.Phrase}}</code> to continue</label>
+  <input id="phrase" name="phrase" autocomplete="off" required>{{end}}
+  <p class="muted">The executor applies the change atomically and rolls it back at the deadline unless you confirm. Closing the browser doesn't matter.</p>
+  <div class="actions">
+    <button class="{{if eq .Level "risky"}}danger{{else}}primary{{end}}" type="submit" id="apply-btn" {{if not .CanApply}}disabled{{end}}>Apply with rollback timer</button>
+  </div>
+</form>
+<form method="post" action="/draft/discard" data-confirm="Discard the whole draft?"><button type="submit" class="btn-link">Discard draft</button></form>
+{{end}}
+{{end}}
+{{end}}

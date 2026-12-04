@@ -1,0 +1,142 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/sil3ntcor3/rulewarden/internal/store"
+)
+
+// maxPasswordInput bounds the password bytes we are willing to hash at login. Longer input
+// cannot be a valid password (MaxPasswordLength code points is at most 1024 bytes).
+const maxPasswordInput = 4 * MaxPasswordLength
+
+// LoginRequest is a username/password login attempt.
+type LoginRequest struct {
+	Username  string
+	Password  string
+	IP        string // client IP (already resolved through trusted proxies)
+	UserAgent string
+	// PreviousToken is the session cookie presented with the login request, if any. It is
+	// deleted on success so a pre-login session ID can never survive a login (fixation).
+	PreviousToken string
+}
+
+// LoginResult describes a login attempt. It is filled in on failure too, so the caller
+// can audit auth.login_failed and auth.locked.
+type LoginResult struct {
+	// User is the account that was tried; zero (ID 0) if the username does not exist.
+	User store.User
+	// Session is the new session on success.
+	Session IssuedSession
+	// Next is what the new session has to do before it is fully authenticated.
+	Next AuthState
+	// LockedNow is true if this failure locked the account.
+	LockedNow   bool
+	LockedUntil time.Time
+}
+
+// Login authenticates a username and password.
+//
+// Order of checks (threat model S1, D2, D3):
+//  1. per-IP token bucket, before any hashing;
+//  2. account lockout (simulated for unknown usernames);
+//  3. Argon2id verification under the hashing concurrency limit, against a dummy hash
+//     when the user does not exist, so timing does not reveal existence.
+//
+// Failures return ErrInvalidCredentials or a *ThrottledError (ErrTooManyAttempts) and
+// never say which part was wrong. On success a new session is issued; if the user has
+// TOTP enabled, the failure counter is only reset once the second factor succeeds.
+func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, error) {
+	var res LoginResult
+	if ok, retry := s.ipLimit.Allow(req.IP); !ok {
+		return res, &ThrottledError{RetryAfter: retry}
+	}
+	now := s.now()
+
+	u, err := s.st.GetUserByUsername(ctx, req.Username)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return res, err
+	}
+	known := err == nil
+	if known {
+		res.User = u
+	}
+
+	// Lockout check, without hashing.
+	if known && u.LockedAt(now) {
+		return res, &ThrottledError{RetryAfter: u.LockedUntil.Sub(now), Account: true}
+	}
+	if !known {
+		if until := s.phantoms.lockedUntil(req.Username, now); !until.IsZero() {
+			return res, &ThrottledError{RetryAfter: until.Sub(now), Account: true}
+		}
+	}
+
+	// Password check. Unknown users and over-long input are verified against the dummy hash.
+	hash, password := s.dummyHash, req.Password
+	if known {
+		hash = u.PasswordHash
+	}
+	if len(password) > maxPasswordInput {
+		hash, password = s.dummyHash, ""
+	}
+	match, err := s.passwords.Verify(ctx, hash, password)
+	if errors.Is(err, errMalformedHash) {
+		// Corrupt stored hash: still spend the same time before failing.
+		_, err = s.passwords.Verify(ctx, s.dummyHash, password)
+		match = false
+	}
+	if err != nil {
+		return res, err
+	}
+	if !known || !match || u.Disabled || len(req.Password) > maxPasswordInput {
+		return res, s.loginFailed(ctx, &res, req.Username, now)
+	}
+
+	// Success.
+	if s.passwords.NeedsRehash(u.PasswordHash) {
+		// Best effort: a failure here must not block a correct login.
+		if h, err := s.passwords.Hash(ctx, req.Password); err == nil {
+			_ = s.st.SetPasswordHash(ctx, u.ID, h, u.MustChangePassword)
+		}
+	}
+	if req.PreviousToken != "" {
+		if err := s.Logout(ctx, req.PreviousToken); err != nil {
+			return res, err
+		}
+	}
+	if !u.TOTPEnabled {
+		if err := s.st.RecordLoginSuccess(ctx, u.ID); err != nil {
+			return res, err
+		}
+	}
+	res.Session, err = s.issueSession(ctx, u.ID, false, req.IP, req.UserAgent)
+	if err != nil {
+		return res, err
+	}
+	res.Next = State(res.Session.Session, u)
+	return res, nil
+}
+
+// loginFailed counts a failure against the real or phantom account and returns the
+// generic error.
+func (s *Service) loginFailed(ctx context.Context, res *LoginResult, username string, now time.Time) error {
+	var f store.LoginFailure
+	if res.User.ID == 0 {
+		f = s.phantoms.fail(username, now, s.cfg.Lockout)
+	} else {
+		var err error
+		if f, err = s.st.RecordLoginFailure(ctx, res.User.ID, s.cfg.Lockout); err != nil {
+			return err
+		}
+	}
+	res.LockedNow, res.LockedUntil = f.Locked, f.LockedUntil
+	return ErrInvalidCredentials
+}
+
+// recordFactorFailure counts a failed second factor or step-up check like a failed login.
+func (s *Service) recordFactorFailure(ctx context.Context, userID int64) (store.LoginFailure, error) {
+	return s.st.RecordLoginFailure(ctx, userID, s.cfg.Lockout)
+}

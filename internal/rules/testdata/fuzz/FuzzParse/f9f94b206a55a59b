@@ -1,0 +1,2 @@
+go test fuzz v1
+string("*nat\n:PREROUTING ACC\"00\nCOMMIT\n")

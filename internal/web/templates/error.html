@@ -1,0 +1,6 @@
+{{define "content"}}
+<h1>{{.Data.Status}} · {{.Title}}</h1>
+<p class="notice danger" role="alert">{{.Data.Message}}</p>
+<p class="muted">Reference: {{.ReqID}}</p>
+<p><a href="/">Back to the dashboard</a></p>
+{{end}}

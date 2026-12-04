@@ -1,0 +1,27 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Coexistence</h1>
+<div class="cards">
+<section class="card"><h2>iptables</h2>
+  <p>Backend {{.Backend}} · {{.Version}}</p>
+  {{with .ReadOnly}}<p class="notice danger">Read-only: {{.}}</p>{{end}}
+  <p>Host setting for other tools' rules: <code>RULEWARDEN_FOREIGN_EDITS={{if .ForeignEdits}}allow{{else}}deny{{end}}</code></p>
+</section>
+<section class="card"><h2>Tools with rules here</h2>
+  {{range .Tools}}<p><span class="badge owner-tool">{{.}}</span> {{if index $.Data.Unlocked .}}🔓 unlocked{{else}}🔒 locked{{end}}</p>{{else}}<p>None detected.</p>{{end}}
+  <p class="muted">ufw and firewalld are detected by their chain names. A tool that is installed but has no rules isn't listed.</p>
+</section>
+<section class="card"><h2>Native nftables tables</h2>
+  {{range .Native}}<p>{{.Family}} {{.Name}} <span class="badge">{{.Owner}}</span></p>{{else}}<p>None.</p>{{end}}
+  {{if .Native}}<p class="notice warn">⚠ They filter independently of iptables. <a href="/ruleset/nft">View them</a>.</p>{{end}}
+</section>
+</div>
+{{if .Bridges}}
+<h2>Docker</h2>
+<p>Bridge networks: {{range .Bridges}}<span class="badge">{{.Iface}} {{.Subnet}}</span> {{end}}</p>
+<table><thead><tr><th scope="col">Published port</th><th scope="col">Host address</th><th scope="col">Container</th></tr></thead>
+<tbody>{{range .Ports}}<tr><td>{{.HostPort}}/{{.Proto}}</td><td>{{if .HostIP.IsValid}}{{.HostIP}}{{else}}all{{end}}</td><td class="mono">{{.To}}</td></tr>{{else}}<tr><td colspan="3" class="muted">None (loopback-only ports are not listed).</td></tr>{{end}}</tbody></table>
+<p class="muted">Rules for forwarded traffic belong in <code>DOCKER-USER</code>: Docker evaluates it before its own rules and leaves it alone. rulewarden hooks <code>RW-FORWARD</code> there.</p>
+{{end}}
+{{end}}
+{{end}}

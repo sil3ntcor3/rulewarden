@@ -1,0 +1,33 @@
+{{define "flash"}}{{if .Flash}}<div class="notice" role="status">{{.Flash}}</div>{{end}}{{end}}
+
+{{define "owner"}}{{if eq .Kind "tool"}}<span class="badge owner-tool">{{.Name}}</span>{{else if eq .Kind "rulewarden"}}<span class="badge owner-rulewarden">rulewarden</span>{{else}}<span class="badge owner-unowned">unowned</span>{{end}}{{end}}
+
+{{define "verdict"}}<span class="pill {{verdictClass (print .Verdict)}}">{{if eq (print .Verdict) "ACCEPT"}}✓ {{else if eq (print .Verdict) "UNKNOWN"}}? {{else}}⛔ {{end}}{{.Verdict}}</span>{{with .Where.String}} <span class="muted">{{.}}</span>{{end}}{{with .Reason}} <span class="muted">· {{.}}</span>{{end}}{{end}}
+
+{{define "probes"}}
+<table>
+  <thead><tr><th scope="col">Probe</th><th scope="col">Live</th><th scope="col">After apply</th></tr></thead>
+  <tbody>
+  {{range .}}
+  <tr {{if .Regressed}}class="probe-regressed"{{end}}>
+    <th scope="row">{{.Label}}{{if .Regressed}} <span class="sr-only">(regression)</span>{{end}}</th>
+    <td>{{template "verdict" .Live}}</td>
+    <td>{{template "verdict" .After}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
+
+{{define "chaindiff"}}
+<div class="diff" role="group" aria-label="{{.Table}} {{.Chain}} diff">
+  <div><strong>{{.Table}} / {{.Chain}}</strong> · {{.Status}}{{if and .OldPolicy .NewPolicy}}{{if ne .OldPolicy .NewPolicy}} · policy {{.OldPolicy}} → {{.NewPolicy}}{{end}}{{end}}{{if eq .Owner.Kind "tool"}} · <span class="tag runtime">runtime only ({{.Owner.Name}})</span>{{end}}</div>
+  {{range .Lines}}
+  {{if eq (print .Kind) "added"}}<div class="add"><span aria-hidden="true">+ </span><span class="sr-only">added: </span>{{.New}}</div>
+  {{else if eq (print .Kind) "removed"}}<div class="del"><span aria-hidden="true">– </span><span class="sr-only">removed: </span>{{.Old}}</div>
+  {{else if eq (print .Kind) "modified"}}<div class="del"><span aria-hidden="true">~ </span><span class="sr-only">changed from: </span>{{.Old}}</div><div class="add"><span aria-hidden="true">~ </span><span class="sr-only">changed to: </span>{{.New}}</div>
+  {{else if eq (print .Kind) "moved"}}<div class="mov"><span aria-hidden="true">↕ </span><span class="sr-only">moved: </span>{{.New}} <span class="muted">({{.OldIndex}} → {{.NewIndex}})</span></div>
+  {{else}}<div class="muted">  {{.New}}</div>{{end}}
+  {{end}}
+</div>
+{{end}}
