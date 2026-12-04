@@ -20,7 +20,8 @@ package conflict with ufw.
 ## Options considered
 
 1. **Integrate with netfilter-persistent.** rulewarden writes `/etc/iptables/rules.v4`
-   containing **only managed state** (RW chains, hooks, managed policies).
+   containing **only the persistable state**: rulewarden-owned and unowned chains and rules,
+   plus policies. Tool-owned rules are never included.
    - ✅ Loads early in boot, before the network and before Docker, so there is no exposure
      window.
    - ✅ Works even if Docker or rulewarden fails to start. Standard, familiar and documented.
@@ -47,7 +48,13 @@ package conflict with ufw.
 - When `RULEWARDEN_PERSIST=netfilter-persistent` (the default), the executor writes
   `/etc/iptables/rules.v4` atomically (temp file, `fsync`, `rename`, mode `0640`) **only after a
   confirm**. The file contains:
-  - the managed policies and `RW-*` chains for each table rulewarden manages;
+  - the built-in chain policies, the `RW-*` chains, user chains not owned by a tool, and the
+    unowned rules in built-in chains, in their confirmed order;
+  - **no tool-owned rules or chains.** Edits to Docker's or ufw's chains are **runtime-only**,
+    because those tools rebuild their rules themselves (Docker on container or daemon start,
+    ufw on reload or boot). Persisting them would restore stale container IPs or fight the tool.
+    The UI labels every such edit "runtime only: not restored at boot" in the draft, the diff
+    and the history;
   - the hooks. At boot, the FORWARD hook is written as `-I FORWARD 1 -j RW-FORWARD` because
     `DOCKER-USER` does not exist yet. When Docker starts and the executor reconciles, the hook is
     moved into `DOCKER-USER` (ADR-0005).
@@ -59,8 +66,9 @@ package conflict with ufw.
   install instructions.
 - **Start-up reconciliation** (option 2) always runs. When the executor starts, if live managed
   state differs from `last-confirmed.rules` (for example after a reboot without
-  netfilter-persistent, or after a `reload`), it applies the last confirmed state through the
-  normal atomic path, without a timer because it is restoring known-confirmed state, and audits it.
+  netfilter-persistent, or after a `reload`), it applies the last confirmed **persistable** state
+  through the normal atomic path, without a timer because it is restoring known-confirmed state,
+  and audits it. Tool-owned chains are never reconciled.
 - **Footgun detection:** every drift scan checks the hash of `rules.v4`. If someone ran
   `netfilter-persistent save`, the UI raises a high-severity notice and offers to rewrite the file
   from the last confirmed version.

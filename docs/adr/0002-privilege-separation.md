@@ -44,14 +44,16 @@ its mounts, load kernel modules, use `mount` or `ptrace`, or escape through `CAP
 
 **Executor safeguards (defence in depth if web is compromised):**
 
-- Accepts only structured `ManagedState` and adoption requests. It never accepts raw restore
-  text, command lines or file paths.
+- Accepts only structured `ChangeSet` requests (per-chain create, replace, delete or set-policy).
+  It never accepts raw restore text, command lines or file paths.
 - Re-parses and re-validates every field with the shared allowlist schema. It renders the
   restore payload itself and passes it to `iptables-restore` on **stdin** using
   `exec.Command` with a fixed argument vector. It never invokes a shell.
-- Enforces ownership: it writes only `RW-*` chains, hook rules and built-in policies, and
-  deletes built-in chain rules only for adoptions. Before adopting, it re-checks that the rule
-  is present and classified *unmanaged*, never *foreign*.
+- Enforces the protection policy: it re-classifies every touched chain from its own snapshot.
+  It writes tool-owned chains (Docker, ufw, …) only when the host-level setting
+  `RULEWARDEN_FOREIGN_EDITS=allow` is set **and** the request carries an explicit
+  acknowledgement for that owner. It also rejects stale changes (freshness check against each
+  chain's base hash).
 - Enforces a mandatory rollback timer in [15, 600] seconds, one pending apply at a time, and a
   rate limit on applies.
 - Checks the peer uid with `SO_PEERCRED`. The socket is `0660` on a volume mounted only into the
@@ -74,9 +76,12 @@ analysis for the UI port becomes best-effort.
 
 - **Positive:** the privileged code is small (target under 2,000 lines excluding the shared rules
   package), has no HTTP stack, no database and no user-input parsing beyond the strict schema. A
-  web compromise cannot run commands, touch foreign chains or skip the rollback timer.
+  web compromise cannot run commands or skip the rollback timer. With
+  `RULEWARDEN_FOREIGN_EDITS=deny` it cannot touch tool-owned chains either.
 - **Negative:** two images to build, scan and publish, plus a socket protocol to version
   (`"v": 1`). Compose handles the wiring, so users still run one `docker compose up -d`.
-- **Residual risk:** whoever controls web can still apply arbitrary *valid* rules to managed
-  chains, for example to open a port. This is inherent to the product. It is mitigated by auth,
+- **Residual risk:** whoever controls web can still apply arbitrary *valid* rules, for example
+  to open a port, and with the default `RULEWARDEN_FOREIGN_EDITS=allow` it can also edit Docker's
+  or ufw's chains. This is inherent to a tool that is meant to manage every chain. Hosts that
+  don't need tool-owned editing should set `deny`. It is mitigated by auth,
   2FA, RBAC, audit logging, lockout analysis and the executor's own logs.

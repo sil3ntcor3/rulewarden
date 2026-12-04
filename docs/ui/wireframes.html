@@ -110,27 +110,28 @@
 
 <!-- ============ CHAIN VIEW ============ -->
 <h2 id="chain">2. Chain view: filter / INPUT (with an unapplied draft)</h2>
-<p class="note">Evaluation order top to bottom. Managed section is editable (drag ⠿ or Alt+↑/↓). Other rules are read-only with an owner badge; unmanaged ones can be adopted.</p>
+<p class="note">Evaluation order top to bottom. Every rule is editable (drag ⠿ or Alt+↑/↓). New rules go to the rulewarden section by default. Tool-owned rules carry an owner badge: locked 🔒 by default, editable once an admin unlocks that owner 🔓 (runtime only).</p>
 <div class="frame">
   <div class="top"><span class="brand">rulewarden</span><span class="pill">host: edge-01</span><span class="pill">nf_tables</span><span class="sp"></span><span class="btn primary">Draft (2)</span><span>alice ▾</span></div>
   <div class="layout">
-    <div class="nav"><div class="grp">Built-in</div><div class="on">INPUT</div><div>FORWARD</div><div>OUTPUT</div><div class="grp">Managed</div><div>WEB <span class="badge">RW-</span></div><div class="grp">Foreign</div><div>Docker (6) ▸</div></div>
+    <div class="nav"><div class="grp">Built-in</div><div class="on">INPUT</div><div>FORWARD</div><div>OUTPUT</div><div class="grp">rulewarden</div><div>WEB <span class="badge">RW-</span></div><div class="grp">Tool-owned</div><div>Docker (6) 🔒 ▸</div><div>ufw (4) 🔓 ▸</div></div>
     <div class="content">
       <div class="tabs"><span class="on">filter</span><span>nat</span><span>mangle</span><span>raw</span><span>nftables 🔒</span></div>
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><strong>INPUT</strong> policy <span class="input">ACCEPT ▾</span> <span class="pill">?</span><span class="sp" style="flex:1"></span><span class="input" style="width:200px">/ filter rules…</span><label><input type="checkbox"> counters</label></div>
       <table>
-        <tr class="ro"><td>1</td><td colspan="7">🔒 → rulewarden managed rules <span class="mono">(-j RW-INPUT)</span> <span class="badge">hook</span> <span class="pill">?</span></td></tr>
-        <tr class="sec"><td colspan="8">Managed rules (RW-INPUT) <span style="float:right"><span class="btn">+ Add rule</span> <span class="btn">From template</span></span></td></tr>
+        <tr class="ro"><td>1</td><td colspan="7">→ rulewarden rules <span class="mono">(-j RW-INPUT)</span> <span class="badge">hook</span> <span class="pill">?</span></td></tr>
+        <tr class="sec"><td colspan="8">rulewarden rules (RW-INPUT) <span style="float:right"><span class="btn">+ Add rule</span> <span class="btn">From template</span></span></td></tr>
         <tr><th></th><th>#</th><th>Proto</th><th>Source</th><th>Match</th><th>Target</th><th>Comment</th><th></th></tr>
         <tr><td class="handle">⠿</td><td>1</td><td class="m">all</td><td class="m">any</td><td class="m">ctstate RELATED,ESTABLISHED</td><td><span class="v-acc">ACCEPT</span></td><td>established</td><td>⋯</td></tr>
         <tr><td class="handle">⠿</td><td>2</td><td class="m">tcp</td><td class="m">198.51.100.0/24</td><td class="m">dport 22</td><td><span class="v-acc">ACCEPT</span></td><td>ssh-admin</td><td>⋯</td></tr>
         <tr class="add"><td class="handle">⠿</td><td>3</td><td class="m">tcp</td><td class="m">any</td><td class="m">dport 443</td><td><span class="v-acc">ACCEPT</span></td><td>https <span class="badge">+ added</span></td><td>⋯</td></tr>
         <tr class="delr"><td class="handle">⠿</td><td>4</td><td class="m">tcp</td><td class="m">any</td><td class="m">dport 8080</td><td><span class="v-acc">ACCEPT</span></td><td>old-app <span class="badge">– deleted</span></td><td>⋯</td></tr>
         <tr><td class="handle">⠿</td><td>5</td><td class="m">all</td><td class="m">203.0.113.0/24</td><td class="m">—</td><td><span class="v-drop">DROP</span></td><td>block scanner</td><td>⋯</td></tr>
-        <tr class="sec"><td colspan="8">Other rules in INPUT (read-only)</td></tr>
-        <tr class="ro"><td>🔒</td><td>2</td><td class="m">udp</td><td class="m">any</td><td class="m">dport 51820</td><td>ACCEPT</td><td><span class="badge">unmanaged</span></td><td><span class="btn">Adopt</span></td></tr>
-        <tr class="ro"><td>🔒</td><td>3</td><td class="m">tcp</td><td class="m">any</td><td class="m">-m recent --update …</td><td>DROP</td><td><span class="badge">unmanaged</span></td><td><span class="btn dis" title="uses unsupported extension -m recent">Can’t adopt</span></td></tr>
-        <tr class="ro"><td>🔒</td><td>4</td><td class="m">all</td><td class="m">any</td><td class="m">-j ufw-before-input</td><td>→ ufw</td><td><span class="badge">ufw</span></td><td></td></tr>
+        <tr class="sec"><td colspan="8">Other rules in INPUT</td></tr>
+        <tr><td class="handle">⠿</td><td>2</td><td class="m">udp</td><td class="m">any</td><td class="m">dport 51820</td><td><span class="v-acc">ACCEPT</span></td><td><span class="badge">unowned</span></td><td>⋯ <span class="btn">Move into RW-INPUT</span></td></tr>
+        <tr><td class="handle">⠿</td><td>3</td><td class="m">tcp</td><td class="m">any</td><td class="m">-m recent --update …</td><td><span class="v-drop">DROP</span></td><td><span class="badge">unowned</span></td><td>⋯ <span class="btn" title="uses -m recent, which has no form fields">Edit as raw line</span></td></tr>
+        <tr><td class="handle">⠿</td><td>4</td><td class="m">all</td><td class="m">any</td><td class="m">-j ufw-before-input</td><td>→ ufw</td><td><span class="badge">ufw 🔓</span> <span class="badge">runtime only</span></td><td>⋯</td></tr>
+        <tr class="ro"><td>🔒</td><td>5</td><td class="m">all</td><td class="m">any</td><td class="m">-j DOCKER-INPUT</td><td>→ Docker</td><td><span class="badge">Docker 🔒</span></td><td><span class="btn">Why locked?</span></td></tr>
         <tr class="sec"><td colspan="8">If no rule matches: <span class="v-acc">ACCEPT</span> (chain policy) <span class="pill">?</span></td></tr>
       </table>
       <p class="note">Expanded row example: <span class="mono">-A RW-INPUT -s 198.51.100.0/24 -p tcp -m tcp --dport 22 -m comment --comment "ssh-admin" -j ACCEPT</span> [Copy]</p>

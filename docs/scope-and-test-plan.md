@@ -8,14 +8,14 @@
 |---|---|
 | Auth | First-run setup token; local users; Argon2id; login rate limiting and temporary account lockout; optional TOTP with recovery codes; sessions; logout |
 | Roles | admin, operator and viewer, enforced on every route (deny by default) |
-| Browse | filter, nat, mangle and raw tables; chains, policies, counters and rule order; ownership badges (managed, foreign, unmanaged) |
-| Edit | Rule create, edit and delete in managed chains; drag-and-drop reorder with a keyboard alternative; create and delete user chains (`RW-*`); set built-in policies |
+| Browse | filter, nat, mangle and raw tables; chains, policies, counters and rule order; owner badges (rulewarden, unowned, tool-owned with lock state) |
+| Edit | Rule create, edit, delete and reorder in **any** iptables chain: rulewarden's `RW-*` chains (the default for new rules), built-in chains, other user chains; drag-and-drop with a keyboard alternative; create and delete user chains; set built-in policies; rules with unmodelled extensions preserved byte-for-byte and editable as a raw line |
 | Draft and diff | Per-user staged draft based on a version; rule-level diff against live; conflict detection when live changed since the draft was based |
-| Apply | Executor with backend detection; schema and semantic validation; `--test`; atomic `--noflush` apply; pre-validated rollback; journalled, executor-owned timer (default 60 s); confirm; rollback on timeout, SIGTERM and start-up; two-phase chain deletion |
+| Apply | Executor with backend detection; schema and semantic validation; per-chain freshness check; `--test`; atomic `--noflush` per-chain replacement of touched chains only; pre-validated rollback with three-way merge; journalled, executor-owned timer (default 60 s); confirm; rollback on timeout, SIGTERM and start-up; two-phase chain deletion |
 | Safety | Lockout analysis (SSH, UI port, current source IP) with typed confirmation; global pending-apply banner |
 | History | Versions with author, time, comment and diff; revert through the full apply flow |
 | Audit | Hash-chained audit log for all security events, viewable in the UI |
-| Coexistence (minimum) | Docker, ufw and other foreign chains strictly read-only and enforced by the executor; hooks placed correctly on Docker hosts |
+| Coexistence and protection | Owner classification; tool-owned chains (Docker, ufw, …) locked by default, admin unlock per owner with step-up auth, per-apply owner acknowledgement, host-level `RULEWARDEN_FOREIGN_EDITS` gate enforced by the executor; runtime-only labelling; **Docker impact analysis** (published ports and egress); hooks placed correctly on Docker hosts |
 | Deployment | `docker-compose.yml` (two services), `.env.example`, self-signed TLS on first run, health endpoint |
 | UI | Light and dark themes, responsive (laptop and tablet), keyboard accessible, inline help for the core concepts |
 
@@ -24,8 +24,8 @@
 | Area | Added |
 |---|---|
 | Rule authoring | Wizards (allow port or service, masquerade, port forward with Docker-aware FORWARD rule, block IP or range); built-in and user-defined templates |
-| Import and export | `iptables-save` import into a draft with validation and a foreign-chain filter; export of the full live ruleset (read-only) or the managed state only |
-| Drift | Periodic drift scan; adopt or discard; hook auto-repair with backoff; adoption of unmanaged rules |
+| Import and export | `iptables-save` import into a draft with validation and a tool-owned-chain filter (skipped unless unlocked); export of the full live ruleset or the persistable part only |
+| Drift | Periodic drift scan; adopt or discard; hook auto-repair with backoff; "tool overwrote your edit" detection with re-apply; move unowned rules into rulewarden's chain |
 | Persistence | netfilter-persistent integration (ADR-0004), install detection, `rules.v4` hash check |
 | Coexistence (full) | Native nft table viewer, ufw and firewalld banners, Docker info panel, Docker-on-nftables detection |
 | Users and audit | Admin-enforced 2FA, step-up re-authentication, unlock and reset flows, audit JSON export, hash-chain verification UI, optional syslog |
@@ -53,8 +53,9 @@ and an HA or clustered deployment.
 
 ### 2.2 Kernel integration scenarios (executor)
 
-1. Apply new managed state → the live managed part equals the expected canonical text, and the
-   foreign fixture chains are **byte-identical** before and after.
+1. Apply a change to `RW-INPUT` → the touched chain equals the expected canonical text, and
+   every **untouched** chain (including the Docker fixture chains) is **byte-identical** before
+   and after.
 2. Apply, then confirm → `last-confirmed.rules` and the persistence file are written, and the
    journal is cleared.
 3. Apply with no confirm → rollback after the timer, and the live state equals the
@@ -65,16 +66,26 @@ and an HA or clustered deployment.
    changes, and the journal is cleared.
 7. A chain removed whose last reference is removed in the same apply → phase 1 succeeds and
    phase 2 deletes the chain.
-8. Adoption → the unmanaged rule moves into the managed chain atomically. Rollback re-inserts it
-   at its original position.
-9. A "Docker" fixture rule is added mid-window (simulating a container starting) → rollback
-   keeps it.
+8. In-place edit of an unowned rule in built-in `INPUT` (`-F INPUT` + full contents) → atomic;
+   a rule using an unmodelled extension (`-m recent`) in the same chain survives byte-for-byte.
+   "Move into rulewarden's chain" → atomic; rollback restores the original position.
+9. **Three-way rollback merge:** edit `nat POSTROUTING`, then add a Docker-style MASQUERADE rule
+   to it mid-window (simulating `docker network create`) → rollback restores the pre-apply rules
+   **and keeps** the new MASQUERADE rule. Same for a rule added to an untouched chain (never
+   written at all).
 10. A hook moved by a simulated Docker restart → detected and repaired.
 11. Backend mismatch (rules only in legacy while configured for nft) → the executor refuses to
     start with a clear error.
 12. The same suite on `iptables-legacy`, with `/run/xtables.lock` contention.
 13. Policy change on INPUT → the built-in chain's other rules are preserved.
 14. Concurrent apply requests → the second is rejected while one is pending.
+15. **Freshness conflict:** a touched chain changes between draft and apply → rejected with
+    `conflict`, nothing written.
+16. **Protection policy:** an edit to a Docker fixture chain without an owner acknowledgement,
+    or with `RULEWARDEN_FOREIGN_EDITS=deny` → rejected with `forbidden_owner`. With both
+    present → applied, not written to the persistence file, and rolled back correctly.
+17. **Docker impact probes:** a draft that sets FORWARD policy DROP and removes the
+    `DOCKER-FORWARD` jump → the evaluator reports every fixture published port as broken.
 
 ### 2.3 Dev host end-to-end session (Phase 2, step 11)
 
@@ -93,13 +104,15 @@ Following the host safety rules, on the shared dev host:
      approval) recreates Docker's rules.
 3. Deploy with `docker compose up -d` (local daemon, because Claude runs on the host). The UI
    binds to the LAN address on port 9473.
-4. Scenarios: apply and confirm a harmless managed INPUT rule (`ACCEPT` for an unused test port
+4. Scenarios: apply and confirm a harmless rule in RW-INPUT (`ACCEPT` for an unused test port
    from the workstation); apply and let it time out; apply then `docker compose stop executor`
    (SIGTERM rollback); a draft that blocks SSH from the workstation must trigger the lockout
    warning (**never applied**); revert to a previous version; container port probes still pass
-   after every step.
+   after every step. Editing **tool-owned** chains (Docker's) is exercised only in
+   network namespaces with fixtures (§2.2 scenarios 9, 16 and 17), never against the shared
+   host's real Docker chains (host safety rule 5).
 5. Teardown: `docker compose down`; remove the `RW-*` chains and hooks through the app's "remove
-   all managed state" path, or with an atomic restore of the hooks-removed state; then diff
+   all rulewarden state" path, or with an atomic restore of the hooks-removed state; then diff
    `iptables-save` against the baseline, ignoring counters. **Expected: no differences other than
    Docker's own churn**, shown to Matt.
 

@@ -9,10 +9,12 @@ no JavaScript and no external assets.
 ## 1. Design principles
 
 1. **Safe by default.** The easy path is always the safe path. Edits go to a draft. Applying
-   always arms a rollback timer, which can't be turned off. Read-only is the default for
-   anything rulewarden doesn't own. The UI never offers a "skip review" shortcut.
+   always arms a rollback timer, which can't be turned off. Chains owned by other tools (Docker,
+   ufw, …) are **locked by default**, and an admin can unlock them per owner. The UI never offers
+   a "skip review" shortcut.
 2. **Risk is visually distinct and never colour-only.** Every risky element combines a
-   colour, an icon (⚠ warning, ⛔ destructive, 🔒 read-only, ⏱ pending) and words ("Will
+   colour, an icon (⚠ warning, ⛔ destructive, 🔒 locked, 🔓 unlocked tool-owned, ⏱ pending)
+   and words ("Will
    drop SSH from your IP"). Destructive buttons sit apart from primary actions, are never the
    default focus, and always open a confirm dialog.
 3. **Teach inline, don't slow experts down.** Each concept has a short tooltip (`?` icon) and an
@@ -22,9 +24,10 @@ no JavaScript and no external assets.
 4. **Keyboard first.** Every action is reachable by keyboard, focus order follows the visual
    order, and drag-and-drop always has a keyboard equivalent. Shortcuts exist for the hot paths
    (§7.5).
-5. **Show the whole picture, edit only your part.** Chains show *all* rules in evaluation order,
-   including Docker's and ufw's, so the user understands what a packet actually meets. Only
-   managed rules are editable.
+5. **Show the whole picture, edit anything, protect what others own.** Chains show *all*
+   rules in evaluation order, including Docker's and ufw's, so the user understands what a
+   packet actually meets. Every iptables chain is editable. Rules owned by another tool need
+   that owner unlocked, carry a "runtime only" label, and trigger impact analysis.
 6. **Say what will happen to packets, not just to text.** The diff review leads with a
    plain-language impact summary and lockout analysis, then shows the line-level diff.
 
@@ -57,7 +60,7 @@ Global chrome, top to bottom:
 
 1. **Pending-apply banner.** Sticky, full width, shown to *every* signed-in user while an apply
    is pending (§5).
-2. **Drift banner.** Shown when unresolved managed drift exists.
+2. **Drift banner.** Shown when unresolved drift exists in rulewarden-owned or unowned chains.
 3. **Header.** Product name, host label (configurable display name, never auto-filled from the
    hostname in screenshots or docs), backend badge (`nf_tables` / `legacy`), Draft button with a
    change count, theme toggle, user menu.
@@ -73,7 +76,10 @@ Global chrome, top to bottom:
 | Edit draft, wizards, use templates, import into draft | – | ✓ | ✓ |
 | Apply, confirm own apply | – | ✓ | ✓ |
 | Confirm or roll back **someone else's** pending apply | – | – | ✓ |
-| Revert to a version, adopt or discard drift, adopt unmanaged rules | – | ✓ | ✓ |
+| Edit unowned rules and chains in place (built-in chains, hand-made chains, policies) | – | ✓ | ✓ |
+| Edit chains of an **unlocked** tool owner (Docker, ufw, …) | – | ✓ | ✓ |
+| Unlock or lock a tool owner (Settings → Protection, step-up auth) | – | – | ✓ |
+| Revert to a version, adopt or discard drift, move unowned rules into rulewarden's chain | – | ✓ | ✓ |
 | Create or edit user-defined templates | – | ✓ | ✓ |
 | Audit log view | own events | own events | ✓ all |
 | Audit log export (JSON) | – | – | ✓ |
@@ -98,7 +104,7 @@ Each screen lists its purpose, content, actions, states and role differences.
     pending.
   - Backend and iptables version, and the persistence status ("Saved for reboot ✓" or "⚠ Not
     persisted: netfilter-persistent not detected").
-  - **Exposure summary:** INPUT policy, a short list of open ports derived from managed ACCEPT
+  - **Exposure summary:** INPUT policy, a short list of open ports derived from the effective INPUT ACCEPT
     rules (e.g. `22/tcp from 198.51.100.0/24`), and the listen-address warning when the UI is
     bound to `0.0.0.0`.
   - **Coexistence card:** Docker ✓ (rule counts), ufw inactive, firewalld absent, native nft
@@ -106,9 +112,10 @@ Each screen lists its purpose, content, actions, states and role differences.
   - Recent history (last 5 versions) and recent security events (admins only).
 - **Actions:** Open draft · Start a wizard (operator and admin) · View drift.
 - **States:**
-  - Empty (fresh install, no managed rules yet): an onboarding card, "rulewarden doesn't
-    manage any rules yet. Your current rules are shown read-only. Start with a wizard or
-    adopt existing rules."
+  - Empty (fresh install, nothing applied yet): an onboarding card, "Your current rules are
+    shown as they are. You can edit them directly, start with a wizard, or add new rules to
+    rulewarden's own chains (recommended: they come with a one-command off-switch). Docker's and
+    other tools' rules are locked until an admin unlocks them."
   - Executor unreachable: a full-width error, "Can't reach the executor. Rules can't be read
     or changed", with a runbook link.
 
@@ -116,9 +123,10 @@ Each screen lists its purpose, content, actions, states and role differences.
 
 - **Tabs** for `filter`, `nat`, `mangle`, `raw` (with counts), plus a separate **nftables
   (read-only)** tab when native tables exist.
-- **Chain list** per table, grouped as **Built-in** (INPUT, FORWARD, OUTPUT …), **Managed**
-  (`RW-*`, shown without the prefix plus a small `RW-` tag), **Foreign** (grouped by owner:
-  Docker, ufw …, collapsed by default) and **Unmanaged** chains.
+- **Chain list** per table, grouped as **Built-in** (INPUT, FORWARD, OUTPUT …), **rulewarden**
+  (`RW-*`, shown without the prefix plus a small `RW-` tag), **Other user chains** (unowned,
+  editable) and **Tool-owned** (grouped by owner: Docker, ufw …, collapsed by default, each
+  group with a 🔒 locked or 🔓 unlocked badge).
 - Each row shows the name, policy (built-ins), rule count, packet and byte counters (toggle)
   and owner badge.
 - Built-in chain policy is editable inline (operator and admin) through a select. Choosing
@@ -128,28 +136,39 @@ Each screen lists its purpose, content, actions, states and role differences.
 
 It shows the chain **in evaluation order**, split into labelled sections:
 
-1. **Hook rule** (position 1). A single read-only row: "→ rulewarden managed rules (RW-INPUT)",
-   with a help icon explaining why it's first (§9). For FORWARD on a Docker host, the row reads
-   "via DOCKER-USER".
-2. **Managed rules** (the contents of `RW-<chain>`). Editable, with a drag handle (⠿), row
-   number, summary columns (Proto, Source, Destination, Port/Match, Target, Comment), counters
-   and a row menu (Edit · Duplicate · Move up · Move down · Delete). Rows changed in the draft
-   carry a left border and a tag: `+ added`, `~ modified`, `↕ moved` or `– deleted` (shown
-   struck through until apply).
-3. **Other rules in this chain.** Read-only rows, each with an **owner badge** (`Docker`,
-   `ufw`, `unmanaged`) and 🔒. Unmanaged rows get an **Adopt** action (operator and admin),
-   which adds a draft change that moves the rule into the managed section at the equivalent
-   position. Rules using extensions rulewarden can't model show "Can't adopt: uses
-   unsupported extension `-m recent`".
+1. **Hook rule** (position 1). A single row: "→ rulewarden rules (RW-INPUT)", with a help icon
+   explaining why it's first (§9). For FORWARD on a Docker host, the row reads "via DOCKER-USER".
+   It can be moved or removed like any rule, but doing so shows a warning that the rulewarden
+   section is then evaluated later or not at all.
+2. **rulewarden rules** (the contents of `RW-<chain>`). The default place for new rules.
+   Editable, with a drag handle (⠿), row number, summary columns (Proto, Source, Destination,
+   Port/Match, Target, Comment), counters and a row menu (Edit · Duplicate · Move up · Move down
+   · Delete). Rows changed in the draft carry a left border and a tag: `+ added`,
+   `~ modified`, `↕ moved` or `– deleted` (shown struck through until apply).
+3. **Other rules in this chain**, in their real positions, each with an **owner badge**:
+   - **Unowned** rules (for example added by hand) are **editable in place**, with the same
+     handle and menu as above, plus **Move into rulewarden's chain**.
+   - **Tool-owned** rules (`Docker`, `ufw`, …):
+     - **Locked** (default): 🔒, no handle. The menu shows only "Why is this locked?"; admins
+       also see "Unlock Docker's rules…", which links to Settings → Protection.
+     - **Unlocked:** 🔓 amber badge. Fully editable. Every change gets the inline tag
+       `runtime only` and the note "Docker may overwrite this; it's not restored at boot".
+   - Rules using extensions rulewarden can't model can be moved, deleted or edited in the expert
+     raw-line editor, but not field by field ("Uses `-m recent`: edit as raw line").
+     Untouched, they are always preserved byte-for-byte.
 4. **Policy footer.** "If no rule matches: **ACCEPT**" (or DROP/REJECT styling) with a help icon.
+
+A tool-owned chain (for example `DOCKER` in nat) opens in the same view. When locked, it shows a
+header notice, "🔒 Owned by Docker: read-only until an admin unlocks Docker's rules", with a
+"Why?" help link.
 
 Each row expands to show the exact canonical line, for example
 `-A RW-INPUT -s 198.51.100.0/24 -p tcp -m tcp --dport 22 -j ACCEPT`.
 
-- **Actions:** Add rule (top and bottom of the managed section) · Add from template · Show
+- **Actions:** Add rule (top and bottom of the rulewarden section, or at any position in an editable section) · Add from template · Show
   counters · Copy line · Filter rows (text filter across all columns).
 - **States:**
-  - Empty managed section: "No managed rules in INPUT yet." [Add rule] [Use a wizard]
+  - Empty rulewarden section: "No rulewarden rules in INPUT yet." [Add rule] [Use a wizard]
   - Chain doesn't exist live but does in the draft: "New chain (will be created on apply)".
 - **Viewer:** the same screen, no handles or menus, with "Read-only (viewer)" in the header.
 
@@ -160,15 +179,16 @@ ASCII wireframe (laptop):
 │ filter  nat  mangle  raw  | nftables (ro)                                         │
 ├──────────┬────────────────────────────────────────────────────────────────────────┤
 │ Built-in │ INPUT  policy [ACCEPT ▾] ?        12.4k pkts / 3.1 MB      [Counters ☐]│
-│ ▸INPUT   │ ┌─ 1  → rulewarden managed rules (RW-INPUT)  🔒 hook ?                ─┐│
-│  FORWARD │ ├─ Managed rules ─────────────────────────────────── [+ Add] [Template]┤│
+│ ▸INPUT   │ ┌─ 1  → rulewarden rules (RW-INPUT)  hook ?                          ─┐│
+│  FORWARD │ ├─ rulewarden rules ──────────────────────────────── [+ Add] [Template]┤│
 │  OUTPUT  │ │ ⠿ 1  tcp  198.51.100.0/24  any  dport 22     ACCEPT  ssh-admin   ⋯  ││
-│ Managed  │ │ ⠿ 2  all  any              any  ctstate R,E  ACCEPT  established ⋯  ││
+│ rulewarden││ ⠿ 2  all  any              any  ctstate R,E  ACCEPT  established ⋯  ││
 │  WEB     │ │+⠿ 3  tcp  any              any  dport 443    ACCEPT  https       ⋯  ││
-│ Foreign  │ │–⠿ 4  tcp  any              any  dport 8080   ACCEPT  old-app     ⋯  ││
-│  Docker▸ │ ├─ Other rules in INPUT (read-only) ───────────────────────────────────┤│
-│          │ │ 🔒 2  udp any any dport 51820 ACCEPT   [unmanaged]        [Adopt]   ││
-│          │ │ 🔒 3  all any any -j ufw-before-input  [ufw]                        ││
+│ Tool     │ │–⠿ 4  tcp  any              any  dport 8080   ACCEPT  old-app     ⋯  ││
+│  Docker🔒│ ├─ Other rules in INPUT ───────────────────────────────────────────────┤│
+│  ufw 🔓  │ │ ⠿ 2  udp any any dport 51820 ACCEPT   [unowned]               ⋯     ││
+│          │ │ ⠿ 3  all any any -j ufw-before-input  [ufw 🔓 runtime only]   ⋯     ││
+│          │ │ 🔒 4  all any any -j DOCKER-INPUT     [Docker 🔒]       Why locked? ││
 │          │ └─ If no rule matches: ACCEPT ? ───────────────────────────────────────┘│
 └──────────┴────────────────────────────────────────────────────────────────────────┘
 ```
@@ -186,7 +206,7 @@ the chain visible so the user sees where the rule lands.
 | Match: ports | Source/destination port, single, range `1000:2000` or list (auto-switches to `multiport`, max 15) | `-m tcp/udp --dport`, `-m multiport` |
 | Match: state | Conntrack state checkboxes NEW / ESTABLISHED / RELATED / INVALID | `-m conntrack --ctstate` |
 | Match: advanced (collapsed) | ICMP type, rate limit (`limit`), MAC source, address type, mark | per-module schema |
-| Action | ACCEPT · DROP · REJECT (with reject-with) · LOG (prefix, level) · RETURN · Jump to managed chain · nat targets (DNAT/SNAT/MASQUERADE/REDIRECT) shown **only** when valid for the table/chain | `-j` + options |
+| Action | ACCEPT · DROP · REJECT (with reject-with) · LOG (prefix, level) · RETURN · Jump to any chain in the same table · nat targets (DNAT/SNAT/MASQUERADE/REDIRECT) shown **only** when valid for the table/chain | `-j` + options |
 
 - **Live preview** under the form shows the canonical line, updated as the user types (htmx,
   debounced 300 ms, validated server-side):
@@ -224,6 +244,15 @@ the chain visible so the user sees where the rule lands.
 
   It ends with the note: "Native nftables tables (1) are not evaluated and may drop traffic
   independently."
+- **Docker impact panel** (when the draft touches FORWARD, `DOCKER-USER`, any Docker chain or
+  the nat/raw chains Docker uses). One row per published container port, plus "container
+  egress", each live vs after apply, for example "8080/tcp → 172.17.0.2:80 ✓ forwarded → ⛔ not
+  forwarded (FORWARD policy DROP, rule removed from DOCKER)". Regressions escalate exactly like
+  lockout risks.
+- **Tool-owned changes block** (when the draft touches an unlocked tool's chains): it lists each
+  owner with the chains touched, and the note "🔓 Runtime only: Docker may overwrite these
+  changes, and they are not restored at boot". The apply dialog repeats it with a required
+  acknowledgement checkbox per owner.
 - **Diff**, grouped by table → chain. Rule-level rows (added / removed / modified / moved) with
   the canonical lines, word-level highlighting inside modified lines, and a "Show unified
   restore diff" toggle for experts.
@@ -282,32 +311,39 @@ See §5 for the full flow. Screens involved:
   events.
 - **Actions** (operator and admin): **Revert to this version…** loads the version into a new
   draft and navigates to `/draft`, using the same review, lockout and timer flow. It is
-  disabled while an apply is pending. Also: Export this version (managed-only restore file).
+  disabled while an apply is pending. By default a revert restores rulewarden-owned and
+  unowned chains; a checklist lets the user also include chains of **unlocked** tool owners.
+  Also: Export this version (full snapshot, or the persistable part only).
+  Versions that touched tool-owned chains carry a `runtime only` badge.
 
 ### 3.8 Drift
 
-- **Banner** (all users): "⚠ Managed rules changed outside rulewarden 3 min ago. [Review]".
-  Shown only for *managed* drift. Hook repairs show as a toast and an audit entry.
-  Foreign/unmanaged/native changes appear only on the Drift page and the dashboard.
-- **Drift page:** grouped by class (managed, hook, unmanaged, foreign, native nft). Each group
-  shows a diff (live vs last confirmed), when it was first seen, and the likely cause where it
-  can be inferred ("Docker added DNAT for 172.17.0.5:8080").
-- **Actions** for managed drift (operator and admin):
+- **Banner** (all users): "⚠ Rules changed outside rulewarden 3 min ago. [Review]". Shown for
+  drift in rulewarden-owned or unowned chains, and when a tool overwrote one of your edits.
+  Hook repairs show as a toast and an audit entry. Routine tool-owned and native changes
+  appear only on the Drift page and the dashboard.
+- **Drift page:** grouped by class (rulewarden and unowned, hook, tool overwrote your edit,
+  tool-owned, native nft). Each group shows a diff (live vs last confirmed), when it was first
+  seen, and the likely cause where it can be inferred ("Docker added DNAT for 172.17.0.5:8080").
+- **Actions** for rulewarden-owned and unowned drift (operator and admin):
   - **Adopt.** Record live as a new version. It needs a comment, and nothing is applied to the
     kernel.
   - **Discard.** Re-apply the last confirmed version through the normal apply flow, with a timer.
-- Unmanaged items offer **Adopt into managed**. Foreign items are view only.
+- "Tool overwrote your edit" items offer **Re-apply my change** (normal apply flow; requires
+  the owner to still be unlocked). Routine tool-owned changes are informational.
 
 ### 3.9 Coexistence panel
 
 One card per detected component, each with status, what rulewarden does about it, and *why*:
 
-- **Docker** (iptables backend): "Docker owns DOCKER, DOCKER-USER, DOCKER-FORWARD … and some
-  rules in built-in chains (FORWARD, nat PREROUTING/POSTROUTING, raw PREROUTING). Editing them
-  would break container networking or be overwritten when Docker restarts, so rulewarden shows
-  them read-only. To filter container traffic, add rules to FORWARD in rulewarden; they're
-  hooked through DOCKER-USER, which Docker evaluates first." If Docker uses its nftables
-  backend, the text explains that its rules live in a native nft table instead.
+- **Docker** (iptables backend), with a 🔒/🔓 status and, for admins, an [Unlock…] / [Lock]
+  button: "Docker owns DOCKER, DOCKER-USER, DOCKER-FORWARD … and some rules in built-in chains
+  (FORWARD, nat PREROUTING/POSTROUTING, raw PREROUTING). They're locked by default because
+  editing them can break container networking, and Docker rebuilds them when containers or the
+  daemon restart, so your edits are temporary. You can unlock them to debug or fix something.
+  For lasting container filtering, add rules to FORWARD in rulewarden; they're hooked through
+  DOCKER-USER, which Docker evaluates first." If Docker uses its nftables backend, the text
+  explains that its rules live in a native nft table instead (not editable in v1).
 - **ufw:** active / installed-but-disabled / absent. When active: "⚠ ufw and rulewarden both
   manage this firewall. `ufw reload` or `ufw enable` can change rule order. Pick one tool."
 - **firewalld:** same pattern as ufw, with stronger wording: firewalld reloads may reset policy.
@@ -373,7 +409,12 @@ Settings are grouped into cards, and each change asks for a confirm and creates 
   the trade-off).
 - **Persistence:** status (netfilter-persistent detected? file last written? matches last
   confirmed?), plus a [Re-write persistence file] action.
-- **Coexistence:** extra foreign chain prefixes.
+- **Protection:** one row per detected tool owner (Docker, ufw, fail2ban, …): 🔒 Locked
+  (default) / 🔓 Unlocked toggle. Unlocking requires step-up re-authentication and a dialog
+  explaining the consequences (breakage risk, runtime-only, overwritten by the tool), and it is
+  audited. When the executor's host setting is `RULEWARDEN_FOREIGN_EDITS=deny`, the toggles are
+  disabled with "Disabled on the host by the executor configuration". Also: extra tool chain
+  prefixes.
 - **Security:** session lifetime, idle timeout, login lockout threshold and duration, require
   2FA for all admins.
 - **Syslog output:** off / host:port / protocol. Optional.
@@ -455,7 +496,7 @@ unless the user ticks "I understand this blocks my current connection", which al
 risky-apply path.
 
 Generated rule: `-I RW-INPUT 1 -s 203.0.113.0/24 -m comment --comment "block scanner" -j DROP`
-(blocks go at the **top** of the managed chain by default).
+(blocks go at the **top** of the rulewarden chain by default).
 
 ### 4.5 Templates
 
@@ -463,7 +504,7 @@ Generated rule: `-I RW-INPUT 1 -s 203.0.113.0/24 -m comment --comment "block sca
   ESTABLISHED,RELATED accept, ICMP echo rate-limited, SSH from subnet, DROP policy); Restrict
   rulewarden UI to subnet; Web server (80/443); WireGuard endpoint; Log and drop (LOG with
   rate limit followed by DROP).
-- **User templates:** created from a selection of managed rules ("Save as template") with
+- **User templates:** created from a selection of editable rules ("Save as template") with
   parameter placeholders (`{{subnet}}`, `{{port}}`, `{{iface}}`). The parameter schema is typed
   (cidr, port, iface, text) and validated with the same validators.
 - **Using a template:** fill in the parameters, preview the generated rules, choose the
@@ -501,7 +542,8 @@ stateDiagram-v2
 |---|---|---|
 | **Normal** | No lockout probe worsens, no policy change to DROP | Simple modal: "Apply 3 changes? Auto-rollback in 60 s unless you confirm." [Cancel] [Apply] |
 | **Caution** | Policy changes to DROP/REJECT, or a FORWARD/nat change on a Docker host | Same modal with a ⚠ block listing the impact items. Comment is required. |
-| **Risky** | Any probe goes from ACCEPT to DROP/REJECT/UNKNOWN | ⛔ modal in danger styling. Repeats the probe table. The timer default drops to 30 s ("shorter timer = shorter outage if you're locked out") but can still be edited. The user must **type the phrase** `apply and risk lockout` (case-insensitive, exact). The Apply button stays disabled until it matches. Comment required. |
+| **Tool-owned** | The draft touches an unlocked tool's chains (with no probe regression) | Caution modal plus one required checkbox per owner: "I understand Docker may overwrite these changes and that they are not restored at boot." Comment required. |
+| **Risky** | Any lockout probe goes from ACCEPT to DROP/REJECT/UNKNOWN, or any Docker impact probe regresses | ⛔ modal in danger styling. Repeats the probe table. The timer default drops to 30 s ("shorter timer = shorter outage if you're locked out") but can still be edited. The user must **type the phrase** `apply and risk lockout` (case-insensitive, exact). The Apply button stays disabled until it matches. Comment required. |
 
 ### 5.3 Pending
 
@@ -528,15 +570,15 @@ stateDiagram-v2
 
 ## 6. Interaction details
 
-### 6.1 Reordering managed rules
+### 6.1 Reordering rules
 
 - **Mouse and touch:** drag by the ⠿ handle (SortableJS, handle-only so text stays
   selectable). A drop zone line shows the target position. Rows can't be dropped into
-  read-only sections.
+  locked sections, and moving a rule between sections (for example from INPUT into RW-INPUT) is done with "Move into rulewarden's chain", not by dragging.
 - **Keyboard:** focus a row, then press **Alt+↑ / Alt+↓** to move it one position, or
   **Alt+Home / Alt+End** to move it to the top or bottom. The row menu also has *Move up*,
   *Move down* and *Move to position…*.
-- After each move, the server re-renders the managed section (htmx swap), focus returns to the
+- After each move, the server re-renders the affected section (htmx swap), focus returns to the
   moved row, and a polite live region announces "Rule 'https' moved to position 2 of 5".
 - Every move is a draft change (`↕ moved`) and can be undone (Ctrl+Z on the chain view, or
   revert that item in the draft).
@@ -582,8 +624,8 @@ Press `?` to show the shortcut list. Shortcuts are disabled while typing in a fi
 | `n` | New rule in the current chain |
 | `e` / `Enter` | Edit the focused rule |
 | `j` / `k` | Next / previous rule |
-| `Alt+↑` / `Alt+↓` | Move the focused managed rule |
-| `Del` | Delete the focused managed rule (opens the confirm) |
+| `Alt+↑` / `Alt+↓` | Move the focused editable rule |
+| `Del` | Delete the focused editable rule (opens the confirm) |
 | `/` | Focus the filter box |
 | `c` | Toggle counters |
 | `Ctrl+Z` | Undo the last draft change on this chain |
@@ -610,7 +652,7 @@ These are CSS custom properties on `:root` and `[data-theme=dark]`. The default 
 | `--warn` | `#8a5a00` | `#e3b341` | caution, drift; with ⚠ |
 | `--danger` | `#b42318` | `#f97066` | DROP/REJECT, destructive, lockout; with ⛔ |
 | `--pending` | `#6b3fa0` | `#b692f6` | apply pending; with ⏱ |
-| `--readonly-bg` | `#eef0f3` | `#20252c` | foreign/unmanaged rows; with 🔒 |
+| `--readonly-bg` | `#eef0f3` | `#20252c` | locked tool-owned rows; with 🔒 |
 | `--diff-add-bg` / `--diff-del-bg` | `#e6f4ea` / `#fdecea` | `#16331f` / `#3d1714` | diff rows; also prefixed `+` / `–` |
 
 - All text/background pairs meet WCAG 2.1 AA (≥ 4.5:1 for body text, ≥ 3:1 for large text
@@ -662,18 +704,21 @@ discards it. A DROP policy on INPUT is the classic "deny by default" firewall, b
 *you must have rules that allow SSH and established traffic*, or you will cut yourself off.
 rulewarden runs lockout checks whenever you change a policy.
 
-**Why are Docker's rules read-only?** (`docker-readonly`)
+**Why are Docker's rules locked?** (`docker-locked`)
 Docker creates and rewrites its own chains (DOCKER, DOCKER-FORWARD, …) and some rules in
-built-in chains every time containers start, stop or the daemon restarts. If rulewarden
-edited them, Docker would overwrite the change, or container networking would break. To
-control traffic to containers, add rules to FORWARD in rulewarden. They are evaluated via
-DOCKER-USER, before Docker's own rules.
+built-in chains every time containers start, stop or the daemon restarts. You *can* edit them:
+an admin can unlock Docker's rules in Settings → Protection. But your edits are temporary,
+because Docker overwrites them, and a wrong edit can break networking for every container. So
+they're locked until someone decides otherwise. For lasting control over container traffic,
+add rules to FORWARD in rulewarden. They are evaluated via DOCKER-USER, before Docker's own
+rules, and Docker leaves them alone.
 
 **Why does rulewarden insert one jump rule at the top?** (`hook-rule`)
-rulewarden keeps all its rules in its own chains (named RW-…). One rule at the top of each
-built-in chain, such as `-j RW-INPUT`, sends packets through them first. This lets rulewarden
-replace its rules atomically without touching anyone else's, and gives you an emergency
+New rules go into rulewarden's own chains (named RW-…) by default. One rule at the top of each
+built-in chain, such as `-j RW-INPUT`, sends packets through them first. Because no other tool
+rebuilds these chains, your rules stay where you put them. It also gives you an emergency
 off-switch: `iptables -D INPUT -j RW-INPUT` disables all of rulewarden's INPUT rules at once.
+You can still edit any other chain directly.
 
 **What is conntrack ESTABLISHED,RELATED?** (`ctstate`)
 The kernel tracks connections. ESTABLISHED matches packets belonging to a connection that has
@@ -699,10 +744,11 @@ create their own nftables tables. A packet has to be accepted by *every* table's
 same hook. If such a table drops it, an ACCEPT in rulewarden doesn't help. rulewarden shows
 these tables read-only so you can see them.
 
-**What is "adopt"?** (`adopt`)
-Rules added by hand (`iptables -A INPUT …`) aren't managed by rulewarden. Adopting one moves
-it into rulewarden's managed chain at the equivalent position, in a single atomic apply.
-After that it's versioned, diffable and revertible like any other managed rule.
+**What does "Move into rulewarden's chain" do?** (`move-to-rw`)
+Rules added by hand (`iptables -A INPUT …`) live directly in INPUT. You can edit them right
+there. Moving one into rulewarden's chain (RW-INPUT) keeps it at the equivalent position, in a
+single atomic apply, and puts it behind the one-command off-switch. Either way, every change is
+versioned, diffable and revertible.
 
 ## 9. Content and microcopy rules
 

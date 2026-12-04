@@ -9,7 +9,7 @@ recorded as ADRs in [`adr/`](adr/), the threats and mitigations in
 | Goal | Consequence for the design |
 |---|---|
 | A bad apply must never permanently lock anyone out | The apply flow is staged → diffed → validated → applied atomically → auto-rolled back unless confirmed. The rollback timer lives in the privileged backend, not the browser. |
-| Coexist with Docker, ufw, firewalld and other netfilter users | rulewarden writes only to **chains it owns** (`RW-*`) plus one hook rule per built-in chain. Everything else is read-only. |
+| Manage **every** iptables chain, while coexisting with Docker, ufw, firewalld and other netfilter users | Every chain and rule can be edited. Each one carries an **owner** label and a **protection level**. Chains owned by other tools are locked by default, an admin can unlock them per owner, and edits to them come with impact analysis. An apply replaces only the chains the draft touched. New rules go into rulewarden's own `RW-*` chains by default. |
 | Least privilege, even though the job is inherently root-equivalent | Two processes: an unprivileged **web** service and a minimal privileged **executor** that accepts only structured, validated operations over a Unix socket. |
 | Auditable | Every apply, rollback, revert and security event is recorded with who, when, what and why in a hash-chained audit log. Each applied ruleset is stored as a version. |
 | Easy to run | `docker compose up -d`, self-signed TLS on first run, admin bootstrapped with a one-time setup token. |
@@ -67,9 +67,11 @@ flowchart LR
 - Has a small fixed set of operations: `status`, `snapshot`, `apply`, `confirm`, `rollback`
   (see §6). It never accepts command lines or raw restore text.
 - **Re-validates everything independently.** It does not trust the web service. It re-parses
-  the requested managed state, checks every field against the allowlist, enforces ownership
-  (it writes only `RW-*` chains, hook rules, built-in policies and approved adoptions) and
-  renders the `iptables-restore` payload itself.
+  the requested change set, checks every field against the allowlist, enforces the
+  **protection policy** and renders the `iptables-restore` payload itself. Under that policy,
+  chains owned by other tools are writable only if the host-level setting
+  `RULEWARDEN_FOREIGN_EDITS=allow` is set (web cannot change it) and the request explicitly
+  acknowledges each owner it touches.
 - Owns the **rollback timer** and a crash-safe **pending-apply journal**. An unconfirmed apply
   is rolled back when the deadline passes, when the executor receives SIGTERM, and on
   executor start-up.
@@ -83,23 +85,36 @@ See [ADR-0002](adr/0002-privilege-separation.md). In short, the code that parses
 HTTP input, sessions and uploads (the web service) has no privileges. The code that holds
 `CAP_NET_ADMIN` is small and auditable, and it accepts only a narrow structured protocol.
 A compromised web service can still submit firewall changes. That is inherent, because it is
-the product. It cannot run commands, cannot touch Docker's or ufw's chains and cannot bypass
-the rollback timer.
+the product. It cannot run commands or bypass the rollback timer. If the operator has set
+`RULEWARDEN_FOREIGN_EDITS=deny` on the host, it also cannot touch Docker's or ufw's chains.
 
-## 3. The ownership model
+## 3. The ownership and protection model
 
-This is the core idea that makes coexistence and safe rollback possible. The full rationale is
-in [ADR-0003](adr/0003-apply-and-rollback.md) and [ADR-0005](adr/0005-coexistence.md).
+This is the core idea that lets rulewarden edit any chain while still coexisting safely with
+other tools. The full rationale is in [ADR-0003](adr/0003-apply-and-rollback.md) and
+[ADR-0005](adr/0005-coexistence.md).
 
-Every chain and every rule in a live snapshot is classified as exactly one of the following:
+**Every iptables chain and rule can be edited.** Each one in a live snapshot gets an **owner**
+label, and the owner decides its **protection level**:
 
-| Class | What | rulewarden may |
-|---|---|---|
-| **managed** | Chains named `RW-*`, and the single hook rule `-j RW-<CHAIN>` in each built-in chain | Create, edit, delete and reorder through the apply flow |
-| **policy** | The default policy of each built-in chain | Change through the apply flow (with lockout analysis) |
-| **foreign** | Rules and chains owned by a recognised tool: Docker (`DOCKER*`), ufw (`ufw-*`, `ufw6-*`), fail2ban (`f2b-*`), Kubernetes (`KUBE-*`), libvirt (`LIBVIRT_*`), CrowdSec, Tailscale (`ts-*`) and others in a configurable list, plus rules in built-in chains that jump to them or match Docker's known patterns | **Read only.** Shown with an owner badge and an explanation. |
-| **unmanaged** | Anything else, for example rules someone added by hand with `iptables -A INPUT ...` | Read only by default. Can be **adopted**, which atomically moves them into the managed chain. |
-| **native nft** | nftables tables not created by iptables-nft, for example a VPN client's `inet <vendor>` table, `inet firewalld` or Docker's future nftables backend | Read only (`nft list table`), with a warning that a drop there overrides an accept in iptables |
+| Owner | What | Protection | Persisted at boot |
+|---|---|---|---|
+| **rulewarden** | Chains named `RW-*`, and the hook rule `-j RW-<CHAIN>` in each built-in chain | Editable. This is the default home for new rules. | Yes |
+| **unowned** | Built-in chain policies, user chains and rules not recognised as belonging to any tool, for example rules added by hand with `iptables -A INPUT ...` | Editable in place, with lockout analysis. Can optionally be moved into the managed section. | Yes |
+| **tool-owned** | Rules and chains owned by a recognised tool: Docker (`DOCKER*`), ufw (`ufw-*`, `ufw6-*`), fail2ban (`f2b-*`), Kubernetes (`KUBE-*`), libvirt (`LIBVIRT_*`), CrowdSec, Tailscale (`ts-*`) and others in a configurable list, plus rules in built-in chains that jump to them or match Docker's known patterns | **Locked by default.** An admin unlocks editing per owner in Settings. Once unlocked, operators can edit, behind a warning dialog, impact analysis and a typed confirmation. | **No.** These are runtime-only, because the owning tool regenerates its rules (Docker when containers or the daemon restart, ufw on reload). The UI says so on every such edit. |
+| **native nft** | nftables tables not created by iptables-nft, for example a VPN client's `inet <vendor>` table, `inet firewalld` or Docker's future nftables backend | Read only (`nft list table`). They are not iptables, so they are out of v1's scope. A warning explains that a drop there overrides an accept in iptables. | n/a |
+
+The lock on tool-owned chains is there to prevent surprises, not to forbid editing. Editing
+Docker's chains is legitimate, for example to debug or to remove a stale rule. However, the
+owning tool can silently undo the change, and a wrong edit can break every container on the
+host. The lock makes that a deliberate, audited choice.
+
+There are two independent gates:
+
+1. **Admin setting in the UI** (per owner, default *locked*). This is the everyday control.
+2. **Executor setting on the host**, `RULEWARDEN_FOREIGN_EDITS=allow|deny` (default `allow`).
+   Setting it to `deny` makes tool-owned chains read-only even if web is compromised, because
+   web cannot change it.
 
 **Hooks.** For each built-in chain that has managed rules, rulewarden keeps exactly one jump
 rule at **position 1**, such as `-A INPUT -j RW-INPUT`, so managed rules are evaluated before
@@ -109,9 +124,11 @@ and Docker always jumps to it before its own forwarding rules. Hook placement is
 every drift scan and repaired automatically (with an audit event) if Docker or another tool
 moves it.
 
-**Emergency off-switch.** Because all managed rules hang off one hook per chain, an operator
-at the console can disable rulewarden's INPUT rules instantly with
-`iptables -D INPUT -j RW-INPUT`, without touching anything else. The runbook documents this.
+**Emergency off-switch.** Because rules in `RW-*` chains hang off one hook per chain, an
+operator at the console can disable them instantly with `iptables -D INPUT -j RW-INPUT`,
+without touching anything else. This is one reason new rules go into `RW-*` chains by default.
+In-place edits to other chains are rolled back by the timer, but they are not covered by the
+off-switch. The runbook documents both.
 
 ## 4. Data model
 
@@ -120,19 +137,26 @@ at the console can disable rulewarden's INPUT rules instantly with
 ```text
 Ruleset          { family: ipv4, backend: nft|legacy, tables: map[TableName]Table }
 Table            { name: filter|nat|mangle|raw, chains: []Chain }
-Chain            { name, builtin: bool, policy: ACCEPT|DROP|"-", counters, class, rules: []Rule }
+Chain            { name, builtin: bool, policy: ACCEPT|DROP|"-", counters, owner, rules: []Rule }
 Rule             { protocol?, src?, dst?, inIface?, outIface?, fragment?,   // each may be negated
-                   matches: []Match, target: Target, comment?, counters, class, owner?, raw }
+                   matches: []Match, target: Target, comment?, counters, owner, raw }
 Match            { module: "tcp"|"udp"|"conntrack"|"multiport"|..., options: []Option }
 Option           { name: "--dport", negated: bool, args: []string }   // typed by per-module schema
 Target           { kind: verdict|jump|extension, name: "ACCEPT"|"RW-WEB"|"DNAT"|..., options: []Option }
-ManagedState     { per table: policies map[builtin]Policy, chains []Chain (RW-* only),
-                   adoptions []AdoptedRule }
+ChangeSet        { family, base_snapshot_id,
+                   chains: []ChainChange,            // only chains the draft touched
+                   owner_acks: []Owner }             // tool owners explicitly acknowledged
+ChainChange      { table, chain, op: create|replace|delete|set-policy,
+                   base_hash,                        // SHA-256 of the chain's canonical text when the draft was based
+                   desired: Chain }                  // full desired contents (for create/replace)
 ```
 
 - **Parsing** handles any line `iptables-save` can produce. Rules using modules outside the
-  allowlist are kept as tokenised `raw` text so they can be displayed. Only fully modelled rules
-  can be managed or adopted.
+  allowlist are kept as tokenised `raw` text and rendered back **byte-for-byte**. This means
+  an edited chain can contain rules rulewarden cannot model (for example `-m recent` in a
+  Docker or ufw chain): those rules are preserved untouched, and only fully modelled rules can be
+  edited field by field. An expert "raw line" editor is available for the rest. It still parses
+  and validates the line, and rejects unknown modules.
 - **Rendering** emits the canonical form that `iptables-save` prints (explicit `-m tcp`, `/32`
   on host addresses, fixed option order). That keeps diffs and drift detection free of noise.
   After every apply, the *observed* canonical text is stored as the version's baseline.
@@ -161,8 +185,8 @@ erDiagram
     USER { int id PK; text username UK; text password_hash; text role; blob totp_secret_enc; bool totp_enabled; bool require_2fa; int failed_logins; datetime locked_until; bool disabled; datetime created_at }
     SESSION { blob id_hash PK; int user_id FK; bool mfa_passed; text ip; text user_agent; datetime created_at; datetime last_seen; datetime expires_at }
     RECOVERY_CODE { int id PK; int user_id FK; text code_hash; datetime used_at }
-    DRAFT { int id PK; int user_id FK; int base_version_id FK; json managed_state; datetime updated_at }
-    VERSION { int id PK; int parent_id FK; text kind; text status; json managed_state; text canonical_text; text diff_text; text comment; int author_id FK; datetime created_at }
+    DRAFT { int id PK; int user_id FK; int base_version_id FK; json change_set; datetime updated_at }
+    VERSION { int id PK; int parent_id FK; text kind; text status; json change_set; text snapshot_text; text diff_text; text owners_touched; text comment; int author_id FK; datetime created_at }
     APPLY { text apply_id PK; int version_id FK; int requested_by FK; int rollback_seconds; datetime deadline; datetime confirmed_at; int confirmed_by FK; datetime rolled_back_at; text outcome; text reason }
     TEMPLATE { int id PK; text name; bool builtin; json params_schema; json rules; int created_by FK }
     AUDIT_EVENT { int id PK; datetime ts; int actor_id FK; text actor_ip; text type; text target; json details; blob prev_hash; blob hash }
@@ -172,6 +196,10 @@ erDiagram
 
 - `VERSION.kind` is one of `bootstrap`, `apply`, `revert`, `adopt`, `import` or `drift-adopt`.
   `VERSION.status` is one of `pending`, `confirmed`, `rolled_back` or `failed`.
+  `VERSION.snapshot_text` is the full observed `iptables-save` output (without counters)
+  right after the apply. A **revert** to version *M* builds a draft that restores *M*'s contents
+  for every rulewarden-owned and unowned chain that differs from live. Tool-owned chains are
+  included only if the user selects them and their owner is unlocked.
 - TOTP secrets are encrypted at rest with AES-256-GCM using a key from `RULEWARDEN_SECRET_KEY`
   (environment variable or Docker secret). Recovery codes and session IDs are stored only as
   hashes.
@@ -182,8 +210,8 @@ erDiagram
 
 | File | Purpose |
 |---|---|
-| `pending.json` | The apply in flight: `apply_id`, deadline, rendered apply payload and the **pre-validated rollback payload**. Written and fsynced *before* the kernel is touched. |
-| `last-confirmed.rules` | The managed-only restore payload of the last confirmed state. Used for start-up reconciliation and break-glass recovery. |
+| `pending.json` | The apply in flight: `apply_id`, deadline, the touched chains' pre-apply contents, the rendered apply payload, the **pre-validated rollback payload**, and (after apply) the observed post-apply contents used for the rollback merge. Written and fsynced *before* the kernel is touched. |
+| `last-confirmed.rules` | The persistable part (rulewarden-owned and unowned chains, plus policies) of the last confirmed state. Used for start-up reconciliation and break-glass recovery. |
 | `/etc/iptables/rules.v4` (bind mount) | The persistence target, written atomically on confirm. See [ADR-0004](adr/0004-persistence.md). |
 
 ## 5. Key flows
@@ -199,16 +227,17 @@ sequenceDiagram
     participant K as kernel
 
     U->>W: Edit rules (draft, based on version N)
-    W->>W: Validate, diff vs live, lockout analysis
-    U->>W: Apply (comment, timer 60s, extra confirmation if risky)
-    W->>E: apply{apply_id, managed_state, rollback_seconds}
+    W->>W: Validate, diff vs live, lockout + Docker impact analysis
+    U->>W: Apply (comment, timer 60s, extra confirmation if risky or tool-owned)
+    W->>E: apply{apply_id, change_set, owner_acks, rollback_seconds}
     E->>K: iptables-save (snapshot S0)
-    E->>E: Re-validate, check ownership, render P1 (new) and R0 (rollback)
+    E->>E: Freshness check: each touched chain in S0 still matches base_hash, else reject (conflict)
+    E->>E: Re-validate, check protection policy, render P1 (new) and R0 (touched chains as in S0)
     E->>K: iptables-restore --test --noflush P1 and R0
     E->>E: Write pending.json (fsync) with deadline
     E->>K: iptables-restore --noflush P1 (atomic)
-    E->>K: iptables-save and verify managed part == expected
-    E-->>W: applied{deadline, observed canonical text}
+    E->>K: iptables-save and verify touched chains == expected (store as B)
+    E-->>W: applied{deadline, observed text}
     W-->>U: Countdown + Confirm button (all users see a "pending apply" banner)
     alt Confirmed in time (a new request reaches the server through the new rules)
         U->>W: Confirm
@@ -216,11 +245,13 @@ sequenceDiagram
         E->>E: Write last-confirmed.rules and rules.v4, delete pending.json
         E-->>W: confirmed
     else Deadline passes / browser gone / SIGTERM / executor restart
-        E->>K: iptables-restore --noflush R0 (atomic)
+        E->>K: iptables-save (live L)
+        E->>E: Touched chains unchanged since apply (L == B)? use R0. Else three-way merge (S0, B, L) and --test it
+        E->>K: iptables-restore --noflush rollback payload (atomic)
         E->>E: Verify, delete pending.json, record outcome
         W->>W: Next poll: version marked rolled_back + audit event
     end
-    E->>K: Phase 2: delete obsolete, now-unreferenced RW-* chains (separate transaction)
+    E->>K: Phase 2: delete chains removed by the draft, now unreferenced (separate transaction)
 ```
 
 Notes:
@@ -232,8 +263,16 @@ Notes:
 - Chain deletion happens in a second transaction, because on nf_tables a chain cannot be deleted
   in the same batch that removes the last jump to it. A failed phase 2 only leaves an empty,
   unreferenced chain behind. It does not change behaviour.
-- Rollback restores only the **managed state**. Docker rules added during the timer window
-  (for example a container that started) are left alone.
+- **Only the chains the draft touched are written, and only those are rolled back.** Untouched
+  chains, including all of Docker's chains unless you edited one, are never part of the payload.
+- A touched chain is replaced as a whole and atomically (`:CHAIN` declaration for user chains,
+  `-F CHAIN` followed by the full contents for built-in chains). The freshness check makes sure
+  nobody changed it since the draft was based. Rules rulewarden cannot model are carried through
+  byte-for-byte.
+- If another tool changes a touched chain during the timer window (for example Docker adds a
+  MASQUERADE rule to `nat POSTROUTING` because a new network was created), the rollback does a
+  **three-way merge**. It restores the pre-apply contents and re-applies the other tool's
+  concurrent changes, so they are not lost. See [ADR-0003](adr/0003-apply-and-rollback.md).
 - Only one apply can be pending at a time. The executor enforces this.
 
 ### 5.2 Revert
@@ -250,9 +289,9 @@ with the last confirmed version:
 | Drift | Example | Action |
 |---|---|---|
 | Hook missing or moved | Docker restart reinserted its jumps above ours | **Auto-repair** (move the hook back to position 1), audited. Can be turned off. |
-| Managed chain changed | Someone ran `iptables -A RW-INPUT ...` by hand | Banner shows a diff. An operator can **adopt** it (record it as a new version) or **discard** it (re-apply the last version through the normal apply flow). |
-| Unmanaged rule changed | Manual `iptables -I INPUT ...` | Info notice, offered for adoption |
-| Foreign change | Docker added a container's DNAT | Info only, collapsed by default |
+| rulewarden-owned or unowned chain changed | Someone ran `iptables -A RW-INPUT ...` or `iptables -I INPUT ...` by hand | Banner shows a diff. An operator can **adopt** it (record it as a new version) or **discard** it (re-apply the last version through the normal apply flow). |
+| Tool-owned change | Docker added a container's DNAT | Info only, collapsed by default |
+| A tool reverted a rulewarden edit | Docker rebuilt `DOCKER` and dropped a rule you edited in v43 | Notice: "Docker overwrote your change from v43", with an option to re-apply it |
 | Native nft table changed | VPN client reconnected | Info only |
 
 ### 5.4 Lockout analysis
@@ -269,6 +308,14 @@ cannot model), the UI shows a prominent warning. The user must type a confirmati
 a shorter rollback timer is suggested. The evaluator is deliberately conservative. It cannot see
 native nftables tables, and the UI says so.
 
+**Docker impact analysis** runs whenever the draft touches FORWARD, `DOCKER-USER`, any Docker
+chain, nat PREROUTING, OUTPUT or POSTROUTING, or raw PREROUTING. The same evaluator follows each
+**published container port** found in the snapshot through the path nat `PREROUTING` → `DOCKER`
+(DNAT) → filter `FORWARD` (live vs draft). It also checks that container egress still works (the
+FORWARD jumps and MASQUERADE for each bridge subnet). Any regression, for example "port
+8080 → 172.17.0.2:80 would no longer be forwarded", is shown with the same escalation as a
+lockout risk.
+
 ## 6. Executor protocol
 
 - Transport: Unix stream socket `/run/rulewarden/executor.sock` on a volume shared only with
@@ -281,7 +328,7 @@ native nftables tables, and the UI says so.
 |---|---|---|
 | `status` | — | backend, iptables version, persistence mode, pending apply (if any), executor version |
 | `snapshot` | `{counters: bool}` | raw `iptables-save` text, native nft table list and texts, timestamp |
-| `apply` | `{apply_id, actor, managed_state, adoptions, rollback_seconds}` | `{deadline, observed_text}` or a structured error |
+| `apply` | `{apply_id, actor, change_set, owner_acks, rollback_seconds}` | `{deadline, observed_text}` or a structured error (`conflict`, `validation`, `forbidden_owner`, `kernel_rejected`) |
 | `confirm` | `{apply_id, actor}` | `{confirmed_at, persisted: bool}` |
 | `rollback` | `{apply_id, actor, reason}` | `{rolled_back_at}` |
 
@@ -293,6 +340,7 @@ The executor enforces `rollback_seconds` within [15, 600]. There is no way to ap
 docker-compose.yml
 ├── rulewarden-executor   network_mode: host, cap_drop: [ALL], cap_add: [NET_ADMIN] (+NET_RAW only for legacy),
 │                         read_only: true, security_opt: [no-new-privileges:true], user: root,
+│                         env: RULEWARDEN_FOREIGN_EDITS=allow|deny (host-level gate for tool-owned chains),
 │                         volumes: executor-state, run-socket, /etc/iptables (rw), /run/xtables.lock,
 │                                  /etc/alternatives (ro, backend detection)
 └── rulewarden-web        network_mode: host, cap_drop: [ALL], read_only: true, user: 65532,
@@ -323,4 +371,4 @@ executor on `debian:trixie-slim` with iptables 1.8.11 (both backends), pinned by
 - **ip6tables:** `family: ipv6` in the model, a second executor backend (`ip6tables-restore`)
   and ICMPv6-aware lockout probes. The UI already scopes everything per family.
 - **Native nftables management:** a different `Backend` implementation behind the same
-  `ManagedState` → payload interface. The ownership model maps onto an `inet rulewarden` table.
+  `ChangeSet` → payload interface. The ownership model maps onto an `inet rulewarden` table.

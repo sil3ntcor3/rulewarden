@@ -9,10 +9,13 @@ anything in the apply, rollback, ownership or executor code.
 1. **No shell, no string-built commands.** Run `iptables-save` and `iptables-restore` with
    `exec.Command` and a fixed argv. Restore payloads go on stdin and are rendered from the typed
    model in `internal/rules`.
-2. **Ownership.** rulewarden writes only `RW-*` chains, one hook rule per built-in chain (the
-   FORWARD hook lives in `DOCKER-USER` on Docker hosts), built-in policies, and deletions of
-   *unmanaged* rules being adopted. It never flushes, deletes or reorders Docker, ufw or other
-   foreign chains. The executor enforces this independently of web.
+2. **Ownership and protection.** Any iptables chain is editable, but an apply writes **only the
+   chains the draft touched**, each replaced atomically after a freshness check. Untouched
+   chains are never in a payload. Tool-owned chains (Docker, ufw, …) are writable only when the
+   owner is unlocked in the UI, the apply carries an owner acknowledgement, and the executor's
+   host setting `RULEWARDEN_FOREIGN_EDITS` is `allow`. The executor enforces this independently
+   of web. Tool-owned edits are runtime-only and never persisted. New rules default to `RW-*`
+   chains (the FORWARD hook lives in `DOCKER-USER` on Docker hosts).
 3. **Every apply is atomic and has a rollback timer** owned by the executor (15–600 s), with the
    journal written before the kernel is touched. Only confirmed state is persisted.
 4. **`iptables-restore --test` checks syntax only.** Reference and semantic checks are our job.
@@ -39,7 +42,7 @@ anything in the apply, rollback, ownership or executor code.
 2. Before each live-ruleset change: `sudo iptables-save > ~/fw-baseline-<ts>.rules`, then arm a
    dead-man switch: `sudo systemd-run --on-active=5min --unit=rw-deadman-<ts> /bin/sh -c '/usr/sbin/iptables-restore < /home/<user>/fw-baseline-<ts>.rules'`.
    Cancel it (`systemctl stop rw-deadman-<ts>.timer`) only after confirming SSH still works.
-3. Never block 22/tcp or the admin workstation's source IP. Never touch Docker's or ufw's chains.
+3. Never block 22/tcp or the admin workstation's source IP. Never touch the real host's Docker or ufw chains: the product's tool-owned editing is tested only in network namespaces with fixtures.
 4. At the end of the session, diff the live ruleset against the baseline and show the result to
    the maintainer.
 5. Watch for native nftables tables from other software (VPN clients, firewalld). They filter
