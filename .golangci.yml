@@ -1,0 +1,22 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - gosec
+    - misspell
+    - nilerr
+  settings:
+    staticcheck:
+      checks: ["all", "-ST1000", "-ST1003", "-ST1016", "-ST1020", "-ST1021", "-ST1022", "-QF1001"]
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [gosec]
+      # Narrowing conversions in the value parsers are bounded by parseDec's max argument
+      # (for example parseDec(s, 255) before uint8). The rate period is at most 864e6.
+      - path: internal/rules/values\.go
+        text: "G115:"
+        linters: [gosec]

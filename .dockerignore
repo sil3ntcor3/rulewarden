@@ -1,0 +1,6 @@
+# Only what the image build needs. Never send local secrets or host notes as build context.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/

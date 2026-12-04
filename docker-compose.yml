@@ -1,0 +1,65 @@
+# rulewarden: two services, see docs/adr/0002-privilege-separation.md.
+#
+#   cp .env.example .env    # then set RULEWARDEN_SECRET_KEY
+#   docker compose up -d
+#   docker compose logs web # setup token and TLS fingerprint
+#
+# On hosts that use the iptables-legacy backend, add docker-compose.legacy.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.legacy.yml up -d
+
+name: rulewarden
+
+services:
+  executor:
+    image: sil3ntcor3/rulewarden-executor:${RULEWARDEN_VERSION:-latest}
+    build:
+      context: .
+      target: executor
+    network_mode: host # it must see the host's netfilter state
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    # An unconfirmed apply is rolled back on SIGTERM; give it time.
+    stop_grace_period: 90s
+    environment:
+      RULEWARDEN_FOREIGN_EDITS: ${RULEWARDEN_FOREIGN_EDITS:-allow}
+      RULEWARDEN_BACKEND: ${RULEWARDEN_BACKEND:-auto}
+      RULEWARDEN_EXTRA_TOOL_PREFIXES: ${RULEWARDEN_EXTRA_TOOL_PREFIXES:-}
+    volumes:
+      - executor-state:/var/lib/rulewarden-executor
+      - socket:/run/rulewarden
+      - /etc/alternatives:/host/etc/alternatives:ro
+
+  web:
+    image: sil3ntcor3/rulewarden:${RULEWARDEN_VERSION:-latest}
+    build:
+      context: .
+      target: web
+    network_mode: host # UI traffic meets the host's INPUT chain, like SSH (exact lockout analysis)
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    restart: unless-stopped
+    depends_on:
+      executor:
+        condition: service_healthy
+    environment:
+      RULEWARDEN_LISTEN: ${RULEWARDEN_LISTEN:-0.0.0.0:9473}
+      RULEWARDEN_SECRET_KEY: ${RULEWARDEN_SECRET_KEY:?set RULEWARDEN_SECRET_KEY in .env (openssl rand -base64 32)}
+      RULEWARDEN_TRUSTED_PROXIES: ${RULEWARDEN_TRUSTED_PROXIES:-}
+      RULEWARDEN_SSH_PORTS: ${RULEWARDEN_SSH_PORTS:-22}
+      RULEWARDEN_TLS_CERT: ${RULEWARDEN_TLS_CERT:-}
+      RULEWARDEN_TLS_KEY: ${RULEWARDEN_TLS_KEY:-}
+    volumes:
+      - web-data:/data
+      - socket:/run/rulewarden
+
+volumes:
+  executor-state:
+  web-data:
+  socket:
