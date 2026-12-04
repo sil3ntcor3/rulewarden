@@ -1,0 +1,38 @@
+# --- Local, private configuration (never commit) ---
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+!*.local.example
+
+# Host-specific notes, ruleset dumps and baselines
+/private/
+*.rules.bak
+fw-baseline-*.rules
+
+# --- Runtime data ---
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.pem
+*.key
+*.crt
+
+# --- Build and test output ---
+/bin/
+/dist/
+/build/
+coverage.out
+coverage.html
+*.test
+*.prof
+
+# --- Tooling ---
+.idea/
+.vscode/
+*.swp
+.DS_Store
+node_modules/
