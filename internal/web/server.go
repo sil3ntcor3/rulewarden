@@ -99,8 +99,9 @@ func (s *Server) Handler() http.Handler {
 	h = cop.Handler(h)
 	h = s.withSession(h)
 	h = limitBody(1<<20, h)
-	h = clientIPMiddleware(s.Cfg.TrustedProxies)(h)
 	h = accessLog(s.Log, h)
+	// clientIP wraps accessLog so the access log sees the resolved client address.
+	h = clientIPMiddleware(s.Cfg.TrustedProxies)(h)
 	h = requestID(h)
 	h = securityHeaders(h)
 	return h

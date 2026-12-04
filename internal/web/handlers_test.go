@@ -446,3 +446,33 @@ func (w tWriter) Write(p []byte) (int, error) {
 	w.t.Log(strings.TrimSpace(string(p)))
 	return len(p), nil
 }
+
+func TestAccessLogHasClientIP(t *testing.T) {
+	h := newHarness(t)
+	var buf strings.Builder
+	var mu sync.Mutex
+	h.srv.Log = slog.New(slog.NewTextHandler(lockedWriter{&mu, &buf}, nil))
+	ts := httptest.NewTLSServer(h.srv.Handler())
+	defer ts.Close()
+	resp, err := ts.Client().Get(ts.URL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(buf.String(), "ip=127.0.0.1") {
+		t.Fatalf("access log lacks the client IP:\n%s", buf.String())
+	}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
