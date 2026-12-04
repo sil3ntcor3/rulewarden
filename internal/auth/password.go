@@ -47,7 +47,7 @@ const (
 func (p Params) validate() error {
 	if p.Memory < 8*uint32(p.Threads) || p.Memory > maxMemoryKiB || p.Time == 0 || p.Time > maxTime ||
 		p.Threads == 0 || p.SaltLen < 8 || p.SaltLen > maxSaltLen || p.KeyLen < 16 || p.KeyLen > maxKeyLen {
-		return fmt.Errorf("auth: unsupported argon2id parameters %+v", p)
+		return errors.New("auth: unsupported argon2id parameters (memory, time, threads, salt or key length out of range)")
 	}
 	return nil
 }

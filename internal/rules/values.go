@@ -3,6 +3,7 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -30,6 +31,42 @@ func parseDec(s string, max uint64) (uint64, bool) {
 	return n, true
 }
 
+// The typed wrappers repeat the bound check next to each narrowing conversion, so the
+// conversion is visibly safe to readers and to static analysis.
+
+func decU32(s string) (uint32, bool) {
+	n, ok := parseDec(s, math.MaxUint32)
+	if !ok || n > math.MaxUint32 {
+		return 0, false
+	}
+	return uint32(n), true
+}
+
+func decU16(s string, max uint16) (uint16, bool) {
+	n, ok := parseDec(s, uint64(max))
+	if !ok || n > math.MaxUint16 {
+		return 0, false
+	}
+	return uint16(n), true
+}
+
+func decU8(s string, max uint8) (uint8, bool) {
+	n, ok := parseDec(s, uint64(max))
+	if !ok || n > math.MaxUint8 {
+		return 0, false
+	}
+	return uint8(n), true
+}
+
+// decSmall parses a small non-negative number (at most 255) into an int.
+func decSmall(s string, max uint8) (int, bool) {
+	n, ok := parseDec(s, uint64(max))
+	if !ok || n > math.MaxUint8 {
+		return 0, false
+	}
+	return int(n), true
+}
+
 // parseUint32 parses a decimal or 0x-prefixed hexadecimal 32-bit value.
 func parseUint32(s string) (uint32, bool) {
 	if len(s) > 2 && (s[:2] == "0x" || s[:2] == "0X") {
@@ -43,18 +80,17 @@ func parseUint32(s string) (uint32, bool) {
 		}
 		return uint32(n), true
 	}
-	n, ok := parseDec(s, 0xffffffff)
-	return uint32(n), ok
+	return decU32(s)
 }
 
 // ---- ports ----
 
 func parsePort(s string) (uint16, error) {
-	n, ok := parseDec(s, 65535)
+	n, ok := decU16(s, math.MaxUint16)
 	if !ok {
 		return 0, fmt.Errorf("%q is not a port number (0-65535)", s)
 	}
-	return uint16(n), nil
+	return n, nil
 }
 
 // parseColonRange parses the tcp/udp/conntrack port syntax: "p", "a:b", ":b" or "a:".
@@ -182,8 +218,8 @@ func parseIPv4(s string) (netip.Addr, error) {
 
 // parseMaskLen accepts "/24"-style lengths and contiguous dotted masks.
 func parseMaskLen(s string) (int, error) {
-	if n, ok := parseDec(s, 32); ok {
-		return int(n), nil
+	if n, ok := decSmall(s, 32); ok {
+		return n, nil
 	}
 	m, err := parseIPv4(s)
 	if err != nil {
@@ -366,8 +402,8 @@ func parseProto(s string) (int, error) {
 	if n, ok := protoByName[strings.ToLower(s)]; ok {
 		return n, nil
 	}
-	if n, ok := parseDec(s, 255); ok {
-		return int(n), nil
+	if n, ok := decSmall(s, 255); ok {
+		return n, nil
 	}
 	return 0, fmt.Errorf("unknown protocol %q; use tcp, udp, udplite, icmp, esp, ah, sctp, gre, all or a number 0-255", s)
 }
@@ -470,18 +506,18 @@ func parseICMPType(s string) (icmpName, error) {
 		}
 	}
 	t, c, hasCode := strings.Cut(s, "/")
-	tn, ok := parseDec(t, 255)
+	tn, ok := decU8(t, math.MaxUint8)
 	if !ok {
 		return icmpName{}, fmt.Errorf("unknown ICMP type %q; use a name such as echo-request or a number, optionally type/code", s)
 	}
 	if !hasCode {
-		return icmpName{typ: uint8(tn), cmin: 0, cmax: 0xff}, nil
+		return icmpName{typ: tn, cmin: 0, cmax: 0xff}, nil
 	}
-	cn, ok := parseDec(c, 255)
+	cn, ok := decU8(c, math.MaxUint8)
 	if !ok {
 		return icmpName{}, fmt.Errorf("ICMP code %q is not a number 0-255", c)
 	}
-	return icmpName{typ: uint8(tn), cmin: uint8(cn), cmax: uint8(cn)}, nil
+	return icmpName{typ: tn, cmin: cn, cmax: cn}, nil
 }
 
 func checkICMPType(s string) error {
@@ -758,8 +794,8 @@ func parseLogLevel(s string) (int, error) {
 	if n, ok := logLevels[s]; ok {
 		return n, nil
 	}
-	if n, ok := parseDec(s, 7); ok {
-		return int(n), nil
+	if n, ok := decSmall(s, 7); ok {
+		return n, nil
 	}
 	return 0, fmt.Errorf("unknown log level %q; use 0-7 or emerg, alert, crit, error, warning, notice, info, debug", s)
 }
@@ -842,7 +878,7 @@ func parseRate(s string) (uint32, error) {
 		return 0, fmt.Errorf("rate %q must be a positive number, optionally /second, /minute, /hour or /day", s)
 	}
 	period := xtLimitScale * mult / r
-	if period == 0 {
+	if period == 0 || period > math.MaxUint32 {
 		return 0, fmt.Errorf("rate %q is too fast (at most %d/second)", s, xtLimitScale)
 	}
 	return uint32(period), nil

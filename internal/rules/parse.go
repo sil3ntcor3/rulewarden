@@ -128,6 +128,9 @@ func (p *docParser) chainDecl(n int, decl string) error {
 		return perr(n, "built-in chain %q needs a policy", name)
 	case !c.Builtin && policy != "-":
 		return perr(n, "user chain %q cannot have policy %q", name, policy)
+	case c.Builtin && !isPolicyWord(policy):
+		// Only the syntax is checked here; ValidateRuleset decides which policies are allowed.
+		return perr(n, "built-in chain %q has a malformed policy %q", name, policy)
 	case c.Builtin:
 		c.Policy = policy
 	}
@@ -470,4 +473,18 @@ func (p *ruleParser) heuristicToken(t token) error {
 	last.Args = append(last.Args, t.text)
 	*p.opts = opts
 	return nil
+}
+
+// isPolicyWord reports whether s looks like a target name (A-Z only), as iptables-save prints
+// policies. Anything else could not be rendered back unchanged.
+func isPolicyWord(s string) bool {
+	if s == "" || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 'A' || s[i] > 'Z' {
+			return false
+		}
+	}
+	return true
 }

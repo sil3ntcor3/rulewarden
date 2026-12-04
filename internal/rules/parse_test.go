@@ -333,3 +333,15 @@ func TestParseLimits(t *testing.T) {
 		t.Error("truncate")
 	}
 }
+
+func TestBuiltinPolicyMustBeAWord(t *testing.T) {
+	for _, doc := range []string{
+		"*nat\n:PREROUTING ACC\"00\nCOMMIT\n",
+		"*filter\n:INPUT accept [0:0]\nCOMMIT\n",
+		"*filter\n:INPUT \"ACCEPT\" [0:0]\nCOMMIT\n",
+	} {
+		if _, err := Parse(doc); err == nil {
+			t.Errorf("Parse accepted %q", doc)
+		}
+	}
+}

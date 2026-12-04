@@ -11,6 +11,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +21,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -55,8 +58,9 @@ func main() {
 	}
 }
 
-// healthcheck connects to the local listener. The certificate is not verified: the probe
-// stays on this host and only checks that the service answers.
+// healthcheck connects to the local listener and accepts exactly the certificate this
+// service presents (the self-signed one in the data directory, or RULEWARDEN_TLS_CERT), so
+// no certificate check is ever disabled.
 func healthcheck() error {
 	cfg, err := web.LoadConfig(os.Getenv)
 	if err != nil {
@@ -72,9 +76,11 @@ func healthcheck() error {
 			host = "::1"
 		}
 	}
-	c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // loopback self-probe only
-	}}
+	tc, err := pinnedTLS(cfg)
+	if err != nil {
+		return err
+	}
+	c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: tc}}
 	resp, err := c.Get("https://" + net.JoinHostPort(host, port) + "/healthz")
 	if err != nil {
 		return err
@@ -84,6 +90,41 @@ func healthcheck() error {
 		return fmt.Errorf("healthz: %s", resp.Status)
 	}
 	return nil
+}
+
+// pinnedTLS trusts only the served certificate chain and verifies it for the first name the
+// leaf certificate carries.
+func pinnedTLS(cfg web.Config) (*tls.Config, error) {
+	path := cfg.TLSCert
+	if path == "" {
+		path = filepath.Join(cfg.DataDir, "tls", "cert.pem")
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // the service's own certificate path
+	if err != nil {
+		return nil, fmt.Errorf("read certificate: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(data) {
+		return nil, fmt.Errorf("no certificate in %s", path)
+	}
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, fmt.Errorf("no certificate in %s", path)
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	name := ""
+	switch {
+	case len(leaf.DNSNames) > 0:
+		name = leaf.DNSNames[0]
+	case len(leaf.IPAddresses) > 0:
+		name = leaf.IPAddresses[0].String()
+	default:
+		return nil, fmt.Errorf("certificate %s has no DNS or IP name", path)
+	}
+	return &tls.Config{RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS12}, nil
 }
 
 func serve() error {

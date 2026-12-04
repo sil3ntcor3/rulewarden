@@ -15,8 +15,3 @@ linters:
     rules:
       - path: _test\.go
         linters: [gosec]
-      # Narrowing conversions in the value parsers are bounded by parseDec's max argument
-      # (for example parseDec(s, 255) before uint8). The rate period is at most 864e6.
-      - path: internal/rules/values\.go
-        text: "G115:"
-        linters: [gosec]
