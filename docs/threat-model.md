@@ -1,0 +1,128 @@
+# Threat model
+
+- **Method:** STRIDE per trust boundary, with each threat mapped to its mitigations and residual
+  risk.
+- **Status:** design baseline (Checkpoint 2). It will be reviewed against the final code in
+  Phase 3.
+
+## 1. Scope and assets
+
+| Asset | Why it matters |
+|---|---|
+| **A1. Host netfilter state** | Controls what reaches the host and its containers. Misuse can intercept, redirect or blackhole traffic, or lock everyone out. |
+| A2. User credentials and TOTP secrets | Lead to A1 |
+| A3. Sessions | Lead to A1 |
+| A4. Audit log and version history | Accountability and forensics |
+| A5. Executor socket | Direct path to A1 |
+| A6. TLS private key | Lets an attacker impersonate the UI and phish credentials |
+| A7. Persistence file `/etc/iptables/rules.v4` | Decides the firewall state after a reboot |
+| A8. Availability of management access (SSH, UI) | Losing it means console-only recovery |
+
+**Actors:** an unauthenticated attacker on a network that can reach the UI; an authenticated
+viewer, operator or admin who is malicious or compromised; a malicious import file or template; a
+compromised dependency or base image; a local user on the host.
+
+**Out of scope:** an attacker who is already root on the host or in the `docker` group (they can
+change netfilter directly), and physical access.
+
+## 2. Trust boundaries
+
+```mermaid
+flowchart LR
+    B[Browser] -- "TB1: HTTPS (untrusted network)" --> W[rulewarden-web<br/>no caps]
+    W -- "TB2: Unix socket (structured ops)" --> E[rulewarden-executor<br/>CAP_NET_ADMIN]
+    E -- "TB3: netlink / iptables-restore" --> K[(Kernel netfilter)]
+    E -- "TB4: bind mounts" --> F[/etc/iptables, xtables.lock/]
+    W -- "TB5: volume" --> D[(SQLite, TLS key)]
+    O[Other tools: Docker, ufw, VPN] -- "TB6: shared ruleset" --> K
+```
+
+## 3. Threats and mitigations
+
+IDs: S = Spoofing, T = Tampering, R = Repudiation, I = Information disclosure,
+D = Denial of service, E = Elevation of privilege.
+
+### Spoofing
+
+| ID | Threat | Mitigations | Residual |
+|---|---|---|---|
+| S1 | Brute force or credential stuffing against login | Argon2id ([§4](#password-storage)); per-IP token bucket (5/min, burst 10); per-account temporary lockout (10 failures → 15 min, doubling up to 24 h); optional or enforced TOTP; generic error messages; audit of every failure | Low |
+| S2 | Session theft or fixation | 256-bit random IDs stored hashed; cookie `__Host-rulewarden_session` (`Secure`, `HttpOnly`, `SameSite=Strict`, no `Domain`); ID rotated on login, 2FA completion and role change; idle timeout 30 min, absolute 12 h; "log out all sessions"; HSTS | Low |
+| S3 | Attacker races the first-run setup and becomes admin | Setup page only exists while there are no users. It needs a 256-bit one-time **setup token** printed only to the container log (which takes host or Docker access to read). The token is stored hashed, expires after 60 min (a new one is generated on restart), is compared in constant time, and is single use. | Low |
+| S4 | Spoofed `X-Forwarded-For` to dodge rate limits or fool lockout analysis | Proxy headers are ignored unless the peer is in `RULEWARDEN_TRUSTED_PROXIES` | Low |
+| S5 | A local process impersonates web on the executor socket | Socket on a dedicated volume, mode `0660`; `SO_PEERCRED` uid check; no TCP listener | Low (host root is out of scope) |
+| S6 | MITM on the first connection to a self-signed certificate | The SHA-256 fingerprint is printed in the start-up log and shown on the setup page; the README says to verify it; you can bring your own certificate (ACME or an internal CA) | Medium until a trusted certificate is installed |
+
+### Tampering
+
+| ID | Threat | Mitigations | Residual |
+|---|---|---|---|
+| T1 | **Injection into restore payloads** (a crafted comment, interface or address adds extra lines or options) | No free text reaches iptables. Input is parsed into a typed model. Every option has an allowlist grammar (comments limited to `[A-Za-z0-9 _.:/,@=+-]` and 256 characters; no quotes or newlines anywhere). The renderer escapes explicitly. The **executor re-validates and renders independently**. The payload goes to `iptables-restore` on stdin with a fixed argv and no shell. Parser and renderer are fuzzed in CI (round-trip and "no newline in rendered rule"). | Low |
+| T2 | A malicious import file (huge, deeply nested, odd encodings) | 1 MiB and 20,000-line limits; strict UTF-8; fuzzed parser; imports only land in a **draft** and still go through diff, lockout analysis and the timer | Low |
+| T3 | rulewarden damages Docker or ufw rules (bug or compromised web) | Ownership enforced by the executor (writes only `RW-*`, hooks and managed policies); `--noflush` restores; foreign chains never declared. Integration tests assert foreign chains are byte-identical before and after every operation. | Low |
+| T4 | Audit or history rows edited or deleted directly in SQLite | Hash-chained audit events, verified in the UI; the executor writes its own stdout audit trail; optional off-host syslog; JSON export | Medium (an attacker with write access to the volume can rewrite the whole chain, but cannot change syslog that has already left the host) |
+| T5 | The persistence file is edited outside rulewarden (including `netfilter-persistent save`) | The body hash in its header is checked on every drift scan; high-severity notice; one-click rewrite | Low |
+| T6 | CSRF | `http.CrossOriginProtection` (Sec-Fetch-Site and Origin checks); `SameSite=Strict`; no state change on GET; JSON endpoints require `Content-Type: application/json` | Low |
+| T7 | XSS, for example through rule comments, chain names or nft table text written by other tools | `html/template` contextual escaping; CSP `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`; htmx with `allowEval=false` and `allowScriptTags=false`; no `innerHTML` in our JS | Low |
+| T8 | Supply-chain compromise (Go modules, vendored JS, base images, GitHub Actions) | Minimal dependencies; `go.sum`; vendored JS with checksums recorded in the repo; base images pinned by digest; Actions pinned by commit SHA; Dependabot; `govulncheck`; CodeQL; Trivy (fails on CRITICAL); SBOM (SPDX) attached to releases | Medium (inherent) |
+
+### Repudiation
+
+| ID | Threat | Mitigations | Residual |
+|---|---|---|---|
+| R1 | A user denies making a change | Every apply, confirm, rollback, revert, adoption, import, login, 2FA change and user change is audited with user, source IP, session ID hash, timestamp and full diff. The executor logs independently. | Low |
+| R2 | Shared accounts make attribution meaningless | Local per-person accounts; the UI discourages sharing; admins can require 2FA per user | Process-dependent |
+
+### Information disclosure
+
+| ID | Threat | Mitigations | Residual |
+|---|---|---|---|
+| I1 | The ruleset reveals internal topology | No anonymous access; the viewer role is deliberate and can be withheld; audit export is admin only | Accepted |
+| I2 | Secrets in the image, repo or logs | Secrets only from environment variables or Docker secrets (`*_FILE` variants); `.gitignore`; GitHub secret scanning and push protection; secrets are never logged (slog redaction) | Low |
+| I3 | TOTP secrets or recovery codes leak from a DB backup | TOTP secrets encrypted with AES-256-GCM using `RULEWARDEN_SECRET_KEY`; recovery codes stored as Argon2id hashes; backups documented as sensitive | Low |
+| I4 | **Web on host networking can reach the host's loopback services** | Web has no capabilities, runs as nonroot, has a read-only root filesystem and no shell (distroless); the documented bridge-network mode is available for stricter isolation (ADR-0002) | **Accepted residual** |
+| I5 | Error pages leak internals | Generic user-facing errors with a correlation ID; details only in server logs | Low |
+
+### Denial of service
+
+| ID | Threat | Mitigations | Residual |
+|---|---|---|---|
+| D1 | **A bad rule locks out SSH, the UI or everyone** | Lockout analysis with typed confirmation; the executor-owned rollback timer (survives browser loss, SIGTERM, crash and restart); the rollback payload is validated before apply; only confirmed state is ever persisted; the runbook's one-command "unhook" kill switch | Low (the native-nft blind spot is called out) |
+| D2 | Login floods exhaust memory through Argon2id | Concurrency limit on hashing (2 at a time), per-IP rate limit before hashing, request size limits | Low |
+| D3 | Account-lockout abuse against a known username | Lockout is temporary and escalating; admins can unlock; the per-IP limit triggers first | Low–Medium |
+| D4 | A pending apply blocks everyone | The timer always expires; an admin can force a rollback; a single global pending apply is visible to everyone | Low |
+| D5 | The executor crashes mid-apply | Kernel restore is atomic; the journal is written before apply; start-up rollback; `restart: unless-stopped` | Low |
+| D6 | Hook auto-repair fights another tool in a loop | Exponential backoff; at most 10 repairs per hour, then stop and alert | Low |
+
+### Elevation of privilege
+
+| ID | Threat | Mitigations | Residual |
+|---|---|---|---|
+| E1 | A viewer or operator reaches admin-only or write functions | Deny-by-default router (each route declares its minimum role); the role is re-checked from the DB on every request; tests generated for every route and role combination | Low |
+| E2 | **A compromised web service gains `CAP_NET_ADMIN` power** | It can only send structured ops to the executor, which re-validates, enforces ownership, enforces the timer and rate-limits (ADR-0002) | **Accepted residual:** it can still apply valid rules to managed chains |
+| E3 | Container escape from the executor | Never `--privileged`; only `NET_ADMIN` (plus `NET_RAW` on legacy); `no-new-privileges`; default seccomp and AppArmor; read-only root filesystem; minimal Debian image scanned by Trivy | Low (kernel 0-days are out of scope) |
+| E4 | An admin account is taken over and used to add a backdoor user or remove 2FA | Step-up re-authentication (password and TOTP within 10 minutes) for user and 2FA changes; audit; admins can require 2FA for everyone, including themselves | Low |
+
+<a id="password-storage"></a>
+
+## 4. Password storage
+
+- **Argon2id** (RFC 9106) with memory 64 MiB, iterations 3, parallelism 2, a 16-byte random salt
+  and a 32-byte key, stored in PHC string format so the parameters can be upgraded. Hashes are
+  re-hashed on login when the parameters change.
+- **Why not bcrypt:** Argon2id is memory-hard, which makes GPU and ASIC cracking more expensive.
+  It has no 72-byte input truncation. OWASP recommends it first, and Go supports it through
+  `golang.org/x/crypto`. bcrypt's advantages (wide library support) don't matter in a
+  single-binary application.
+- Password policy: at least 12 characters, at most 256; checked against a bundled list of the
+  top 100k common passwords; no composition rules (NIST SP 800-63B).
+
+## 5. Security controls checklist (verified in the Phase 3 review)
+
+- [ ] Every threat above has a test or a configuration check.
+- [ ] `docker inspect` shows: no `Privileged`, expected `CapAdd` and `CapDrop`, `ReadonlyRootfs`,
+      `no-new-privileges`.
+- [ ] Response headers match §3 T6 and T7 on every route, including errors.
+- [ ] Fuzzing has run for at least 10 minutes on the parser and renderer in CI nightly.
+- [ ] Every route has a role test.
+- [ ] No secrets appear in image layers (`trivy image --scanners secret`).
