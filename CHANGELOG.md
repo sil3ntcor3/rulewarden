@@ -8,6 +8,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Drift detection: every 30 s (admin setting, 10–600 s) and before every apply, the live
+  ruleset is compared with the last confirmed version and each difference is classified as
+  rulewarden/unowned, hook, or tool-owned. Rulewarden and unowned drift and hook changes raise
+  a banner, are recorded and audited, and can be adopted (recorded as a `drift-adopt` version,
+  nothing applied) or discarded (a draft restoring the last confirmed version, applied through
+  the normal flow). Tool-owned changes are shown for information only. An apply is refused
+  while it would silently absorb unresolved drift.
+- The draft page warns when the draft still holds the changes of the user's last apply,
+  which was rolled back.
+
+### Fixed
+
+- Reverting to a version (and discarding drift) no longer replaces whole built-in chains:
+  rulewarden-owned and unowned rules are restored, and rules a tool added since (for example
+  a Docker MASQUERADE in nat POSTROUTING) are kept. A missing rulewarden hook inside Docker's
+  DOCKER-USER chain can now be restored without unlocking Docker.
+
 - MVP: the privileged executor (atomic per-chain apply with `iptables-restore`, journal,
   backend-owned rollback timer, three-way merge rollback, phase-2 chain deletion) and the
   unprivileged web service (staged drafts, rule-level diff, lockout analysis for SSH, the UI

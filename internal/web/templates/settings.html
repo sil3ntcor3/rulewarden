@@ -1,5 +1,12 @@
 {{define "content"}}
 <h1>Settings</h1>
+<h2>Drift</h2>
+<form method="post" action="/admin/settings/drift" class="inline-form">
+  <label for="di">Compare the live ruleset with the last confirmed version every</label>
+  <input id="di" type="number" name="interval" min="10" max="600" value="{{.Data.DriftInterval}}" required> seconds
+  <button type="submit">Save</button>
+</form>
+<p class="muted">Every apply also checks first. Each scan reads the ruleset through the executor; shorter intervals notice changes sooner.</p>
 <h2>Protection: other tools' rules</h2>
 <p>Rules owned by other tools are locked by default. Unlocking lets operators edit them, with an acknowledgement on every apply. Such edits are runtime only.</p>
 {{if not .Data.ForeignEdits}}<p class="notice danger">This host sets <code>RULEWARDEN_FOREIGN_EDITS=deny</code>. The executor refuses edits to other tools' rules even when unlocked here.</p>{{end}}

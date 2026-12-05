@@ -7,7 +7,7 @@ GO        ?= go
 GOLANGCI  ?= $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOVULN    ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 VERSION   ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-GATED     := internal/rules internal/diff internal/lockout
+GATED     := internal/rules internal/diff internal/lockout internal/drift
 
 .PHONY: all test cover lint vuln fmt build itest-build itest-run images
 

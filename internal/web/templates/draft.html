@@ -8,6 +8,18 @@
 {{else}}
 <p>{{len .Draft.ChangeSet.Changes}} changed chain(s) · last edited {{ago .Draft.UpdatedAt}}.</p>
 {{if .Pending}}<div class="notice warn">⏱ Another apply is pending. Wait for it to be confirmed or rolled back.</div>{{end}}
+{{with .Leftover}}
+<div class="caution-box" role="alert">
+  <h2>↩ Your last apply was rolled back</h2>
+  <p><a href="/history/{{.VersionID}}">v{{.VersionID}}</a> was rolled back{{if .Reason}} ({{.Reason}}){{end}}{{if not .At.IsZero}} {{ago .At}}{{end}}. Your draft still holds the same changes to {{join .Chains ", "}}, so applying again retries them. Edit or discard the draft if you don't want them.</p>
+</div>
+{{end}}
+{{if .Drift}}
+<div class="caution-box" role="alert">
+  <h2>⚠ Unresolved drift</h2>
+  <p>These chains were changed outside rulewarden and differ from the last confirmed version: {{join .Drift ", "}}. Applying this draft would record those changes as part of the new version without anyone reviewing them. <a href="/drift">Adopt or discard the drift</a> first.</p>
+</div>
+{{end}}
 {{if .Conflicts}}
 <div class="caution-box" role="alert">
   <h2>⚠ Draft is out of date</h2>

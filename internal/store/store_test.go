@@ -86,8 +86,8 @@ func TestOpenConfiguresDatabase(t *testing.T) {
 	}
 
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 1 {
-		t.Fatalf("SchemaVersion = %d, %v; want 1", v, err)
+	if err != nil || v != 2 {
+		t.Fatalf("SchemaVersion = %d, %v; want 2", v, err)
 	}
 	for _, table := range []string{"users", "sessions", "recovery_codes", "drafts", "versions", "applies",
 		"templates", "audit_events", "drift_events", "settings", "setup_tokens", "schema_migrations"} {

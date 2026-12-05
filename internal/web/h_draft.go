@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -50,11 +49,22 @@ type draftReview struct {
 	Phrase      string
 	ForeignDeny bool
 	Pending     bool
+	Drift       []string      // chains with unresolved drift the draft would absorb
+	Leftover    *leftoverView // changes from the user's last apply, which was rolled back
+	drift       driftResult   // for draftApply, which records it before applying
+}
+
+// leftoverView tells the user that their draft still holds an apply that was rolled back.
+type leftoverView struct {
+	VersionID int64
+	Reason    string
+	At        time.Time
+	Chains    []string
 }
 
 func (dr draftReview) CanApply() bool {
 	return len(dr.Draft.ChangeSet.Changes) > 0 && len(dr.Issues) == 0 && len(dr.Conflicts) == 0 &&
-		len(dr.LockedAcks) == 0 && !dr.ForeignDeny && !dr.Pending
+		len(dr.LockedAcks) == 0 && !dr.ForeignDeny && !dr.Pending && len(dr.Drift) == 0
 }
 
 func revertKey(uid int64) string { return "draft.revert_of." + strconv.FormatInt(uid, 10) }
@@ -70,6 +80,7 @@ func (s *Server) review(r *http.Request, ls *liveState, d store.Draft) draftRevi
 	if len(d.ChangeSet.Changes) == 0 {
 		return dr
 	}
+	dr.Leftover = s.leftover(r.Context(), d)
 	drs, issues := s.classifyDraft(ls, d.ChangeSet)
 	for _, is := range issues {
 		if strings.HasPrefix(is.Path, "conflict:") {
@@ -82,6 +93,12 @@ func (s *Server) review(r *http.Request, ls *liveState, d store.Draft) draftRevi
 		return dr
 	}
 	dr.Chains = diff.Rulesets(ls.RS, drs)
+	if dft, err := s.computeDrift(r.Context(), ls); err != nil {
+		s.Log.Warn("drift check before apply", "err", err)
+	} else {
+		dr.drift = dft
+		dr.Drift = driftBlocking(dft, drs)
+	}
 	dr.Acks = executor.RequiredAcks(ls.RS, drs, d.ChangeSet)
 	for _, o := range dr.Acks {
 		if !ls.Unlocked[o] {
@@ -112,6 +129,39 @@ func (s *Server) review(r *http.Request, ls *liveState, d store.Draft) draftRevi
 		dr.Level = LevelNormal
 	}
 	return dr
+}
+
+// leftover reports the chains of the user's draft that still hold exactly what their most
+// recent apply tried to do, when that apply was rolled back. Without it the next apply would
+// silently retry them.
+func (s *Server) leftover(ctx context.Context, d store.Draft) *leftoverView {
+	page, err := s.Store.ListVersions(ctx, store.VersionFilter{AuthorID: d.UserID, Limit: 1})
+	if err != nil || len(page.Items) == 0 || page.Items[0].Status != store.StatusRolledBack {
+		return nil
+	}
+	v, err := s.Store.GetVersion(ctx, page.Items[0].ID)
+	if err != nil {
+		return nil
+	}
+	same := func(a, b rules.ChainChange) bool {
+		if a.Op != b.Op || a.Policy != b.Policy || (a.Desired == nil) != (b.Desired == nil) {
+			return false
+		}
+		return a.Desired == nil || rules.ChainText(a.Table, a.Desired) == rules.ChainText(b.Table, b.Desired)
+	}
+	lv := &leftoverView{VersionID: v.ID}
+	for _, old := range v.ChangeSet.Changes {
+		if i := findChange(&d.ChangeSet, old.Table, old.Chain); i >= 0 && same(old, d.ChangeSet.Changes[i]) {
+			lv.Chains = append(lv.Chains, old.Table+"/"+old.Chain)
+		}
+	}
+	if len(lv.Chains) == 0 {
+		return nil
+	}
+	if a, err := s.Store.ApplyForVersion(ctx, v.ID); err == nil {
+		lv.Reason, lv.At = a.Reason, a.RolledBackAt
+	}
+	return lv
 }
 
 func (s *Server) draftView(w http.ResponseWriter, r *http.Request) {
@@ -210,6 +260,7 @@ func (s *Server) draftApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dr := s.review(r, ls, d)
+	s.syncDrift(r.Context(), dr.drift) // record drift before the kernel changes (architecture §5.3)
 	fail := func(msg string, details ...string) {
 		dr.Error, dr.ErrDetails = msg, details
 		s.render(w, r, http.StatusUnprocessableEntity, "draft", "Draft and apply", dr)
@@ -516,7 +567,8 @@ func PruneDraft(live *rules.Ruleset, cs rules.ChangeSet) rules.ChangeSet {
 	return out
 }
 
-// Start runs background work: a bootstrap version on first start and outcome reconciliation.
+// Start runs background work: a bootstrap version on first start, outcome reconciliation and
+// drift scans.
 func (s *Server) Start(ctx context.Context) {
 	go func() {
 		s.bootstrapVersion(ctx)
@@ -524,12 +576,17 @@ func (s *Server) Start(ctx context.Context) {
 		defer t.Stop()
 		sweep := time.NewTicker(10 * time.Minute)
 		defer sweep.Stop()
+		scan := time.NewTimer(s.driftInterval(ctx))
+		defer scan.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
 				s.Reconcile(ctx)
+			case <-scan.C:
+				s.ScanDrift(ctx)
+				scan.Reset(s.driftInterval(ctx))
 			case <-sweep.C:
 				if _, err := s.Auth.SweepSessions(ctx); err != nil {
 					s.Log.Warn("session sweep", "err", err)
@@ -605,7 +662,6 @@ func (s *Server) historyView(w http.ResponseWriter, r *http.Request) {
 // historyRevert prepares a draft that returns every rulewarden-owned and unowned chain to the
 // version's recorded state. Tool-owned chains are left alone: they are runtime-only.
 func (s *Server) historyRevert(w http.ResponseWriter, r *http.Request) {
-	sc := sess(r)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		s.fail(w, r, http.StatusNotFound, "No such version.")
@@ -621,24 +677,33 @@ func (s *Server) historyRevert(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadGateway, "Can't read the live ruleset.")
 		return
 	}
-	d, err := s.loadDraft(r.Context(), sc.User.ID)
-	if err != nil {
-		s.internal(w, r, err)
-		return
-	}
-	if len(d.ChangeSet.Changes) > 0 && r.PostFormValue("replace") != "1" {
-		redirectFlash(w, r, "/history/"+strconv.FormatInt(id, 10), "You already have a draft. Discard it first, or confirm replacing it.")
-		return
-	}
 	target, err := rules.ParseLive(v.SnapshotText)
 	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
 	s.classifier(ls.Status).Classify(target)
+	s.prepareRevert(w, r, ls, v, target, "/history/"+strconv.FormatInt(id, 10),
+		"Draft prepared to restore v"+strconv.FormatInt(id, 10)+". Review it and apply as usual.")
+}
+
+// prepareRevert replaces the user's draft (if empty, or if the form says replace=1) with the
+// changes that return live's rulewarden-owned and unowned rules to target, and marks the
+// draft as a revert of v. back is where to send the user if nothing is done.
+func (s *Server) prepareRevert(w http.ResponseWriter, r *http.Request, ls *liveState, v store.Version, target *rules.Ruleset, back, done string) {
+	sc := sess(r)
+	d, err := s.loadDraft(r.Context(), sc.User.ID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if len(d.ChangeSet.Changes) > 0 && r.PostFormValue("replace") != "1" {
+		redirectFlash(w, r, back, "You already have a draft. Discard it first, or confirm replacing it.")
+		return
+	}
 	cs := RevertChangeSet(ls.RS, target)
 	if len(cs.Changes) == 0 {
-		redirectFlash(w, r, "/history/"+strconv.FormatInt(id, 10), "The live ruleset already matches this version (ignoring tool-owned chains).")
+		redirectFlash(w, r, back, "The live ruleset already matches v"+strconv.FormatInt(v.ID, 10)+" (ignoring tool-owned rules).")
 		return
 	}
 	d.ChangeSet = cs
@@ -646,50 +711,8 @@ func (s *Server) historyRevert(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	if err := s.Store.SetSetting(r.Context(), revertKey(sc.User.ID), id, sc.User.ID); err != nil {
+	if err := s.Store.SetSetting(r.Context(), revertKey(sc.User.ID), v.ID, sc.User.ID); err != nil {
 		s.Log.Warn("revert marker", "err", err)
 	}
-	redirectFlash(w, r, "/draft", "Draft prepared to restore v"+strconv.FormatInt(id, 10)+". Review it and apply as usual.")
-}
-
-// RevertChangeSet returns the changes that bring live's non-tool chains to target.
-func RevertChangeSet(live, target *rules.Ruleset) rules.ChangeSet {
-	cs := rules.ChangeSet{Family: rules.FamilyIPv4}
-	tool := func(c *rules.Chain) bool { return c != nil && c.Owner.Kind == rules.OwnerTool }
-	seen := map[string]bool{}
-	var keys []string
-	for _, rs := range []*rules.Ruleset{live, target} {
-		for _, t := range rs.Tables {
-			for _, c := range t.Chains {
-				k := t.Name + "\x00" + c.Name
-				if !seen[k] {
-					seen[k] = true
-					keys = append(keys, k)
-				}
-			}
-		}
-	}
-	sort.Strings(keys)
-	var deletes []rules.ChainChange
-	for _, k := range keys {
-		tn, cn, _ := strings.Cut(k, "\x00")
-		l, t := live.Lookup(tn, cn), target.Lookup(tn, cn)
-		if tool(l) || tool(t) {
-			continue
-		}
-		switch {
-		case l == nil:
-			d := t.Clone()
-			cs.Changes = append(cs.Changes, rules.ChainChange{Table: tn, Chain: cn, Op: rules.OpCreate, Desired: d})
-		case t == nil:
-			if !l.Builtin {
-				deletes = append(deletes, rules.ChainChange{Table: tn, Chain: cn, Op: rules.OpDelete, BaseHash: rules.ChainHash(tn, l)})
-			}
-		case rules.ChainText(tn, l) != rules.ChainText(tn, t):
-			d := t.Clone()
-			cs.Changes = append(cs.Changes, rules.ChainChange{Table: tn, Chain: cn, Op: rules.OpReplace, BaseHash: rules.ChainHash(tn, l), Desired: d})
-		}
-	}
-	cs.Changes = append(cs.Changes, deletes...)
-	return cs
+	redirectFlash(w, r, "/draft", done)
 }

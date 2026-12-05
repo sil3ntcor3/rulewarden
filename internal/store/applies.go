@@ -142,3 +142,9 @@ func (s *Store) FinishApply(ctx context.Context, r ApplyResult) error {
 		return err
 	})
 }
+
+// ApplyForVersion returns the most recent apply of a version.
+func (s *Store) ApplyForVersion(ctx context.Context, versionID int64) (Apply, error) {
+	return scanApply(s.r.QueryRowContext(ctx, `SELECT `+applyColumns+` FROM applies WHERE version_id = ?
+		ORDER BY requested_at DESC, apply_id DESC LIMIT 1`, versionID))
+}
