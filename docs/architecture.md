@@ -76,7 +76,8 @@ flowchart LR
   is rolled back when the deadline passes, when the executor receives SIGTERM, and on
   executor start-up.
 - Detects the host's iptables backend at start-up and refuses to run on a mismatch.
-- Writes the persistence file after a confirm.
+- Writes the persistence file after a confirm or a drift adopt, and restores the last
+  confirmed state at start-up when rulewarden's chains are entirely missing (ADR-0004).
 - Has no web server, no database and no outbound network access.
 
 ### 2.3 Why two containers
@@ -211,7 +212,7 @@ erDiagram
 | File | Purpose |
 |---|---|
 | `pending.json` | The apply in flight: `apply_id`, deadline, the touched chains' pre-apply contents, the rendered apply payload, the **pre-validated rollback payload**, and (after apply) the observed post-apply contents used for the rollback merge. Written and fsynced *before* the kernel is touched. |
-| `last-confirmed.rules` | The persistable part (rulewarden-owned and unowned chains, plus policies) of the last confirmed state. Used for start-up reconciliation and break-glass recovery. |
+| `last-confirmed.rules` | The last confirmed state as `iptables-save` text. Only its persistable part (rulewarden-owned and unowned rules and chains, plus policies) is ever restored from it; tool-owned rules in it serve as the merge base. Used for the start-up restore and the boot file rewrite. |
 | `/etc/iptables/rules.v4` (bind mount) | The persistence target, written atomically on confirm. See [ADR-0004](adr/0004-persistence.md). |
 
 ## 5. Key flows
@@ -316,8 +317,16 @@ How the comparison works (`internal/drift`):
   from the last confirmed version afterwards. Otherwise the new version's snapshot would record
   changes nobody reviewed. A discard draft passes the gate by construction.
 
+Adopting also records the live state as confirmed in the executor, which rewrites the boot
+file. The executor does this only if the live state still has the hash of the state the user
+reviewed (`persist` op), so a change in between is never adopted unseen.
+
+The boot file's health is part of every executor status: missing, intact, modified, or
+foreign (for example after `netfilter-persistent save`). The UI shows a banner for the last
+three, and an admin can rewrite the file from the last confirmed state.
+
 Not yet implemented (later Phase 3 work): hook **auto-repair**, "a tool reverted a rulewarden
-edit" notices, native nft table changes, and checking the persistence file's hash.
+edit" notices, and native nft table changes.
 
 ### 5.4 Lockout analysis
 
@@ -351,13 +360,16 @@ lockout risk.
 
 | Op | Request | Response |
 |---|---|---|
-| `status` | — | backend, iptables version, persistence mode, pending apply (if any), executor version |
+| `status` | — | backend, iptables version, persistence mode and boot file state, pending apply (if any), executor version |
 | `snapshot` | `{counters: bool}` | raw `iptables-save` text, native nft table list and texts, timestamp |
 | `apply` | `{apply_id, actor, change_set, owner_acks, rollback_seconds}` | `{deadline, observed_text}` or a structured error (`conflict`, `validation`, `forbidden_owner`, `kernel_rejected`) |
 | `confirm` | `{apply_id, actor}` | `{confirmed_at, persisted: bool}` |
+| `persist` | `{actor, expect_hash}` | records the live state as confirmed if `persist.StateHash(live) == expect_hash`, else `conflict` (drift adopt) |
+| `rewrite-boot-file` | `{actor}` | writes the boot file again from `last-confirmed.rules` |
 | `rollback` | `{apply_id, actor, reason}` | `{rolled_back_at}` |
 
-The executor enforces `rollback_seconds` within [15, 600]. There is no way to apply without a timer.
+The executor enforces `rollback_seconds` within [15, 600]. No op applies without a timer. The
+only timer-free change is the executor's own start-up restore of already confirmed state.
 
 ## 7. Deployment
 

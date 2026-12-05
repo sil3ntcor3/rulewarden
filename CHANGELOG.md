@@ -17,6 +17,17 @@ All notable changes to this project are documented here. The format follows
   while it would silently absorb unresolved drift.
 - The draft page warns when the draft still holds the changes of the user's last apply,
   which was rolled back.
+- Persistence across reboots (ADR-0004): after each confirm or drift adopt, the executor
+  writes rulewarden-owned and unowned rules and built-in policies to
+  `/etc/iptables/rules.v4` for `netfilter-persistent`, never other tools' rules. A rulewarden
+  hook inside `DOCKER-USER` is written at the top of `FORWARD`, because Docker's chains don't
+  exist yet at boot. `RULEWARDEN_PERSIST=none` turns this off.
+- The UI warns when netfilter-persistent is not installed, and raises an error banner when the
+  boot file was changed outside rulewarden (for example by `netfilter-persistent save`). An
+  admin can rewrite it from the last confirmed state (Settings → Persistence).
+- When the executor starts and rulewarden's chains are entirely missing, it restores the last
+  confirmed state atomically, without touching other tools' rules, and the restore is
+  audited. Any other difference is left to drift detection.
 
 ### Fixed
 

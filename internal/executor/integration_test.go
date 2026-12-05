@@ -534,3 +534,120 @@ func TestApplyToAbsentTable(t *testing.T) {
 		t.Fatalf("outcome = %+v", st.Recent)
 	}
 }
+
+// persistEngine is newEngine with netfilter-persistent "installed" in temp paths.
+func persistEngine(t *testing.T, dir string) *Engine {
+	t.Helper()
+	e := newEngine(t, dir, true)
+	withPersist(t)(&e.cfg)
+	return e
+}
+
+// managedChange adds RW-INPUT and RW-FORWARD, hooked from INPUT and from Docker's DOCKER-USER.
+func managedChange(t *testing.T) rules.ChangeSet {
+	base := live(t)
+	return rules.ChangeSet{Family: rules.FamilyIPv4, Changes: []rules.ChainChange{
+		create(t, "filter", "RW-INPUT", "-s 198.51.100.7/32 -j ACCEPT"),
+		create(t, "filter", "RW-FORWARD", "-s 203.0.113.0/24 -j DROP"),
+		replace(t, base, "filter", "INPUT", "-j RW-INPUT", "-p tcp -m tcp --dport 22 -j ACCEPT"),
+		replace(t, base, "filter", "DOCKER-USER", "-j RW-FORWARD"),
+	}}
+}
+
+func TestBootFileRestoresAtBoot(t *testing.T) {
+	requireRoot(t)
+	reset(t, dockerBase)
+	ctx := context.Background()
+	e := persistEngine(t, t.TempDir())
+	cs := managedChange(t)
+	cs.OwnerAcks = []string{"docker"}
+	if _, err := e.Apply(ctx, "apply-p001", "alice", cs, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	o, err := e.Confirm(ctx, "apply-p001", "alice")
+	if err != nil || !o.Persisted || len(o.Notes) != 0 {
+		t.Fatalf("confirm = %+v, %v", o, err)
+	}
+	b, err := os.ReadFile(e.cfg.PersistFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "DOCKER") || strings.Contains(string(b), "*nat") {
+		t.Fatalf("the boot file must hold no tool-owned state:\n%s", b)
+	}
+
+	// Boot: empty kernel, then netfilter-persistent's plain iptables-restore (no --noflush).
+	reset(t, "*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n")
+	cmd := exec.Command("iptables-nft-restore")
+	cmd.Stdin = strings.NewReader(string(b))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("boot restore: %v: %s", err, out)
+	}
+	booted := live(t)
+	if got := chainText(booted, "filter", "FORWARD"); got != ":FORWARD DROP\n-A FORWARD -j RW-FORWARD\n" {
+		t.Fatalf("FORWARD at boot:\n%s", got)
+	}
+	if got := chainText(booted, "filter", "INPUT"); !strings.HasPrefix(got, ":INPUT ACCEPT\n-A INPUT -j RW-INPUT\n") {
+		t.Fatalf("INPUT at boot:\n%s", got)
+	}
+	if chainText(booted, "filter", "RW-INPUT") == "<absent>" || chainText(booted, "filter", "DOCKER-USER") != "<absent>" {
+		t.Fatal("boot state")
+	}
+	if st := e.Status(ctx); st.PersistFile != "intact" {
+		t.Fatalf("file state %s", st.PersistFile)
+	}
+}
+
+func TestStartupRestore(t *testing.T) {
+	requireRoot(t)
+	reset(t, dockerBase)
+	ctx := context.Background()
+	dir := t.TempDir()
+	e := persistEngine(t, dir)
+	cs := managedChange(t)
+	cs.OwnerAcks = []string{"docker"}
+	if _, err := e.Apply(ctx, "apply-p002", "alice", cs, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Confirm(ctx, "apply-p002", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := live(t)
+
+	// Reboot without netfilter-persistent: Docker recreated its chains, ours are gone.
+	reset(t, strings.NewReplacer(":RW-OLD - [0:0]\n", "", "-A RW-OLD -j RETURN\n", "").Replace(dockerBase))
+	before := live(t)
+	e2 := persistEngine(t, dir)
+	if err := e2.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restored := live(t)
+	for _, k := range []string{"INPUT", "RW-INPUT", "RW-FORWARD", "DOCKER-USER"} {
+		if chainText(restored, "filter", k) != chainText(confirmed, "filter", k) {
+			t.Fatalf("%s not restored:\n%s", k, chainText(restored, "filter", k))
+		}
+	}
+	assertUntouched(t, before, restored, "filter/INPUT", "filter/DOCKER-USER", "filter/RW-INPUT", "filter/RW-FORWARD", "filter/RW-OLD")
+	if st := e2.Status(ctx); len(st.Recent) == 0 || st.Recent[0].Result != "restored" {
+		t.Fatalf("recent = %+v", st.Recent)
+	}
+
+	// A hand edit while rulewarden was stopped is left for drift detection.
+	ipt(t, "-A", "RW-INPUT", "-s", "192.0.2.10/32", "-j", "ACCEPT")
+	edited := live(t)
+	if err := persistEngine(t, dir).Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if chainText(live(t), "filter", "RW-INPUT") != chainText(edited, "filter", "RW-INPUT") {
+		t.Fatal("start-up restore undid a hand edit")
+	}
+
+	// Docker not started yet: the FORWARD hook goes into FORWARD.
+	reset(t, "*filter\n:INPUT ACCEPT [0:0]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n")
+	if err := persistEngine(t, dir).Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := chainText(live(t), "filter", "FORWARD"); got != ":FORWARD DROP\n-A FORWARD -j RW-FORWARD\n" {
+		t.Fatalf("FORWARD without Docker:\n%s", got)
+	}
+}

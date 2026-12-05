@@ -24,6 +24,8 @@ const (
 	OpApply    = "apply"
 	OpConfirm  = "confirm"
 	OpRollback = "rollback"
+	OpPersist  = "persist"           // record the live state as confirmed (drift adopt)
+	OpRewrite  = "rewrite-boot-file" // write the boot file again from the last confirmed state
 )
 
 // Request is one JSON request on the executor socket.
@@ -36,6 +38,7 @@ type Request struct {
 	ChangeSet       *rules.ChangeSet `json:"change_set,omitempty"`
 	RollbackSeconds int              `json:"rollback_seconds,omitempty"`
 	Counters        bool             `json:"counters,omitempty"`
+	ExpectHash      string           `json:"expect_hash,omitempty"` // persist: persist.StateHash of the reviewed state
 }
 
 // Error codes returned to the web service.
@@ -73,19 +76,22 @@ type Response struct {
 
 // Status describes the executor.
 type Status struct {
-	Version         string          `json:"version"`
-	Backend         string          `json:"backend"`
-	IptablesVersion string          `json:"iptables_version"`
-	ReadOnly        bool            `json:"read_only"`
-	ReadOnlyReason  string          `json:"read_only_reason,omitempty"`
-	ForeignEdits    bool            `json:"foreign_edits"`
-	PersistMode     string          `json:"persist_mode"`
-	PersistDetected bool            `json:"persist_detected"`
-	Pending         *PendingInfo    `json:"pending,omitempty"`
-	Recent          []Outcome       `json:"recent,omitempty"`
-	MinTimer        int             `json:"min_timer_seconds"`
-	MaxTimer        int             `json:"max_timer_seconds"`
-	ExtraPrefixes   []owners.Prefix `json:"extra_prefixes,omitempty"`
+	Version          string          `json:"version"`
+	Backend          string          `json:"backend"`
+	IptablesVersion  string          `json:"iptables_version"`
+	ReadOnly         bool            `json:"read_only"`
+	ReadOnlyReason   string          `json:"read_only_reason,omitempty"`
+	ForeignEdits     bool            `json:"foreign_edits"`
+	PersistMode      string          `json:"persist_mode"`
+	PersistDetected  bool            `json:"persist_detected"`            // netfilter-persistent's plugin is installed
+	PersistFile      string          `json:"persist_file,omitempty"`      // persist.FileState, or "unreadable"
+	PersistConfirmed *time.Time      `json:"persist_confirmed,omitempty"` // when the state in the boot file was confirmed
+	HasConfirmed     bool            `json:"has_confirmed"`               // last-confirmed.rules exists
+	Pending          *PendingInfo    `json:"pending,omitempty"`
+	Recent           []Outcome       `json:"recent,omitempty"`
+	MinTimer         int             `json:"min_timer_seconds"`
+	MaxTimer         int             `json:"max_timer_seconds"`
+	ExtraPrefixes    []owners.Prefix `json:"extra_prefixes,omitempty"`
 }
 
 // PendingInfo describes the apply awaiting confirmation.
@@ -115,9 +121,11 @@ type ApplyResult struct {
 type Outcome struct {
 	ApplyID   string    `json:"apply_id"`
 	Actor     string    `json:"actor"`
-	Result    string    `json:"result"` // "confirmed", "rolled_back", "failed"
+	Result    string    `json:"result"` // "confirmed", "rolled_back", "failed", "restored", "persisted", "boot-file-rewritten"
 	Reason    string    `json:"reason,omitempty"`
 	At        time.Time `json:"at"`
 	Conflicts []string  `json:"conflicts,omitempty"`
-	Fallback  string    `json:"fallback,omitempty"` // "", "plain", "minimal-safe"
+	Fallback  string    `json:"fallback,omitempty"`  // "", "plain", "minimal-safe"
+	Persisted bool      `json:"persisted,omitempty"` // the boot file was written
+	Notes     []string  `json:"notes,omitempty"`     // rules left out of the boot file, persistence errors
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/diff"
 	"github.com/sil3ntcor3/rulewarden/internal/executor"
 	"github.com/sil3ntcor3/rulewarden/internal/lockout"
+	"github.com/sil3ntcor3/rulewarden/internal/persist"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
@@ -473,7 +474,7 @@ func (s *Server) applyConfirm(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = s.Store.DeleteSetting(r.Context(), revertKey(a.RequestedBy))
-	redirectFlash(w, r, "/apply", "Confirmed. The change is now live and recorded as version v"+strconv.FormatInt(a.VersionID, 10)+".")
+	redirectFlash(w, r, "/apply", "Confirmed. The change is now live and recorded as version v"+strconv.FormatInt(a.VersionID, 10)+"."+persistedNote(o))
 }
 
 func (s *Server) applyRollback(w http.ResponseWriter, r *http.Request) {
@@ -527,11 +528,12 @@ func (s *Server) finishFromOutcome(ctx context.Context, o executor.Outcome, acto
 func (s *Server) Reconcile(ctx context.Context) {
 	s.reconcile.Lock()
 	defer s.reconcile.Unlock()
-	a, err := s.Store.PendingApply(ctx)
+	st, err := s.Exec.Status(ctx)
 	if err != nil {
 		return
 	}
-	st, err := s.Exec.Status(ctx)
+	s.auditRestores(ctx, st)
+	a, err := s.Store.PendingApply(ctx)
 	if err != nil {
 		return
 	}
@@ -701,7 +703,7 @@ func (s *Server) prepareRevert(w http.ResponseWriter, r *http.Request, ls *liveS
 		redirectFlash(w, r, back, "You already have a draft. Discard it first, or confirm replacing it.")
 		return
 	}
-	cs := RevertChangeSet(ls.RS, target)
+	cs := persist.RestoreChangeSet(ls.RS, target)
 	if len(cs.Changes) == 0 {
 		redirectFlash(w, r, back, "The live ruleset already matches v"+strconv.FormatInt(v.ID, 10)+" (ignoring tool-owned rules).")
 		return

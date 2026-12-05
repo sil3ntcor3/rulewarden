@@ -28,6 +28,13 @@
   <a href="/drift">Review drift</a>
 </div>
 {{end}}
+{{if and .Persist .Authed}}
+<div class="banner {{if .Persist.Error}}banner-error{{else}}banner-warn{{end}}" role="{{if .Persist.Error}}alert{{else}}status{{end}}">
+  <strong>{{if .Persist.Error}}⛔{{else}}⚠{{end}} Boot file</strong>
+  <span>{{.Persist.Text}}</span>
+  {{if .Can "admin"}}<a href="/admin/settings#persistence">{{if .Persist.Rewrite}}Fix it{{else}}How to fix{{end}}</a>{{end}}
+</div>
+{{end}}
 {{if .ExecErr}}<div class="banner banner-error" role="alert">⛔ {{.ExecErr}} See the operations runbook.</div>{{end}}
 {{if and .Exec .Exec.ReadOnly}}<div class="banner banner-warn" role="alert">⚠ Read-only mode: {{.Exec.ReadOnlyReason}}</div>{{end}}
 {{if .Authed}}
