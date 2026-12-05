@@ -7,6 +7,31 @@
   <button type="submit">Save</button>
 </form>
 <p class="muted">Every apply also checks first. Each scan reads the ruleset through the executor; shorter intervals notice changes sooner.</p>
+<h2 id="persistence">Persistence across reboots</h2>
+{{with .Exec}}
+<dl class="facts">
+  <dt>Mode</dt><dd><code>RULEWARDEN_PERSIST={{.PersistMode}}</code></dd>
+  {{if eq .PersistMode "netfilter-persistent"}}
+  <dt>netfilter-persistent</dt><dd>{{if .PersistDetected}}installed{{else}}<strong>not installed</strong>{{end}}</dd>
+  {{if .PersistDetected}}<dt>Boot file <code>/etc/iptables/rules.v4</code></dt><dd>{{.PersistFile}}{{if .PersistConfirmed}}, holds the state confirmed {{ago .PersistConfirmed}}{{end}}</dd>{{end}}
+  {{end}}
+</dl>
+<p class="muted">After each confirm, the executor writes rulewarden's and unowned rules and the built-in policies to the boot file. Other tools' rules are never written: Docker and ufw rebuild their own. If rulewarden's chains are entirely missing when the executor starts, it restores the last confirmed state; any other difference is shown as drift.</p>
+{{if and (eq .PersistMode "netfilter-persistent") (not .PersistDetected)}}
+<div class="notice warn">
+  <p>Install netfilter-persistent on the host. Preseed it so the installer does <strong>not</strong> save the current ruleset, which includes Docker's rules:</p>
+<pre><code>echo "iptables-persistent iptables-persistent/autosave_v4 boolean false" | sudo debconf-set-selections
+echo "iptables-persistent iptables-persistent/autosave_v6 boolean false" | sudo debconf-set-selections
+sudo apt-get install -y iptables-persistent</code></pre>
+  <p>Then confirm any change (or adopt drift) to write the boot file. Never run <code>netfilter-persistent save</code> or <code>reload</code> on a Docker host.</p>
+</div>
+{{end}}
+{{if and .PersistDetected .HasConfirmed}}
+<form method="post" action="/admin/persist/rewrite" class="inline-form">
+  <button type="submit" data-confirm="Rewrite /etc/iptables/rules.v4 from the last confirmed state?">Rewrite the boot file from the last confirmed state</button>
+</form>
+{{end}}
+{{end}}
 <h2>Protection: other tools' rules</h2>
 <p>Rules owned by other tools are locked by default. Unlocking lets operators edit them, with an acknowledgement on every apply. Such edits are runtime only.</p>
 {{if not .Data.ForeignEdits}}<p class="notice danger">This host sets <code>RULEWARDEN_FOREIGN_EDITS=deny</code>. The executor refuses edits to other tools' rules even when unlocked here.</p>{{end}}

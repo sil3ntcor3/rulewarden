@@ -47,6 +47,9 @@ const (
 	DriftDiscarded     Type = "drift.discarded"
 	DriftCleared       Type = "drift.cleared"
 	HookRepaired       Type = "hook.repaired"
+	PersistRestored    Type = "persist.restored"       // the executor restored the confirmed state at start-up
+	PersistRestoreFail Type = "persist.restore_failed" // ... and failed
+	PersistRewritten   Type = "persist.rewritten"      // an admin rewrote the boot file
 	ExecutorEvent      Type = "executor.event"
 	SetupCompleted     Type = "setup.completed"
 )
@@ -58,6 +61,7 @@ var allTypes = []Type{
 	SettingsChanged, ProtectionUnlocked, ProtectionLocked,
 	ApplyRequested, ApplyApplied, ApplyFailed, ApplyConfirmed, ApplyRolledBack,
 	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, DriftCleared, HookRepaired,
+	PersistRestored, PersistRestoreFail, PersistRewritten,
 	ExecutorEvent, SetupCompleted,
 }
 
@@ -78,7 +82,7 @@ func (t Type) Category() string {
 // patterns accepted by Filter.Types. Unknown categories return nil.
 func CategoryTypes(category string) []string {
 	switch category {
-	case "auth", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup":
+	case "auth", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup", "persist":
 		return []string{category + ".*"}
 	case "confirm":
 		return []string{string(ApplyConfirmed)}

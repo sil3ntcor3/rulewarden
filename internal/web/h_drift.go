@@ -10,6 +10,8 @@ import (
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/drift"
+	"github.com/sil3ntcor3/rulewarden/internal/executor"
+	"github.com/sil3ntcor3/rulewarden/internal/persist"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
@@ -293,6 +295,18 @@ func (s *Server) driftAdopt(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, "/drift", "Adopting needs a comment (500 characters at most) saying why the change is wanted.")
 		return
 	}
+	// The executor records the live state as confirmed (and writes the boot file) only if it
+	// is still the state reviewed here.
+	o, err := s.Exec.Persist(r.Context(), sc.User.Username, persist.StateHash(ls.RS))
+	if err != nil {
+		var ee *executor.Error
+		if errors.As(err, &ee) && ee.Code == executor.CodeConflict {
+			redirectFlash(w, r, "/drift", "The live ruleset changed while you were reviewing it. Review the drift again before adopting.")
+			return
+		}
+		redirectFlash(w, r, "/drift", "Not adopted: "+errMessage(err)+".")
+		return
+	}
 	s.syncDrift(r.Context(), d) // make sure every adopted item has an event
 	var text strings.Builder
 	var scopes []string
@@ -302,7 +316,7 @@ func (s *Server) driftAdopt(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := s.Store.InsertVersion(r.Context(), store.NewVersion{
 		ParentID: d.Confirmed.ID, Kind: store.KindDriftAdopt, Status: store.StatusConfirmed,
-		ChangeSet: RevertChangeSet(d.ConfirmedRS, ls.RS), SnapshotText: ls.Snapshot.SaveText,
+		ChangeSet: persist.RestoreChangeSet(d.ConfirmedRS, ls.RS), SnapshotText: ls.Snapshot.SaveText,
 		DiffText: text.String(), Comment: comment, AuthorID: sc.User.ID,
 	})
 	if err != nil {
@@ -321,7 +335,7 @@ func (s *Server) driftAdopt(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, audit.DriftAdopted, "v"+strconv.FormatInt(v.ID, 10), map[string]any{
 		"scopes": scopes, "comment": comment, "since": "v" + strconv.FormatInt(d.Confirmed.ID, 10), "diff": text.String()})
-	redirectFlash(w, r, "/history/"+strconv.FormatInt(v.ID, 10), "Drift adopted as v"+strconv.FormatInt(v.ID, 10)+". Nothing was applied to the kernel.")
+	redirectFlash(w, r, "/history/"+strconv.FormatInt(v.ID, 10), "Drift adopted as v"+strconv.FormatInt(v.ID, 10)+". Nothing was applied to the kernel."+persistedNote(o))
 }
 
 // driftDiscard prepares a draft that restores the last confirmed version. It is applied

@@ -101,3 +101,21 @@ func (c Client) Rollback(ctx context.Context, applyID, actor, reason string) (*O
 	}
 	return r.Outcome, nil
 }
+
+// Persist records the live state as confirmed if it still has the reviewed StateHash.
+func (c Client) Persist(ctx context.Context, actor, expectHash string) (*Outcome, error) {
+	r, err := c.do(ctx, Request{Op: OpPersist, Actor: actor, ExpectHash: expectHash})
+	if err != nil {
+		return nil, err
+	}
+	return r.Outcome, nil
+}
+
+// RewriteBootFile writes the boot file again from the last confirmed state.
+func (c Client) RewriteBootFile(ctx context.Context, actor string) (*Outcome, error) {
+	r, err := c.do(ctx, Request{Op: OpRewrite, Actor: actor})
+	if err != nil {
+		return nil, err
+	}
+	return r.Outcome, nil
+}

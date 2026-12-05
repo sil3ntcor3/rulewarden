@@ -1,4 +1,4 @@
-package web
+package persist_test
 
 import (
 	"strings"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/sil3ntcor3/rulewarden/internal/executor"
 	"github.com/sil3ntcor3/rulewarden/internal/owners"
+	"github.com/sil3ntcor3/rulewarden/internal/persist"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 )
 
@@ -43,8 +44,8 @@ func TestRevertRestoresHookInDockerUserWithoutAck(t *testing.T) {
 	).Replace(restoreBase)
 	live := classified(t, liveText)
 
-	cs := RevertChangeSet(live, target)
-	if keys := TouchedKeys(cs); strings.Join(keys, ",") != "filter/DOCKER-USER" {
+	cs := persist.RestoreChangeSet(live, target)
+	if keys := touched(cs); strings.Join(keys, ",") != "filter/DOCKER-USER" {
 		t.Fatalf("touched %v; want only filter/DOCKER-USER", keys)
 	}
 	got := rulesText(cs.Changes[0].Desired)
@@ -69,7 +70,7 @@ func TestRevertCreatesAndDeletesManagedChains(t *testing.T) {
 		"-A DOCKER-USER -j RW-FORWARD\n", "",
 		"-A RW-FORWARD -s 203.0.113.0/24 -j DROP\n", "",
 	).Replace(restoreBase))
-	cs := RevertChangeSet(live, target)
+	cs := persist.RestoreChangeSet(live, target)
 	var ops []string
 	for _, ch := range cs.Changes {
 		ops = append(ops, string(ch.Op)+" "+ch.Table+"/"+ch.Chain)
@@ -81,7 +82,23 @@ func TestRevertCreatesAndDeletesManagedChains(t *testing.T) {
 	if _, issues := rules.ApplyChangeSet(live, cs); len(issues) > 0 {
 		t.Fatalf("issues: %v", issues)
 	}
-	if cs := RevertChangeSet(target, target); len(cs.Changes) != 0 {
+	if cs := persist.RestoreChangeSet(target, target); len(cs.Changes) != 0 {
 		t.Fatalf("no-op revert = %+v", cs.Changes)
 	}
+}
+
+func touched(cs rules.ChangeSet) []string {
+	var out []string
+	for _, ch := range cs.Changes {
+		out = append(out, ch.Table+"/"+ch.Chain)
+	}
+	return out
+}
+
+func rulesText(c *rules.Chain) []string {
+	var out []string
+	for _, r := range c.Rules {
+		out = append(out, rules.RenderRule(r))
+	}
+	return out
 }

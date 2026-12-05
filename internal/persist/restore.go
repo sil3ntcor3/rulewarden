@@ -1,4 +1,4 @@
-package web
+package persist
 
 import (
 	"sort"
@@ -8,7 +8,7 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 )
 
-// RevertChangeSet returns the changes that bring live's rulewarden-owned and unowned rules,
+// RestoreChangeSet returns the changes that bring live's rulewarden-owned and unowned rules,
 // chains and policies back to target (history revert, drift discard). Tool-owned rules are
 // runtime-only and stay as they are live, including the ones inside built-in chains (for
 // example a MASQUERADE Docker added to nat POSTROUTING after target was recorded). Both
@@ -18,8 +18,9 @@ import (
 // target (tool-owned rules added or removed) are replayed onto it with the same three-way
 // merge a rollback uses. A rulewarden hook that was first in its chain in target is put
 // first again, so a tool that re-inserted its jumps above it does not keep it there.
-func RevertChangeSet(live, target *rules.Ruleset) rules.ChangeSet {
+func RestoreChangeSet(live, target *rules.Ruleset) rules.ChangeSet {
 	cs := rules.ChangeSet{Family: rules.FamilyIPv4}
+	target = hoistMissing(live, target)
 	var deletes []rules.ChainChange
 	for _, k := range unionKeys(live, target) {
 		tn, cn := k[0], k[1]
@@ -46,6 +47,22 @@ func RevertChangeSet(live, target *rules.Ruleset) rules.ChangeSet {
 	}
 	cs.Changes = append(cs.Changes, deletes...)
 	return cs
+}
+
+// hoistMissing returns target with the rulewarden hooks of tool chains that do not exist
+// live moved to the top of the built-in chain that jumps to them, as in the boot file: the
+// FORWARD hook goes into FORWARD when Docker has not created DOCKER-USER yet.
+func hoistMissing(live, target *rules.Ruleset) *rules.Ruleset {
+	out := target.Clone()
+	for _, t := range out.Tables {
+		var notes []string
+		gone := func(c *rules.Chain) bool { return isToolChain(c) && live.Lookup(t.Name, c.Name) == nil }
+		for parent, hooks := range hoistHooks(t, gone, &notes) {
+			c := t.Chain(parent)
+			c.Rules = append(cloneRules(hooks), c.Rules...)
+		}
+	}
+	return out
 }
 
 // restoreChain merges target's managed rules with live's tool-owned rules. In a tool-owned

@@ -35,6 +35,8 @@ type Executor interface {
 	Apply(ctx context.Context, applyID, actor string, cs rules.ChangeSet, rollbackSeconds int) (*executor.ApplyResult, error)
 	Confirm(ctx context.Context, applyID, actor string) (*executor.Outcome, error)
 	Rollback(ctx context.Context, applyID, actor, reason string) (*executor.Outcome, error)
+	Persist(ctx context.Context, actor, expectHash string) (*executor.Outcome, error)
+	RewriteBootFile(ctx context.Context, actor string) (*executor.Outcome, error)
 }
 
 // Deps are the services the web server needs.
@@ -197,6 +199,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/settings", s.minRole(a, s.settingsView))
 	mux.HandleFunc("POST /admin/settings/protection", s.minRole(a, s.protectionSet))
 	mux.HandleFunc("POST /admin/settings/drift", s.minRole(a, s.driftSettingSet))
+	mux.HandleFunc("POST /admin/persist/rewrite", s.minRole(a, s.persistRewrite))
 	mux.HandleFunc("POST /admin/reauth", s.minRole(a, s.reauth))
 
 	mux.HandleFunc("GET /account", s.minRole(v, s.accountView))
@@ -303,6 +306,7 @@ type pageData struct {
 	ExecErr  string
 	Pending  *pendingView
 	Drift    *driftBanner
+	Persist  *persistNotice
 	Flash    string
 	FlashErr string
 	ReqID    string
@@ -340,6 +344,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, page
 		} else {
 			pd.Exec = st
 			pd.Pending = s.pendingFromStatus(r.Context(), st)
+			pd.Persist = persistNoticeFor(st)
 		}
 		pd.Drift = s.openDriftBanner(r.Context())
 	}

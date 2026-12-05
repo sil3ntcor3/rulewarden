@@ -52,8 +52,25 @@ unless you confirm it. If you ever lose access, run
 `docker compose run --rm executor rollback-pending` from a console (see the
 [operations runbook](docs/operations-runbook.md)).
 
-Persistence across reboots is not in the MVP: applied rules last until the next reboot or
-until another tool rewrites them.
+### Persistence across reboots
+
+Confirmed rules survive a reboot through the standard `netfilter-persistent` package. Install
+it once, preseeded so the installer does **not** save the current ruleset (which includes
+Docker's rules):
+
+```bash
+echo "iptables-persistent iptables-persistent/autosave_v4 boolean false" | sudo debconf-set-selections
+echo "iptables-persistent iptables-persistent/autosave_v6 boolean false" | sudo debconf-set-selections
+sudo apt-get install -y iptables-persistent
+```
+
+After each confirm, the executor writes rulewarden's and unowned rules and the built-in
+policies to `/etc/iptables/rules.v4`, which loads early in boot. Other tools' rules are never
+written, because Docker and ufw rebuild their own. Never run `netfilter-persistent save` or
+`reload` on a Docker host: the UI warns if the file was changed and can rewrite it. Without the
+package, the UI warns that changes will not survive a reboot, and the executor restores the
+last confirmed state when it starts and finds rulewarden's chains missing. Set
+`RULEWARDEN_PERSIST=none` to never write the boot file.
 
 ## Development
 

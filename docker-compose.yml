@@ -28,10 +28,16 @@ services:
       RULEWARDEN_FOREIGN_EDITS: ${RULEWARDEN_FOREIGN_EDITS:-allow}
       RULEWARDEN_BACKEND: ${RULEWARDEN_BACKEND:-auto}
       RULEWARDEN_EXTRA_TOOL_PREFIXES: ${RULEWARDEN_EXTRA_TOOL_PREFIXES:-}
+      RULEWARDEN_PERSIST: ${RULEWARDEN_PERSIST:-netfilter-persistent}
     volumes:
       - executor-state:/var/lib/rulewarden-executor
       - socket:/run/rulewarden
       - /etc/alternatives:/host/etc/alternatives:ro
+      # Persistence (docs/adr/0004-persistence.md): the boot file is written after each confirm,
+      # and only when netfilter-persistent's iptables plugin is installed. Docker creates these
+      # two directories empty if they don't exist yet.
+      - /etc/iptables:/host/etc/iptables
+      - /usr/share/netfilter-persistent:/host/usr/share/netfilter-persistent:ro
 
   web:
     image: sil3ntcor3/rulewarden:${RULEWARDEN_VERSION:-latest}
