@@ -453,7 +453,7 @@ func TestListExportAndOfflineVerify(t *testing.T) {
 }
 
 func TestTypes(t *testing.T) {
-	if len(Types()) != 30 {
+	if len(Types()) != 32 {
 		t.Fatalf("%d types", len(Types()))
 	}
 	seen := map[Type]bool{}

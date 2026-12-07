@@ -1,0 +1,68 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Import and export</h1>
+
+<h2>Export</h2>
+<p>Download a ruleset in <code>iptables-save</code> format. Counters are left out.</p>
+<ul class="facts">
+  <li><a href="/transfer/export?what=live">Live ruleset, everything</a> <span class="muted">— including Docker's and other tools' rules, for the record.</span></li>
+  <li><a href="/transfer/export?what=live&amp;part=persistable">Live ruleset, persistable part</a> <span class="muted">— rulewarden's and unowned rules and the policies, as in the boot file. Use this to move rules to another host.</span></li>
+  {{if $.Can "operator"}}<li><a href="/transfer/export?what=draft">Live ruleset with your draft applied</a>{{if not .HasDraft}} <span class="muted">(you have no draft, so this is the live ruleset)</span>{{end}}</li>{{end}}
+</ul>
+<p class="muted">Each version in <a href="/history">History</a> can be exported too.</p>
+
+{{if $.Can "operator"}}
+<h2 id="import">Import into your draft</h2>
+<p>Paste or upload <code>iptables-save</code> output (IPv4, up to 1 MiB). Nothing is applied: the result lands in your draft, where you review the diff, the lockout check and apply it with a rollback timer as usual.</p>
+<ul class="muted">
+  <li>Each chain in the file replaces the draft's version of that chain. Other tools' rules inside built-in chains stay as they are now.</li>
+  <li>Chains owned by Docker, ufw and other tools are skipped unless an admin unlocked that owner{{with .Unlocked}} (unlocked now: {{join . ", "}}){{end}}.</li>
+  <li>Chains the file doesn't mention are left alone, unless you tick “Replace”.</li>
+</ul>
+
+{{if .Error}}<div class="errors" role="alert"><p>{{.Error}}</p></div>{{end}}
+
+{{with .Plan}}
+<h3>Preview</h3>
+{{with .Ignored}}<p class="notice warn">Tables rulewarden doesn't manage are ignored: {{join . ", "}}.</p>{{end}}
+<table>
+  <thead><tr><th scope="col">Chain</th><th scope="col">Owner</th><th scope="col">Result</th><th scope="col">Rules</th><th scope="col">Notes</th></tr></thead>
+  <tbody>
+  {{range .Items}}
+  <tr>
+    <td><code>{{.Table}}/{{.Chain}}</code></td>
+    <td>{{if .Owner.Name}}{{.Owner.Name}}{{else}}{{.Owner.Kind}}{{end}}</td>
+    <td>{{if eq .Action "skipped"}}<span class="badge warn">skipped</span>{{else if eq .Action "delete"}}<span class="badge err">delete</span>{{else if eq .Action "unchanged"}}<span class="muted">unchanged</span>{{else}}<strong>{{.Action}}</strong>{{end}}</td>
+    <td>{{if not (eq .Action "skipped" "delete")}}{{.Rules}}{{end}}</td>
+    <td>{{.Reason}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{if $.Data.Issues}}
+<div class="errors" role="alert"><h3>The draft would not be valid yet</h3><p>You can still import and fix these in the draft; it can't be applied until they are resolved.</p><ul>{{range $.Data.Issues}}<li><code>{{.Path}}</code>: {{.Msg}}</li>{{end}}</ul></div>
+{{end}}
+{{if .Changed}}
+<form method="post" action="/transfer/import">
+  <input type="hidden" name="confirm" value="1">
+  {{if $.Data.Replace}}<input type="hidden" name="replace" value="1">{{end}}
+  <textarea name="text" hidden>{{$.Data.Text}}</textarea>
+  <p>{{.Count "create"}} to create, {{.Count "replace"}} to replace, {{.Count "delete"}} to delete, {{.Count "skipped"}} skipped.{{if $.Data.HasDraft}} Your current draft's other changes are kept.{{end}}</p>
+  <div class="actions"><button type="submit" class="primary">Add to my draft</button> <a href="/transfer">Cancel</a></div>
+</form>
+{{else}}
+<p class="ok">Nothing to import: your draft already matches the file.</p>
+{{end}}
+{{end}}
+
+<form method="post" action="/transfer/import" enctype="multipart/form-data">
+  <label for="imp-file">File</label>
+  <input id="imp-file" type="file" name="file" accept=".rules,.v4,.txt,text/plain">
+  <label for="imp-text">Or paste it</label>
+  <textarea id="imp-text" name="text" rows="12" spellcheck="false" class="mono">{{if not .Plan}}{{.Text}}{{end}}</textarea>
+  <label class="inline"><input type="checkbox" name="replace" value="1" {{if .Replace}}checked{{end}}> Replace: also delete user chains of the file's tables that the file doesn't contain</label>
+  <div class="actions"><button type="submit">Preview import</button></div>
+</form>
+{{end}}
+{{end}}
+{{end}}

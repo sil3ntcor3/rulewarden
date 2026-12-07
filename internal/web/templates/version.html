@@ -13,6 +13,7 @@
   <div class="actions"><button type="submit">Prepare revert draft</button></div>
 </form>
 {{end}}{{end}}
-{{if .SnapshotText}}<details><summary>Ruleset snapshot after this version</summary><pre>{{.SnapshotText}}</pre></details>{{end}}
+{{if .SnapshotText}}<p>Export: <a href="/history/{{.ID}}/export">full snapshot</a> · <a href="/history/{{.ID}}/export?part=persistable">persistable part</a></p>
+<details><summary>Ruleset snapshot after this version</summary><pre>{{.SnapshotText}}</pre></details>{{end}}
 {{end}}
 {{end}}

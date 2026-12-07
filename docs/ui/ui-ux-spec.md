@@ -354,6 +354,25 @@ One card per detected component, each with status, what rulewarden does about it
 - **Other known tools** (fail2ban, CrowdSec, Kubernetes, libvirt, Tailscale): detected by chain
   prefix. Admins can extend the prefix list in Settings.
 
+### 3.9a Import and export (`/transfer`)
+
+- **Export** (all roles; draft export operator+): the live ruleset in full or its persistable
+  part (as written to the boot file), and the user's draft applied to live. Each version page
+  offers the same two exports of its snapshot. Files are `iptables-save` text without
+  counters, with a comment header naming what was exported and anything left out. Every
+  export is audited.
+- **Import** (operator+): paste or upload a file, then a preview table lists each chain with
+  its owner and result: create, replace, unchanged, delete (replace mode only) or skipped
+  with the reason. Validation problems the draft would have are listed but don't block the
+  import. "Add to my draft" merges the result into the user's draft; other draft changes are
+  kept. An out-of-date draft must be rebased first.
+- Rules: each chain in the file replaces the draft's version; other tools' rules inside
+  built-in and user chains stay as they are live; tool-owned chains are skipped unless the
+  owner is unlocked (then the apply needs the usual acknowledgement); with "replace", user
+  chains of the file's tables that the file lacks are deleted (never built-in or tool-owned
+  ones). Tables other than filter, nat, mangle and raw are ignored.
+- Applying a draft that came from an import records version kind `import`.
+
 ### 3.10 Users (admin)
 
 - **Table:** username, role, 2FA (enabled / required-not-enrolled ⚠ / off), status (active,

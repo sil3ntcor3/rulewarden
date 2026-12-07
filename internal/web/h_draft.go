@@ -187,6 +187,7 @@ func (s *Server) draftDiscard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.DeleteSetting(r.Context(), revertKey(sc.User.ID))
+	_ = s.Store.DeleteSetting(r.Context(), importKey(sc.User.ID))
 	redirectFlash(w, r, "/draft", "Draft discarded.")
 }
 
@@ -299,10 +300,7 @@ func (s *Server) draftApply(w http.ResponseWriter, r *http.Request) {
 	cs := d.ChangeSet
 	cs.Family, cs.OwnerAcks = rules.FamilyIPv4, acks
 
-	kind := store.KindApply
-	if dr.RevertOf > 0 {
-		kind = store.KindRevert
-	}
+	kind := s.draftKind(r, dr)
 	var parent int64
 	if lv, err := s.Store.LatestVersion(r.Context(), store.StatusConfirmed); err == nil {
 		parent = lv.ID
@@ -410,7 +408,7 @@ func (s *Server) applyView(r *http.Request) (applyPageView, error) {
 		return v, nil
 	}
 	// Show the outcome of the latest apply.
-	if page, err := s.Store.ListVersions(r.Context(), store.VersionFilter{Limit: 1, Kinds: []store.VersionKind{store.KindApply, store.KindRevert}}); err == nil && len(page.Items) > 0 {
+	if page, err := s.Store.ListVersions(r.Context(), store.VersionFilter{Limit: 1, Kinds: []store.VersionKind{store.KindApply, store.KindRevert, store.KindImport}}); err == nil && len(page.Items) > 0 {
 		if ver, err := s.Store.GetVersion(r.Context(), page.Items[0].ID); err == nil {
 			v.Version = &ver
 		}
@@ -474,6 +472,7 @@ func (s *Server) applyConfirm(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = s.Store.DeleteSetting(r.Context(), revertKey(a.RequestedBy))
+	_ = s.Store.DeleteSetting(r.Context(), importKey(a.RequestedBy))
 	redirectFlash(w, r, "/apply", "Confirmed. The change is now live and recorded as version v"+strconv.FormatInt(a.VersionID, 10)+"."+persistedNote(o))
 }
 
@@ -716,5 +715,6 @@ func (s *Server) prepareRevert(w http.ResponseWriter, r *http.Request, ls *liveS
 	if err := s.Store.SetSetting(r.Context(), revertKey(sc.User.ID), v.ID, sc.User.ID); err != nil {
 		s.Log.Warn("revert marker", "err", err)
 	}
+	_ = s.Store.DeleteSetting(r.Context(), importKey(sc.User.ID))
 	redirectFlash(w, r, "/draft", done)
 }

@@ -57,6 +57,7 @@
   <a href="/history" {{if eq .Nav "history" "version"}}aria-current="page"{{end}}>History</a>
   <a href="/drift" {{if eq .Nav "drift"}}aria-current="page"{{end}}>Drift{{if .Drift}} <span class="badge warn">{{.Drift.Count}}</span>{{end}}</a>
   <a href="/coexistence" {{if eq .Nav "coexistence"}}aria-current="page"{{end}}>Coexistence</a>
+  <a href="/transfer" {{if eq .Nav "transfer"}}aria-current="page"{{end}}>Import / export</a>
   {{if .Can "admin"}}
   <a href="/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Audit log</a>
   <a href="/admin/users" {{if eq .Nav "users"}}aria-current="page"{{end}}>Users</a>
