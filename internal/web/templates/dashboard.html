@@ -8,8 +8,9 @@
     {{else if .Versions}}{{with index .Versions 0}}<p>✓ Latest version <a href="/history/{{.ID}}">v{{.ID}}</a> ({{.Kind}}, {{.Status}}) {{ago .CreatedAt}}.</p>{{end}}
     {{else}}<p>No versions recorded yet.</p>{{end}}
     {{if $.Exec}}<p class="muted">Backend {{$.Exec.Backend}} · {{$.Exec.IptablesVersion}} · {{.RuleCount}} rules live.</p>
-    <p class="muted">Persistence: not managed in this version. Rules applied here are lost at reboot unless saved by other means (for example <code>netfilter-persistent save</code>).</p>{{end}}
+    <p class="muted">Persistence: {{if ne $.Exec.PersistMode "netfilter-persistent"}}off (<code>RULEWARDEN_PERSIST=none</code>); confirmed rules are lost at reboot{{else if not $.Exec.PersistDetected}}netfilter-persistent is not installed; confirmed rules are lost at reboot{{else}}boot file {{$.Exec.PersistFile}}{{end}}.{{if $.Can "admin"}} <a href="/admin/settings#persistence">Details</a>{{end}}</p>{{end}}
     {{if .DraftCount}}<p><a href="/draft">Your draft has {{.DraftCount}} changed chain(s).</a></p>{{end}}
+    {{if $.Can "operator"}}<p><a class="btn" href="/wizards">Start a wizard</a></p>{{end}}
   </section>
   <section class="card">
     <h2>Exposure (filter INPUT)</h2>

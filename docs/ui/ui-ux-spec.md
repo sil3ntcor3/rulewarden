@@ -465,6 +465,14 @@ Wizards are short, linear forms (2–4 steps) that end in the **draft**. They ne
 directly. The last step always shows the exact rules generated, with Edit-in-draft and
 Add-to-draft buttons.
 
+As built (v1): each wizard is one page whose numbered fieldsets are the steps; "Preview rules"
+shows the exact rules, warnings and what the draft will also get (new `RW-*` chains, hooks at
+the top of the parent chain, which is `DOCKER-USER` for FORWARD on Docker hosts), then "Add to
+draft" or "Add and edit in the chain". Allow rules are appended to the rulewarden chain;
+blocks and ESTABLISHED,RELATED accepts go to its top. The port-forward wizard also offers the
+ESTABLISHED,RELATED accept in RW-FORWARD when there is none, because replies are forwarded
+too. "Forwarded" blocks match the source address in RW-FORWARD.
+
 ### 4.1 Allow a port or service
 
 1. **Service:** pick from a list (SSH 22/tcp, HTTP 80, HTTPS 443, DNS 53 tcp+udp, WireGuard

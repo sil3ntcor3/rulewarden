@@ -26,11 +26,18 @@ func flashDecode(s string) string {
 }
 
 var funcs = template.FuncMap{
-	"abbr":       abbr,
-	"ago":        ago,
-	"ts":         func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
-	"add":        func(a, b int) int { return a + b },
-	"join":       strings.Join,
+	"abbr": abbr,
+	"ago":  ago,
+	"ts":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
+	"add":  func(a, b int) int { return a + b },
+	"join": strings.Join,
+	"svcLabel": func(s string) string {
+		return map[string]string{"ssh": "SSH (22/tcp)", "http": "HTTP (80/tcp)", "https": "HTTPS (443/tcp)",
+			"dns": "DNS (53 tcp+udp)", "wireguard": "WireGuard (51820/udp)", "custom": "Custom"}[s]
+	},
+	"dirLabel": func(s string) string {
+		return map[string]string{"in": "Incoming", "out": "Outgoing", "both": "Both", "forward": "Forwarded through this host"}[s]
+	},
 	"itemsSeen":  func(items []drift.Item, seen map[string]time.Time) itemsSeen { return itemsSeen{items, seen} },
 	"lines":      func(s string) []string { return strings.Split(strings.TrimRight(s, "\n"), "\n") },
 	"lower":      strings.ToLower,

@@ -1,0 +1,109 @@
+{{define "ferr"}}{{with .}}<p class="field-error">{{.}}</p>{{end}}{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>{{.Def.Title}}</h1>
+<p><a href="/wizards">← All wizards</a></p>
+{{if .ErrList}}<div class="errors" role="alert"><p><strong>Fix these problems:</strong></p><ul>{{range .ErrList}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+<datalist id="ifaces">{{range .Ifaces}}<option value="{{.}}">{{end}}</datalist>
+<form method="post" action="/wizards/{{.Def.Name}}">
+{{$in := .In}}{{$e := .Errs}}
+
+{{if eq .Def.Name "allow-port"}}
+<fieldset><legend>1. Service</legend>
+  {{range (list "ssh" "http" "https" "dns" "wireguard" "custom")}}<label class="inline"><input type="radio" name="service" value="{{.}}" {{if eq . $in.Service}}checked{{end}}> {{svcLabel .}}</label>{{end}}
+  <div class="grid2">
+    <div><label for="f-proto">Custom protocol</label>
+      <select id="f-proto" name="proto">{{range (list "tcp" "udp" "both")}}<option {{if eq . $in.Proto}}selected{{end}}>{{.}}</option>{{end}}</select></div>
+    <div><label for="f-ports">Custom port(s)</label><input id="f-ports" name="ports" value="{{$in.Ports}}" placeholder="8080, 8000:8100 or 80,443">{{template "ferr" (index $e "ports")}}</div>
+  </div>
+  {{template "ferr" (index $e "service")}}{{template "ferr" (index $e "proto")}}
+</fieldset>
+<fieldset><legend>2. From where</legend>
+  <label class="inline"><input type="radio" name="from" value="any" {{if eq $in.From "any"}}checked{{end}}> Anyone</label>
+  <label class="inline"><input type="radio" name="from" value="addr" {{if ne $in.From "any"}}checked{{end}}> Only from</label>
+  <label for="f-addr">Address, subnet or range</label><input id="f-addr" name="addr" value="{{$in.Addr}}" placeholder="192.0.2.10, 192.0.2.0/24 or 192.0.2.10-192.0.2.20">{{template "ferr" (index $e "addr")}}
+  <p class="muted">⚠ Opening SSH or the rulewarden UI to anyone exposes them to the whole network or internet.</p>
+</fieldset>
+<fieldset><legend>3. Interface and comment (optional)</legend>
+  <div class="grid2">
+    <div><label for="f-iface">Incoming interface</label><input id="f-iface" name="iface" list="ifaces" value="{{$in.Iface}}" placeholder="any">{{template "ferr" (index $e "iface")}}</div>
+    <div><label for="f-comment">Comment</label><input id="f-comment" name="comment" maxlength="255" value="{{$in.Comment}}" placeholder="ssh from admin lan">{{template "ferr" (index $e "comment")}}</div>
+  </div>
+  {{if .EstOffer}}<label class="inline"><input type="checkbox" name="established" value="1" {{if $in.Established}}checked{{end}}> Also accept replies to connections this host started (<code>RELATED,ESTABLISHED</code>, at the top). INPUT drops by default and nothing accepts them yet.</label>{{end}}
+</fieldset>
+{{end}}
+
+{{if eq .Def.Name "block"}}
+<fieldset><legend>1. What to block</legend>
+  <label for="f-addr">Address, subnet or range</label><input id="f-addr" name="addr" value="{{$in.Addr}}" placeholder="203.0.113.0/24" required>{{template "ferr" (index $e "addr")}}
+  <p>Direction</p>
+  {{range (list "in" "out" "both" "forward")}}<label class="inline"><input type="radio" name="direction" value="{{.}}" {{if eq . $in.Direction}}checked{{end}}> {{dirLabel .}}</label>{{end}}
+  {{template "ferr" (index $e "direction")}}
+  <p>Action</p>
+  <label class="inline"><input type="radio" name="action" value="DROP" {{if eq $in.Action "DROP"}}checked{{end}}> Drop silently</label>
+  <label class="inline"><input type="radio" name="action" value="REJECT" {{if eq $in.Action "REJECT"}}checked{{end}}> Reject politely</label>
+  <p class="muted">Drop gives the sender no answer, so scanners learn nothing but legitimate clients wait for a timeout. Reject answers at once with “port unreachable”.</p>
+  {{template "ferr" (index $e "action")}}
+</fieldset>
+<fieldset><legend>2. Comment</legend>
+  <label for="f-comment">Comment</label><input id="f-comment" name="comment" maxlength="255" value="{{$in.Comment}}" placeholder="block scanner">{{template "ferr" (index $e "comment")}}
+  <label class="inline"><input type="checkbox" name="temporary" value="1" {{if $in.Temporary}}checked{{end}}> Temporary (recorded in the comment; it does not expire by itself)</label>
+  {{with (index $e "ack_self")}}<div class="risk-box"><p>{{.}}</p><label class="inline"><input type="checkbox" name="ack_self" value="1"> I understand this blocks my current connection</label></div>{{else}}{{if $in.AckSelf}}<input type="hidden" name="ack_self" value="1">{{end}}{{end}}
+</fieldset>
+<p class="muted">Blocks go at the top of rulewarden's chain, so they win over its allow rules.</p>
+{{end}}
+
+{{if eq .Def.Name "port-forward"}}
+<fieldset><legend>1. Outside</legend>
+  <div class="grid2">
+    <div><label for="f-ext_port">External port</label><input id="f-ext_port" name="ext_port" inputmode="numeric" value="{{$in.ExtPort}}" placeholder="8443">{{template "ferr" (index $e "ext_port")}}</div>
+    <div><label for="f-proto">Protocol</label><select id="f-proto" name="proto">{{range (list "tcp" "udp")}}<option {{if eq . $in.Proto}}selected{{end}}>{{.}}</option>{{end}}</select>{{template "ferr" (index $e "proto")}}</div>
+    <div><label for="f-iface">Incoming interface (optional)</label><input id="f-iface" name="iface" list="ifaces" value="{{$in.Iface}}" placeholder="any">{{template "ferr" (index $e "iface")}}</div>
+  </div>
+  <label class="inline"><input type="radio" name="from" value="any" {{if eq $in.From "any"}}checked{{end}}> From anyone</label>
+  <label class="inline"><input type="radio" name="from" value="addr" {{if ne $in.From "any"}}checked{{end}}> Only from</label>
+  <input aria-label="Allowed source" name="addr" value="{{$in.Addr}}" placeholder="198.51.100.0/24">{{template "ferr" (index $e "addr")}}
+</fieldset>
+<fieldset><legend>2. Inside</legend>
+  <div class="grid2">
+    <div><label for="f-dest_ip">Internal host</label><input id="f-dest_ip" name="dest_ip" value="{{$in.DestIP}}" placeholder="192.0.2.20">{{template "ferr" (index $e "dest_ip")}}</div>
+    <div><label for="f-dest_port">Internal port (empty = same)</label><input id="f-dest_port" name="dest_port" inputmode="numeric" value="{{$in.DestPort}}" placeholder="443">{{template "ferr" (index $e "dest_port")}}</div>
+  </div>
+  <label for="f-comment">Comment</label><input id="f-comment" name="comment" maxlength="255" value="{{$in.Comment}}">{{template "ferr" (index $e "comment")}}
+  {{if .EstOffer}}<label class="inline"><input type="checkbox" name="established" value="1" {{if $in.Established}}checked{{end}}> Also accept the replies (<code>RELATED,ESTABLISHED</code> at the top of RW-FORWARD); nothing there accepts them yet.</label>{{end}}
+</fieldset>
+{{end}}
+
+{{if eq .Def.Name "masquerade"}}
+<fieldset><legend>1. Network</legend>
+  <div class="grid2">
+    <div><label for="f-subnet">Internal subnet</label><input id="f-subnet" name="subnet" value="{{$in.Subnet}}" placeholder="198.51.100.0/24">{{template "ferr" (index $e "subnet")}}</div>
+    <div><label for="f-out_iface">Outbound interface</label><input id="f-out_iface" name="out_iface" list="ifaces" value="{{$in.OutIface}}" placeholder="eth0">{{template "ferr" (index $e "out_iface")}}</div>
+  </div>
+  <label for="f-comment">Comment (optional)</label><input id="f-comment" name="comment" maxlength="255" value="{{$in.Comment}}">{{template "ferr" (index $e "comment")}}
+</fieldset>
+<fieldset><legend>2. Forwarding</legend>
+  <label class="inline"><input type="checkbox" name="forward" value="1" {{if $in.Forward}}checked{{end}}> Allow the subnet out, and the replies back in (two rules in RW-FORWARD)</label>
+  <p class="muted">Requires <code>net.ipv4.ip_forward=1</code>. Now: {{if .IPForward}}<strong>{{.IPForward}}</strong>{{else}}unknown{{end}}. rulewarden never changes sysctls.</p>
+</fieldset>
+{{end}}
+
+<div class="actions"><button type="submit" name="do" value="preview">Preview rules</button></div>
+
+{{with .Preview}}
+<h2 id="review">Review</h2>
+{{range .Warnings}}<div class="caution-box" role="alert"><p>⚠ {{.}}</p></div>{{end}}
+{{range .Info}}<p class="muted">{{.}}</p>{{end}}
+<p>These rules will be added to your draft:</p>
+<pre>{{range .Rules}}{{.Line}}
+{{end}}</pre>
+{{with $.Data.Notes}}<p>Your draft will also:</p><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{with $.Data.Issues}}<div class="errors" role="alert"><p>The draft would have these problems; fix them in the draft before applying:</p><ul>{{range .}}<li><code>{{.Path}}</code>: {{.Msg}}</li>{{end}}</ul></div>{{end}}
+<div class="actions">
+  <button type="submit" name="do" value="add" class="primary">Add to draft</button>
+  <button type="submit" name="do" value="edit">Add and edit in the chain</button>
+</div>
+{{end}}
+</form>
+{{end}}
+{{end}}
