@@ -97,6 +97,10 @@ func run(cmd, socket string, log *slog.Logger) error {
 	if foreign != "allow" && foreign != "deny" {
 		return fmt.Errorf("RULEWARDEN_FOREIGN_EDITS must be allow or deny, got %q", foreign)
 	}
+	persistMode := strings.ToLower(env("RULEWARDEN_PERSIST", executor.PersistNetfilter))
+	if persistMode != executor.PersistNetfilter && persistMode != executor.PersistNone {
+		return fmt.Errorf("RULEWARDEN_PERSIST must be %s or %s, got %q", executor.PersistNetfilter, executor.PersistNone, persistMode)
+	}
 	extra, err := parsePrefixes(os.Getenv("RULEWARDEN_EXTRA_TOOL_PREFIXES"))
 	if err != nil {
 		return err
@@ -120,7 +124,7 @@ func run(cmd, socket string, log *slog.Logger) error {
 		log.Error("starting in READ-ONLY mode", "reason", readOnly)
 	}
 	ver, _ := runner.Version(ctx)
-	log.Info("executor starting", "version", version, "backend", backend, "iptables", ver, "foreign_edits", foreign, "state_dir", stateDir)
+	log.Info("executor starting", "version", version, "backend", backend, "iptables", ver, "foreign_edits", foreign, "persist", persistMode, "state_dir", stateDir)
 
 	eng := executor.NewEngine(executor.Config{
 		StateDir:      stateDir,
@@ -130,6 +134,9 @@ func run(cmd, socket string, log *slog.Logger) error {
 		ExtraPrefixes: extra,
 		Backend:       backend,
 		ReadOnly:      readOnly,
+		PersistMode:   persistMode,
+		PersistFile:   env("RULEWARDEN_PERSIST_FILE", executor.DefaultPersistFile),
+		PersistPlugin: env("RULEWARDEN_PERSIST_PLUGIN", executor.DefaultPersistPlugin),
 		Version:       version,
 		Log:           log,
 	}, runner)

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +25,9 @@ type Config struct {
 	ExtraPrefixes []owners.Prefix
 	Backend       Backend
 	ReadOnly      string // non-empty: refuse writes, with this reason
+	PersistMode   string // PersistNetfilter (default) or PersistNone
+	PersistFile   string // the netfilter-persistent boot file (rules.v4)
+	PersistPlugin string // present when netfilter-persistent's iptables plugin is installed
 	Version       string
 	Now           func() time.Time
 	Log           *slog.Logger
@@ -58,6 +60,15 @@ func NewEngine(cfg Config, run Runner) *Engine {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
+	if cfg.PersistMode == "" {
+		cfg.PersistMode = PersistNetfilter
+	}
+	if cfg.PersistFile == "" {
+		cfg.PersistFile = DefaultPersistFile
+	}
+	if cfg.PersistPlugin == "" {
+		cfg.PersistPlugin = DefaultPersistPlugin
+	}
 	return &Engine{cfg: cfg, run: run, journal: Journal{Dir: cfg.StateDir}}
 }
 
@@ -82,7 +93,8 @@ func (e *Engine) snapshot(ctx context.Context) (*rules.Ruleset, string, error) {
 }
 
 // Recover must run at start-up: a pending apply that survived a restart was never confirmed,
-// so it is rolled back unconditionally.
+// so it is rolled back unconditionally. Then, if rulewarden's chains are missing entirely, the
+// last confirmed state is restored (see restoreIfMissing).
 func (e *Engine) Recover(ctx context.Context) error {
 	p, err := e.journal.Read()
 	if err != nil {
@@ -90,10 +102,12 @@ func (e *Engine) Recover(ctx context.Context) error {
 	}
 	e.loadOutcomes()
 	if p == nil {
+		e.restoreIfMissing(ctx)
 		return nil
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	defer e.restoreIfMissing(ctx)
 	e.pending = p
 	e.cfg.Log.Warn("pending apply found at start-up; rolling back", "apply_id", p.ApplyID, "actor", p.Actor)
 	if p.AfterText == "" {
@@ -118,7 +132,6 @@ func (e *Engine) Status(ctx context.Context) *Status {
 		ReadOnly:       e.cfg.ReadOnly != "",
 		ReadOnlyReason: e.cfg.ReadOnly,
 		ForeignEdits:   e.cfg.ForeignEdits,
-		PersistMode:    "none",
 		MinTimer:       int(e.cfg.MinTimer / time.Second),
 		MaxTimer:       int(e.cfg.MaxTimer / time.Second),
 		ExtraPrefixes:  e.cfg.ExtraPrefixes,
@@ -127,6 +140,7 @@ func (e *Engine) Status(ctx context.Context) *Status {
 	if v, err := e.run.Version(ctx); err == nil {
 		st.IptablesVersion = v
 	}
+	e.persistStatus(st)
 	if e.pending != nil {
 		st.Pending = &PendingInfo{ApplyID: e.pending.ApplyID, Actor: e.pending.Actor, Started: e.pending.Started, Deadline: e.pending.Deadline}
 	}
@@ -337,16 +351,21 @@ func (e *Engine) Confirm(ctx context.Context, applyID, actor string) (*Outcome, 
 			e.cfg.Log.Warn("phase 2 chain deletion failed", "apply_id", applyID, "err", err)
 		}
 	}
-	if _, live, err := e.snapshot(ctx); err == nil {
-		if err := writeFileAtomic(filepath.Join(e.cfg.StateDir, "last-confirmed.rules"), []byte(live), 0o600); err != nil {
-			e.cfg.Log.Error("cannot write last-confirmed.rules", "err", err)
+	o := Outcome{ApplyID: applyID, Actor: actor, Result: "confirmed", At: e.cfg.Now().UTC()}
+	if live, text, err := e.snapshot(ctx); err == nil {
+		// Only confirmed state is ever persisted (ADR-0004).
+		o.Persisted, o.Notes, err = e.writeConfirmedLocked(live, text)
+		if err != nil {
+			e.cfg.Log.Error("confirmed, but not persisted", "apply_id", applyID, "err", err)
+			o.Notes = append(o.Notes, err.Error())
 		}
+	} else {
+		o.Notes = append(o.Notes, "not persisted: "+err.Error())
 	}
 	if err := e.journal.Delete(); err != nil {
 		e.cfg.Log.Error("cannot delete journal", "err", err)
 	}
 	e.pending = nil
-	o := Outcome{ApplyID: applyID, Actor: actor, Result: "confirmed", At: e.cfg.Now().UTC()}
 	e.record(o)
 	e.cfg.Log.Info("apply confirmed", "apply_id", applyID, "actor", actor)
 	return &o, nil

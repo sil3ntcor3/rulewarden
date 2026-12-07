@@ -192,6 +192,18 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 			return asErr(err)
 		}
 		return Response{OK: true, Outcome: o}
+	case OpPersist:
+		o, err := s.Engine.Persist(ctx, req.Actor, req.ExpectHash)
+		if err != nil {
+			return asErr(err)
+		}
+		return Response{OK: true, Outcome: o}
+	case OpRewrite:
+		o, err := s.Engine.RewriteBootFile(ctx, req.Actor)
+		if err != nil {
+			return asErr(err)
+		}
+		return Response{OK: true, Outcome: o}
 	default:
 		return Response{Error: errf(CodeBadRequest, "unknown op %q", req.Op)}
 	}

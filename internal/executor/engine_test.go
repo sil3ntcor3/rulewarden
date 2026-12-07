@@ -36,6 +36,7 @@ type fakeRunner struct {
 	fail    func(n int, payload string, test bool) error // n counts restore calls from 1
 	calls   []call
 	nft     string
+	onApply func(f *fakeRunner, payload string) // called (locked) after each real restore
 }
 
 func (f *fakeRunner) Save(context.Context, bool) (string, error) {
@@ -56,7 +57,12 @@ func (f *fakeRunner) Restore(_ context.Context, payload string, test bool) error
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, call{payload, test})
 	if f.fail != nil {
-		return f.fail(len(f.calls), payload, test)
+		if err := f.fail(len(f.calls), payload, test); err != nil {
+			return err
+		}
+	}
+	if !test && f.onApply != nil {
+		f.onApply(f, payload)
 	}
 	return nil
 }

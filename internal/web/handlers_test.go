@@ -21,6 +21,7 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/executor"
+	"github.com/sil3ntcor3/rulewarden/internal/persist"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
@@ -67,13 +68,21 @@ type fakeExec struct {
 	pending  *executor.PendingInfo
 	recent   []executor.Outcome
 	applyErr error
+	// persistence
+	status     executor.Status // PersistMode, PersistDetected, PersistFile, HasConfirmed
+	persistErr error
+	persisted  int
 }
 
 func (f *fakeExec) Status(context.Context) (*executor.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st := &executor.Status{Version: "test", Backend: "nft", IptablesVersion: "v1.8.11 (nf_tables)",
-		ForeignEdits: true, PersistMode: "off", MinTimer: 15, MaxTimer: 600, Recent: f.recent}
+		ForeignEdits: true, PersistMode: f.status.PersistMode, PersistDetected: f.status.PersistDetected,
+		PersistFile: f.status.PersistFile, HasConfirmed: f.status.HasConfirmed, MinTimer: 15, MaxTimer: 600, Recent: f.recent}
+	if st.PersistMode == "" {
+		st.PersistMode = executor.PersistNone
+	}
 	if f.pending != nil {
 		p := *f.pending
 		st.Pending = &p
@@ -131,6 +140,33 @@ func (f *fakeExec) Confirm(_ context.Context, id, actor string) (*executor.Outco
 
 func (f *fakeExec) Rollback(_ context.Context, id, actor, _ string) (*executor.Outcome, error) {
 	return f.finish(id, actor, "rolled_back")
+}
+
+func (f *fakeExec) Persist(_ context.Context, actor, expectHash string) (*executor.Outcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.persistErr != nil {
+		return nil, f.persistErr
+	}
+	rs, err := rules.ParseLive(f.text)
+	if err != nil {
+		return nil, err
+	}
+	if persist.StateHash(rs) != expectHash {
+		return nil, &executor.Error{Code: executor.CodeConflict, Message: "the live ruleset changed since it was reviewed"}
+	}
+	f.persisted++
+	return &executor.Outcome{ApplyID: "persist-1", Actor: actor, Result: "persisted", At: time.Now(), Persisted: f.status.PersistDetected}, nil
+}
+
+func (f *fakeExec) RewriteBootFile(_ context.Context, actor string) (*executor.Outcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.status.PersistDetected {
+		return nil, &executor.Error{Code: executor.CodeBadRequest, Message: "netfilter-persistent is not in use on this host"}
+	}
+	f.status.PersistFile = "intact"
+	return &executor.Outcome{ApplyID: "rewrite-1", Actor: actor, Result: "boot-file-rewritten", At: time.Now(), Persisted: true}, nil
 }
 
 type harness struct {

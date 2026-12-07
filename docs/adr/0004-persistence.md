@@ -1,6 +1,6 @@
 # ADR-0004: Persistence across reboots
 
-- **Status:** Proposed (Checkpoint 2)
+- **Status:** Accepted (Checkpoint 2), amended 2026-12-05 in Phase 3 (see "Amendment")
 - **Date:** 2026-12-04
 
 ## Context
@@ -58,8 +58,8 @@ package conflict with ufw.
   - the hooks. At boot, the FORWARD hook is written as `-I FORWARD 1 -j RW-FORWARD` because
     `DOCKER-USER` does not exist yet. When Docker starts and the executor reconciles, the hook is
     moved into `DOCKER-USER` (ADR-0005).
-  - a header comment saying the file is managed by rulewarden, with the version id and a
-    SHA-256 of the body.
+  - a header comment saying the file is managed by rulewarden, with the time the state was
+    confirmed and a SHA-256 of the body.
 - The executor detects whether the package is installed by checking for
   `/usr/share/netfilter-persistent/plugins.d/15-ip4tables` (read-only bind mount). If it is
   missing, the UI shows a persistent **"Changes will not survive a reboot"** warning with the
@@ -83,6 +83,33 @@ echo "iptables-persistent iptables-persistent/autosave_v4 boolean false" | sudo 
 echo "iptables-persistent iptables-persistent/autosave_v6 boolean false" | sudo debconf-set-selections
 sudo apt-get install -y iptables-persistent
 ```
+
+## Amendment (2026-12-05, Phase 3)
+
+Implementing this alongside drift detection (§5.3 of the architecture) changed three details:
+
+1. **Start-up restore only when rulewarden's state is entirely gone.** Restoring on *any*
+   difference would silently undo hand edits made while the executor was stopped, which is
+   what drift detection exists to show. The executor now restores the last confirmed state
+   only if it had at least one `RW-*` chain and **none** exists live (a reboot without the
+   boot file, `iptables -F -X`, `netfilter-persistent reload`). Every other difference waits
+   on the Drift page for an operator to adopt or discard. Decided by the maintainer.
+2. **The boot file is written only when the plugin is installed.** With
+   `RULEWARDEN_PERSIST=netfilter-persistent` and no `15-ip4tables` plugin, nothing is written
+   and the UI warns. This avoids leaving a file nobody loads.
+3. **`last-confirmed.rules` holds the full confirmed snapshot**, not just the persistable
+   part. The start-up restore uses it as the target of the same merge as a history revert, so
+   tool-owned rules stay as they are live and only rulewarden-owned and unowned rules are
+   written. If the tool chain that held a hook (`DOCKER-USER`) doesn't exist yet, the hook goes
+   to the top of the built-in chain that jumps to it, as in the boot file.
+
+Drift adopt now also goes through the executor (`persist` op, guarded by a hash of the state
+the user reviewed), so the boot file always matches the last confirmed version. The header
+records the confirmation time rather than the version id, because the executor never learns
+version ids.
+
+The question of whether Docker 29 keeps `DOCKER-USER` and the hook across a daemon restart is
+still open. It is part of the coexistence work (hook auto-repair).
 
 ## Consequences
 
