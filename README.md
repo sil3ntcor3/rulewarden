@@ -19,6 +19,8 @@ timer, so a bad rule can't permanently lock you out.
   previous rules if you don't confirm, even if your browser or network connection is gone.
 - Lockout protection for SSH, the UI's own port and your current source IP.
 - Versioned change history with one-click revert, plus drift detection.
+- Import an `iptables-save` file into a draft (other tools' chains skipped unless unlocked),
+  and export the live ruleset, a draft or any version, in full or only the persistable part.
 - Edit **any** iptables chain. Rules owned by Docker, ufw and other tools are locked by
   default. An admin can unlock them per owner, and edits to them come with impact analysis
   (for example "this breaks forwarding to your containers"). Native nftables tables from other

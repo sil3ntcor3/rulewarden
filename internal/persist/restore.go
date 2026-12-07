@@ -40,7 +40,7 @@ func RestoreChangeSet(live, target *rules.Ruleset) rules.ChangeSet {
 			}
 			continue
 		}
-		want := restoreChain(cn, l, t, toolChain)
+		want := MergeChain(cn, l, t, toolChain)
 		if rules.ChainText(tn, want) != rules.ChainText(tn, l) {
 			cs.Changes = append(cs.Changes, rules.ChainChange{Table: tn, Chain: cn, Op: rules.OpReplace, BaseHash: rules.ChainHash(tn, l), Desired: want})
 		}
@@ -65,9 +65,9 @@ func hoistMissing(live, target *rules.Ruleset) *rules.Ruleset {
 	return out
 }
 
-// restoreChain merges target's managed rules with live's tool-owned rules. In a tool-owned
+// MergeChain merges target's managed rules with live's tool-owned rules. In a tool-owned
 // chain only rulewarden hooks count as managed; its policy is never touched.
-func restoreChain(name string, l, t *rules.Chain, toolChain bool) *rules.Chain {
+func MergeChain(name string, l, t *rules.Chain, toolChain bool) *rules.Chain {
 	managed := func(r *rules.Rule) bool {
 		if toolChain {
 			return isHookRule(name, r)

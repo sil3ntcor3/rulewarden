@@ -28,6 +28,13 @@ All notable changes to this project are documented here. The format follows
 - When the executor starts and rulewarden's chains are entirely missing, it restores the last
   confirmed state atomically, without touching other tools' rules, and the restore is
   audited. Any other difference is left to drift detection.
+- Import and export (`/transfer`). An `iptables-save` file (pasted or uploaded, up to 1 MiB)
+  is previewed chain by chain and then added to the draft: each chain in the file replaces
+  the draft's version, other tools' rules inside built-in chains stay as they are, tool-owned
+  chains are skipped unless their owner is unlocked, and an optional "replace" mode deletes
+  user chains the file doesn't contain. Applying it records an `import` version. The live
+  ruleset, the draft and any version can be exported in full or as the persistable part.
+  Imports and exports are audited (`draft.imported`, `ruleset.exported`).
 
 ### Fixed
 

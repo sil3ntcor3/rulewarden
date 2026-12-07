@@ -50,6 +50,8 @@ const (
 	PersistRestored    Type = "persist.restored"       // the executor restored the confirmed state at start-up
 	PersistRestoreFail Type = "persist.restore_failed" // ... and failed
 	PersistRewritten   Type = "persist.rewritten"      // an admin rewrote the boot file
+	DraftImported      Type = "draft.imported"         // an iptables-save file was imported into a draft
+	RulesetExported    Type = "ruleset.exported"       // a ruleset was downloaded
 	ExecutorEvent      Type = "executor.event"
 	SetupCompleted     Type = "setup.completed"
 )
@@ -61,7 +63,7 @@ var allTypes = []Type{
 	SettingsChanged, ProtectionUnlocked, ProtectionLocked,
 	ApplyRequested, ApplyApplied, ApplyFailed, ApplyConfirmed, ApplyRolledBack,
 	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, DriftCleared, HookRepaired,
-	PersistRestored, PersistRestoreFail, PersistRewritten,
+	PersistRestored, PersistRestoreFail, PersistRewritten, DraftImported, RulesetExported,
 	ExecutorEvent, SetupCompleted,
 }
 
@@ -78,11 +80,12 @@ func (t Type) Category() string {
 }
 
 // CategoryTypes maps a UI filter category (spec §3.12: auth, 2fa, user, apply, confirm,
-// rollback, revert, drift, settings, executor, protection, hook, setup) to the type
+// rollback, revert, drift, settings, executor, protection, hook, setup, persist, draft,
+// ruleset) to the type
 // patterns accepted by Filter.Types. Unknown categories return nil.
 func CategoryTypes(category string) []string {
 	switch category {
-	case "auth", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup", "persist":
+	case "auth", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup", "persist", "draft", "ruleset":
 		return []string{category + ".*"}
 	case "confirm":
 		return []string{string(ApplyConfirmed)}
