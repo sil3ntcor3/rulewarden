@@ -23,6 +23,7 @@
 <pre><code>echo "iptables-persistent iptables-persistent/autosave_v4 boolean false" | sudo debconf-set-selections
 echo "iptables-persistent iptables-persistent/autosave_v6 boolean false" | sudo debconf-set-selections
 sudo apt-get install -y iptables-persistent</code></pre>
+  <p>On Ubuntu this removes <code>ufw</code>, which conflicts with the package. Run <code>sudo apt-get -s install iptables-persistent</code> first to see what changes.</p>
   <p>Then confirm any change (or adopt drift) to write the boot file. Never run <code>netfilter-persistent save</code> or <code>reload</code> on a Docker host.</p>
 </div>
 {{end}}

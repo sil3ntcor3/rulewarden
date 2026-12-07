@@ -64,6 +64,11 @@ echo "iptables-persistent iptables-persistent/autosave_v6 boolean false" | sudo 
 sudo apt-get install -y iptables-persistent
 ```
 
+On Ubuntu the package conflicts with `ufw`, so installing it removes ufw. A disabled ufw is
+removed without touching the ruleset, and its settings in `/etc/ufw` are kept. If ufw is
+enabled, decide first: rulewarden then manages the host firewall in its place. Check with
+`sudo apt-get -s install iptables-persistent` before installing.
+
 After each confirm, the executor writes rulewarden's and unowned rules and the built-in
 policies to `/etc/iptables/rules.v4`, which loads early in boot. Other tools' rules are never
 written, because Docker and ufw rebuild their own. Never run `netfilter-persistent save` or
