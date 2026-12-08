@@ -453,8 +453,11 @@ func TestListExportAndOfflineVerify(t *testing.T) {
 }
 
 func TestTypes(t *testing.T) {
-	if len(Types()) != 32 {
+	if len(Types()) != 35 {
 		t.Fatalf("%d types", len(Types()))
+	}
+	if tt := CategoryTypes("template"); len(tt) != 1 || tt[0] != "template.*" {
+		t.Fatalf("template types %v", tt)
 	}
 	seen := map[Type]bool{}
 	for _, ty := range Types() {
