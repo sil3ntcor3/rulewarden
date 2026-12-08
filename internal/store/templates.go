@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -85,19 +86,46 @@ func (s *Store) CreateTemplate(ctx context.Context, t Template) (Template, error
 }
 
 // UpsertBuiltinTemplate creates or refreshes a built-in template by name. It is used to
-// seed the templates shipped with the binary.
+// seed the templates shipped with the binary. A user template that already has the name is
+// left alone and ErrNameTaken is returned.
 func (s *Store) UpsertBuiltinTemplate(ctx context.Context, t Template) error {
 	if err := normaliseTemplate(&t); err != nil {
 		return err
 	}
 	now := fmtTime(s.Now())
-	_, err := s.w.ExecContext(ctx, `INSERT INTO templates
+	res, err := s.w.ExecContext(ctx, `INSERT INTO templates
 		(name, description, builtin, params_schema, rules, created_by, created_at, updated_at)
 		VALUES (?, ?, 1, ?, ?, NULL, ?, ?)
-		ON CONFLICT (name) DO UPDATE SET description = excluded.description, builtin = 1,
-			params_schema = excluded.params_schema, rules = excluded.rules, updated_at = excluded.updated_at`,
+		ON CONFLICT (name) DO UPDATE SET description = excluded.description,
+			params_schema = excluded.params_schema, rules = excluded.rules, updated_at = excluded.updated_at
+		WHERE templates.builtin = 1`,
 		t.Name, t.Description, string(t.ParamsSchema), string(t.Rules), now, now)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNameTaken
+	}
+	return nil
+}
+
+// PruneBuiltinTemplates deletes the built-in templates whose names are not in keep: the ones
+// an earlier version shipped and this one no longer does.
+func (s *Store) PruneBuiltinTemplates(ctx context.Context, keep []string) error {
+	return s.writeTx(ctx, func(tx *sql.Tx) error {
+		drop, err := builtinsNotIn(ctx, tx, keep)
+		if err != nil {
+			return err
+		}
+		for _, id := range drop {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM templates WHERE id = ?`, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // GetTemplate returns the template with the given id.
@@ -151,6 +179,29 @@ func (s *Store) DeleteTemplate(ctx context.Context, id int64) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM templates WHERE id = ?`, id)
 		return err
 	})
+}
+
+// builtinsNotIn returns the ids of the built-in templates whose names are not in keep.
+func builtinsNotIn(ctx context.Context, tx *sql.Tx, keep []string) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, name FROM templates WHERE builtin = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var drop []int64
+	for rows.Next() {
+		var (
+			id   int64
+			name string
+		)
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(keep, name) {
+			drop = append(drop, id)
+		}
+	}
+	return drop, rows.Err()
 }
 
 func requireUserTemplate(ctx context.Context, tx *sql.Tx, id int64) error {

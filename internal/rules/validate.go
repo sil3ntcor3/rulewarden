@@ -661,3 +661,6 @@ func (g *graph) reachability() map[string][]string {
 
 // JumpTarget returns the user chain r jumps or goes to, as the rule would be applied, if any.
 func JumpTarget(r *Rule) (string, bool) { return jumpTarget(effective(r)) }
+
+// ChainNameProblem returns why name is not a valid user chain name, or "".
+func ChainNameProblem(name string) string { return chainNameProblem(name) }

@@ -1,0 +1,49 @@
+{{define "ferr"}}{{with .}}<p class="field-error">{{.}}</p>{{end}}{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>{{.T.Name}}</h1>
+<p><a href="/templates">← All templates</a></p>
+<p>{{.T.Description}}</p>
+{{if .ErrList}}<div class="errors" role="alert"><p><strong>Fix these problems:</strong></p><ul>{{range .ErrList}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+<form method="post" action="/templates/{{.T.ID}}/use">
+{{$e := .Errs}}{{$v := .Values}}
+{{with .T.Schema.Params}}
+<fieldset><legend>1. Values</legend>
+  <div class="grid2">
+  {{range .}}
+    <div><label for="p-{{.Name}}">{{if .Label}}{{.Label}}{{else}}{{.Name}}{{end}} <span class="muted">({{.Type}})</span></label>
+      <input id="p-{{.Name}}" name="p_{{.Name}}" value="{{index $v .Name}}" {{if .Default}}placeholder="{{.Default}}"{{end}}>{{template "ferr" (index $e (printf "p_%s" .Name))}}</div>
+  {{end}}
+  </div>
+</fieldset>
+{{end}}
+<fieldset><legend>{{if .T.Schema.Params}}2{{else}}1{{end}}. Where</legend>
+  <div class="grid2">
+    <div><label for="f-chain">Chain in {{.T.Schema.Table}}</label>
+      <select id="f-chain" name="chain">{{range .Chains}}<option {{if eq . $.Data.Chain}}selected{{end}}>{{.}}</option>{{end}}</select>{{template "ferr" (index $e "chain")}}</div>
+    <div><p>Position</p>
+      <label class="inline"><input type="radio" name="pos" value="top" {{if eq .Pos "top"}}checked{{end}}> At the top</label>
+      <label class="inline"><input type="radio" name="pos" value="bottom" {{if eq .Pos "bottom"}}checked{{end}}> At the bottom</label>
+      <label class="inline"><input type="radio" name="pos" value="before" {{if eq .Pos "before"}}checked{{end}}> Before rule</label>
+      <input aria-label="Rule number" name="before_n" inputmode="numeric" size="4" value="{{.BeforeN}}">{{template "ferr" (index $e "before_n")}}{{template "ferr" (index $e "pos")}}</div>
+  </div>
+  {{with .T.Schema.Policy}}<label class="inline"><input type="checkbox" name="policy" value="1" {{if $.Data.PolicyOn}}checked{{end}}> Also set the policy of <code>{{$.Data.T.Schema.Table}}/{{$.Data.T.PolicyChain}}</code> to <strong>{{.}}</strong> (only when the rules go to {{$.Data.T.PolicyChain}} or RW-{{$.Data.T.PolicyChain}}). Lockout analysis runs on the draft page before anything is applied.</label>{{end}}
+</fieldset>
+<p class="muted">Rules of other tools' chains are offered only while an admin has unlocked that tool.</p>
+<div class="actions"><button type="submit" name="do" value="preview">Preview rules</button></div>
+
+{{with .Preview}}
+<h2 id="review">Review</h2>
+{{range $.Data.Info}}<p class="notice">{{.}}</p>{{end}}
+<p>These rules will be added to your draft:</p>
+<pre>{{range .}}{{.}}
+{{end}}</pre>
+{{with $.Data.Notes}}<p>Your draft will also:</p><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{with $.Data.Issues}}<div class="errors" role="alert"><p>The draft would have these problems; fix them in the draft before applying:</p><ul>{{range .}}<li><code>{{.Path}}</code>: {{.Msg}}</li>{{end}}</ul></div>{{end}}
+<div class="actions"><button type="submit" name="do" value="add" class="primary">Add to draft</button></div>
+{{end}}
+</form>
+<details><summary>The template's rules</summary><pre>{{range .T.Rules}}{{.}}
+{{end}}</pre></details>
+{{end}}
+{{end}}

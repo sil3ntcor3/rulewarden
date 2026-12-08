@@ -40,6 +40,12 @@ All notable changes to this project are documented here. The format follows
   Docker-published ports it would take over and `net.ipv4.ip_forward=0`, refuses to block the
   user's own address unless acknowledged, and adds the rules to the draft. Missing `RW-*`
   chains and their hooks are created (the FORWARD hook in `DOCKER-USER` on Docker hosts).
+- Templates (`/templates`): built-ins (baseline host, restrict the rulewarden UI to a subnet,
+  web server, WireGuard endpoint, log and drop) and user templates with typed parameters
+  (`cidr`, `port`, `iface`, `text`). Using one previews the exact rules and adds them to a
+  chosen chain and position of the draft, optionally with the template's suggested policy.
+  Rules can be saved as a template from the chain page; built-ins can be duplicated. Template
+  changes are audited (`template.created`, `template.updated`, `template.deleted`).
 
 ### Fixed
 

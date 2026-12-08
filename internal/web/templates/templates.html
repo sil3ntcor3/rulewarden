@@ -1,0 +1,28 @@
+{{define "content"}}
+{{with .Data}}
+<h1>Templates</h1>
+<p>Reusable sets of rules. Using one fills in its values, shows the exact rules and adds them to your draft; nothing is applied until you review the draft and apply it with a rollback timer.</p>
+{{if .Chain}}<p class="notice">Rules will go to <code>{{.Table}}/{{.Chain}}</code> unless you choose another chain.</p>{{end}}
+{{if $.Can "operator"}}<div class="actions"><a class="btn" href="/templates/new">New template</a></div>{{end}}
+{{with .Broken}}<p class="notice warn">These templates can't be read and are hidden: {{join . ", "}}.</p>{{end}}
+<table>
+  <thead><tr><th scope="col">Template</th><th scope="col">Chain</th><th scope="col">Rules</th><th scope="col">Values</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>
+  {{range .Templates}}
+  <tr>
+    <td><strong>{{.Name}}</strong>{{if .Builtin}} <span class="tag">built-in</span>{{end}}<br><span class="muted">{{.Description}}</span></td>
+    <td><code>{{.Schema.Table}}/{{.Schema.Chain}}</code>{{with .Schema.Policy}}<br><span class="muted">suggests policy {{.}}</span>{{end}}</td>
+    <td class="num">{{len .Rules}}</td>
+    <td>{{range $i, $p := .Schema.Params}}{{if $i}}, {{end}}<code>{{$p.Name}}</code>{{else}}<span class="muted">none</span>{{end}}</td>
+    <td>{{if $.Can "operator"}}
+      <a class="btn primary" href="/templates/{{.ID}}/use{{if and $.Data.Chain (eq .Schema.Table $.Data.Table)}}?table={{$.Data.Table}}&amp;chain={{$.Data.Chain}}{{end}}">Use</a>
+      {{if .Builtin}}<a class="btn" href="/templates/new?from={{.ID}}">Duplicate</a>
+      {{else}}<a class="btn" href="/templates/{{.ID}}/edit">Edit</a>
+      <form method="post" action="/templates/{{.ID}}/delete" class="inline" data-confirm="Delete the template “{{.Name}}”? Rules already added with it stay."><button type="submit" class="danger">Delete</button></form>{{end}}
+    {{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
+{{end}}

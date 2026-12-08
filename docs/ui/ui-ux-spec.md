@@ -537,6 +537,23 @@ Generated rule: `-I RW-INPUT 1 -s 203.0.113.0/24 -m comment --comment "block sca
 - **Using a template:** fill in the parameters, preview the generated rules, choose the
   insertion position, and add to the draft.
 
+As built (v1): a template is an ordered list of rule specs for one table, with a default chain
+and an optional suggested policy for the built-in chain behind it (a checkbox naming that chain,
+ticked by default; it is applied only when the rules go to that built-in chain or its `RW-`
+chain, never to another one). Built-ins target `RW-INPUT`, are seeded when the web service
+starts, never take over a user template of the same name, and can be duplicated into an editable
+copy. `/templates` lists them (viewers read-only); "Use" fills the values, picks the chain (the
+draft's editable chains of that table, plus the default chain; a missing `RW-<built-in>` chain
+is created and hooked, any other missing chain is refused, and so is a chain deleted in the
+draft) and the position (top, bottom or before rule N; N may be one past the last rule, which
+appends), previews the rules and what else the draft gets, then adds them. The chain page has a
+"Template" button and checkboxes with "Save selected rules as a template", which prefills
+`/templates/new`; you replace values with `{{name}}` and declare each parameter (name, type,
+label, default). Saving checks that every placeholder is declared and used and that every rule
+parses and validates with sample values. Text values are quoted automatically, so a text
+placeholder must stand alone, outside quotes. Creating, editing and deleting templates is
+audited (`template.*`).
+
 ## 5. Apply-and-confirm flow
 
 ### 5.1 State machine

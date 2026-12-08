@@ -52,6 +52,9 @@ const (
 	PersistRewritten   Type = "persist.rewritten"      // an admin rewrote the boot file
 	DraftImported      Type = "draft.imported"         // an iptables-save file was imported into a draft
 	RulesetExported    Type = "ruleset.exported"       // a ruleset was downloaded
+	TemplateCreated    Type = "template.created"
+	TemplateUpdated    Type = "template.updated"
+	TemplateDeleted    Type = "template.deleted"
 	ExecutorEvent      Type = "executor.event"
 	SetupCompleted     Type = "setup.completed"
 )
@@ -64,6 +67,7 @@ var allTypes = []Type{
 	ApplyRequested, ApplyApplied, ApplyFailed, ApplyConfirmed, ApplyRolledBack,
 	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, DriftCleared, HookRepaired,
 	PersistRestored, PersistRestoreFail, PersistRewritten, DraftImported, RulesetExported,
+	TemplateCreated, TemplateUpdated, TemplateDeleted,
 	ExecutorEvent, SetupCompleted,
 }
 
@@ -85,7 +89,7 @@ func (t Type) Category() string {
 // patterns accepted by Filter.Types. Unknown categories return nil.
 func CategoryTypes(category string) []string {
 	switch category {
-	case "auth", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup", "persist", "draft", "ruleset":
+	case "auth", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup", "persist", "draft", "ruleset", "template":
 		return []string{category + ".*"}
 	case "confirm":
 		return []string{string(ApplyConfirmed)}

@@ -86,6 +86,11 @@ func New(d Deps) (*Server, error) {
 		}
 		s.pages[base] = t
 	}
+	if d.Store != nil {
+		if err := s.seedTemplates(context.Background()); err != nil {
+			s.Log.Warn("cannot store the built-in templates", "err", err)
+		}
+	}
 	return s, nil
 }
 
@@ -194,6 +199,14 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /wizards", s.minRole(o, s.wizardsIndex))
 	mux.HandleFunc("GET /wizards/{name}", s.minRole(o, s.wizardForm))
 	mux.HandleFunc("POST /wizards/{name}", s.minRole(o, s.wizardForm))
+	mux.HandleFunc("GET /templates", s.minRole(v, s.templatesIndex))
+	mux.HandleFunc("GET /templates/new", s.minRole(o, s.templateNew))
+	mux.HandleFunc("POST /templates", s.minRole(o, s.templateCreate))
+	mux.HandleFunc("GET /templates/{id}/edit", s.minRole(o, s.templateEdit))
+	mux.HandleFunc("POST /templates/{id}", s.minRole(o, s.templateUpdate))
+	mux.HandleFunc("POST /templates/{id}/delete", s.minRole(o, s.templateDelete))
+	mux.HandleFunc("GET /templates/{id}/use", s.minRole(o, s.templateUse))
+	mux.HandleFunc("POST /templates/{id}/use", s.minRole(o, s.templateUse))
 	mux.HandleFunc("GET /drift", s.minRole(v, s.driftView))
 	mux.HandleFunc("POST /drift/adopt", s.minRole(o, s.driftAdopt))
 	mux.HandleFunc("POST /drift/discard", s.minRole(o, s.driftDiscard))

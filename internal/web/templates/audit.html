@@ -2,7 +2,7 @@
 <h1>Audit log</h1>
 <form method="get" action="/audit" class="actions">
   <label class="inline" for="cat">Category</label>
-  <select id="cat" name="category"><option value="">all</option>{{range (list "auth" "2fa" "user" "apply" "revert" "drift" "draft" "ruleset" "persist" "hook" "settings" "protection" "executor" "setup")}}<option {{if eq . $.Data.Category}}selected{{end}}>{{.}}</option>{{end}}</select>
+  <select id="cat" name="category"><option value="">all</option>{{range (list "auth" "2fa" "user" "apply" "revert" "drift" "draft" "ruleset" "template" "persist" "hook" "settings" "protection" "executor" "setup")}}<option {{if eq . $.Data.Category}}selected{{end}}>{{.}}</option>{{end}}</select>
   <label class="inline" for="q">Search</label><input id="q" name="q" value="{{.Data.Text}}">
   <button type="submit">Filter</button>
   <a class="btn" href="/audit/export?category={{.Data.Category}}&amp;q={{.Data.Text}}">Export NDJSON</a>

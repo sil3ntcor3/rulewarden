@@ -1,0 +1,44 @@
+{{define "ferr"}}{{with .}}<p class="field-error">{{.}}</p>{{end}}{{end}}
+{{define "content"}}
+{{with .Data}}
+<h1>{{if .T.ID}}Edit {{.T.Name}}{{else}}New template{{end}}</h1>
+<p><a href="/templates">← All templates</a></p>
+{{if .ErrList}}<div class="errors" role="alert"><p><strong>Fix these problems:</strong></p><ul>{{range .ErrList}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+<form method="post" action="{{.Action}}">
+{{$e := .Errs}}
+<fieldset><legend>1. Name</legend>
+  <label for="f-name">Name</label><input id="f-name" name="name" maxlength="100" value="{{.T.Name}}" required>{{template "ferr" (index $e "name")}}
+  <label for="f-desc">Description</label><input id="f-desc" name="description" maxlength="500" value="{{.T.Description}}">
+</fieldset>
+<fieldset><legend>2. Rules</legend>
+  <div class="grid2">
+    <div><label for="f-table">Table</label><select id="f-table" name="table">{{range (list "filter" "nat" "mangle" "raw")}}<option {{if eq . $.Data.T.Schema.Table}}selected{{end}}>{{.}}</option>{{end}}</select>{{template "ferr" (index $e "table")}}</div>
+    <div><label for="f-chain">Default chain</label><input id="f-chain" name="chain" value="{{.T.Schema.Chain}}" placeholder="RW-INPUT">{{template "ferr" (index $e "chain")}}</div>
+    <div><label for="f-policy">Suggested policy (built-in chains only)</label><select id="f-policy" name="policy"><option value="">none</option>{{range (list "ACCEPT" "DROP")}}<option {{if eq . $.Data.T.Schema.Policy}}selected{{end}}>{{.}}</option>{{end}}</select>{{template "ferr" (index $e "policy")}}</div>
+  </div>
+  <label for="f-rules">One rule per line, without <code>-A CHAIN</code></label>
+  <textarea id="f-rules" name="rules" rows="8" spellcheck="false" class="mono" placeholder="-s {{"{{"}}subnet{{"}}"}} -p tcp -m tcp --dport {{"{{"}}port{{"}}"}} -j ACCEPT">{{.Rules}}</textarea>
+  {{template "ferr" (index $e "rules")}}
+  <p class="muted">Replace the values people should fill in with placeholders like <code>{{"{{"}}subnet{{"}}"}}</code> and declare each one below. Text values are quoted automatically, so don't put quotes around their placeholders.</p>
+</fieldset>
+<fieldset><legend>3. Values to fill in</legend>
+  {{template "ferr" (index $e "params")}}
+  <table>
+    <thead><tr><th scope="col">Placeholder name</th><th scope="col">Type</th><th scope="col">Label</th><th scope="col">Default</th></tr></thead>
+    <tbody>
+    {{range $i, $p := .Params}}
+    <tr>
+      <td><input aria-label="Name of value {{$i}}" name="param_name" value="{{$p.Name}}" pattern="[a-z][a-z0-9_]{0,31}"></td>
+      <td><select aria-label="Type of value {{$i}}" name="param_type">{{range (list "cidr" "port" "iface" "text")}}<option {{if eq . $p.Type}}selected{{end}}>{{.}}</option>{{end}}</select></td>
+      <td><input aria-label="Label of value {{$i}}" name="param_label" value="{{$p.Label}}"></td>
+      <td><input aria-label="Default of value {{$i}}" name="param_default" value="{{$p.Default}}"></td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="muted">cidr: an IPv4 address or subnet · port: a port or a range like 8000:8100 · iface: an interface name · text: comment-safe text. Rows without a name are ignored; save to get more rows.</p>
+</fieldset>
+<div class="actions"><button type="submit" class="primary">Save template</button> <a href="/templates">Cancel</a></div>
+</form>
+{{end}}
+{{end}}
