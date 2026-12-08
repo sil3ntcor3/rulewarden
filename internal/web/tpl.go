@@ -110,6 +110,10 @@ func builtinOf(table, chain string) string {
 	return ""
 }
 
+// PolicyChain is the built-in chain the template's suggested policy is for: the one behind
+// its default chain (INPUT for RW-INPUT).
+func (t ruleTemplate) PolicyChain() string { return builtinOf(t.Schema.Table, t.Schema.Chain) }
+
 func (t ruleTemplate) param(name string) (tplParam, bool) {
 	for _, p := range t.Schema.Params {
 		if p.Name == name {
@@ -211,12 +215,13 @@ func (t ruleTemplate) check() []fieldErr {
 	}
 	used := map[string]bool{}
 	for i, spec := range t.Rules {
-		for _, m := range rePlaceholder.FindAllStringSubmatch(spec, -1) {
-			used[m[1]] = true
-			if p, ok := t.param(m[1]); !ok {
-				add("rule_"+strconv.Itoa(i+1), "Rule %d uses {{%s}}, which is not declared as a parameter", i+1, m[1])
-			} else if p.Type == "text" && strings.Contains(spec, `"{{`+m[1]+`}}"`) {
-				add("rule_"+strconv.Itoa(i+1), "Rule %d: don't put quotes around {{%s}}; text values are quoted automatically", i+1, m[1])
+		for _, loc := range rePlaceholder.FindAllStringSubmatchIndex(spec, -1) {
+			name := spec[loc[2]:loc[3]]
+			used[name] = true
+			if p, ok := t.param(name); !ok {
+				add("rule_"+strconv.Itoa(i+1), "Rule %d uses {{%s}}, which is not declared as a parameter", i+1, name)
+			} else if p.Type == "text" && !wholeToken(spec, loc[0], loc[1]) {
+				add("rule_"+strconv.Itoa(i+1), "Rule %d: {{%s}} must stand on its own, outside quotes; text values are quoted automatically", i+1, name)
 			}
 		}
 		if rest := rePlaceholder.ReplaceAllString(spec, ""); strings.Contains(rest, "{{") || strings.Contains(rest, "}}") {
@@ -253,6 +258,14 @@ func (t ruleTemplate) check() []fieldErr {
 	}
 	_, rerrs := t.render(samples, s.Chain)
 	return rerrs
+}
+
+// wholeToken reports whether spec[start:end] is a whole argument: separated by spaces (or the
+// ends of spec) and not inside a quoted string. A text value is quoted when substituted, so
+// only then does it stay one argument whatever spaces it contains.
+func wholeToken(spec string, start, end int) bool {
+	return (start == 0 || spec[start-1] == ' ') && (end == len(spec) || spec[end] == ' ') &&
+		strings.Count(spec[:start], `"`)%2 == 0
 }
 
 func templateFromStore(st store.Template) (ruleTemplate, error) {
@@ -296,6 +309,10 @@ type tplTarget struct {
 func applyTemplate(base *rules.Ruleset, cs *rules.ChangeSet, view *rules.Ruleset, editable func(rules.Owner) bool, tgt tplTarget, rs []*rules.Rule) ([]string, error) {
 	b := builtinOf(tgt.Table, tgt.Chain)
 	managed := b != "" && tgt.Chain == managedChain(b)
+	if i := findChange(cs, tgt.Table, tgt.Chain); i >= 0 && cs.Changes[i].Op == rules.OpDelete {
+		// Re-creating it would bring back its old rules: the user decides that, not a template.
+		return nil, fmt.Errorf("%s/%s is deleted in your draft; undo the deletion in the draft first", tgt.Table, tgt.Chain)
+	}
 	if c := view.Lookup(tgt.Table, tgt.Chain); c != nil {
 		if !editable(c.Owner) {
 			return nil, fmt.Errorf("%s/%s is owned by %s and locked: an admin must unlock %s's rules first", tgt.Table, tgt.Chain, c.Owner.Name, c.Owner.Name)

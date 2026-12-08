@@ -88,6 +88,7 @@ type templateUsePage struct {
 	Pos      string // top, bottom, before
 	BeforeN  string
 	PolicyOn bool
+	Info     []string
 	Errs     map[string]string
 	ErrList  []string
 	Preview  []string // "-A CHAIN ..." lines
@@ -172,7 +173,13 @@ func (s *Server) templateUse(w http.ResponseWriter, r *http.Request) {
 		p.Errs["pos"] = "Choose where the rules go"
 	}
 	if p.PolicyOn {
-		tgt.Policy = t.Schema.Policy
+		// The policy was written for the template's own built-in chain; it never follows the
+		// rules to another one (Baseline host's DROP on OUTPUT would cut the host off).
+		if b := t.PolicyChain(); builtinOf(t.Schema.Table, p.Chain) == b {
+			tgt.Policy = t.Schema.Policy
+		} else {
+			p.Info = append(p.Info, "The suggested "+t.Schema.Policy+" policy is for "+t.Schema.Table+"/"+b+", so it is not applied when the rules go to "+p.Chain+".")
+		}
 	}
 	rs, errs := t.render(p.Values, p.Chain)
 	for _, e := range errs {

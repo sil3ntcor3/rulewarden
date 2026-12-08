@@ -27,13 +27,14 @@
       <label class="inline"><input type="radio" name="pos" value="before" {{if eq .Pos "before"}}checked{{end}}> Before rule</label>
       <input aria-label="Rule number" name="before_n" inputmode="numeric" size="4" value="{{.BeforeN}}">{{template "ferr" (index $e "before_n")}}{{template "ferr" (index $e "pos")}}</div>
   </div>
-  {{with .T.Schema.Policy}}<label class="inline"><input type="checkbox" name="policy" value="1" {{if $.Data.PolicyOn}}checked{{end}}> Also set the policy of the built-in chain to <strong>{{.}}</strong>. Lockout analysis runs on the draft page before anything is applied.</label>{{end}}
+  {{with .T.Schema.Policy}}<label class="inline"><input type="checkbox" name="policy" value="1" {{if $.Data.PolicyOn}}checked{{end}}> Also set the policy of <code>{{$.Data.T.Schema.Table}}/{{$.Data.T.PolicyChain}}</code> to <strong>{{.}}</strong> (only when the rules go to {{$.Data.T.PolicyChain}} or RW-{{$.Data.T.PolicyChain}}). Lockout analysis runs on the draft page before anything is applied.</label>{{end}}
 </fieldset>
 <p class="muted">Rules of other tools' chains are offered only while an admin has unlocked that tool.</p>
 <div class="actions"><button type="submit" name="do" value="preview">Preview rules</button></div>
 
 {{with .Preview}}
 <h2 id="review">Review</h2>
+{{range $.Data.Info}}<p class="notice">{{.}}</p>{{end}}
 <p>These rules will be added to your draft:</p>
 <pre>{{range .}}{{.}}
 {{end}}</pre>

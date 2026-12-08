@@ -116,6 +116,12 @@ func TestTemplateCheck(t *testing.T) {
 		"quoted text": func(t *ruleTemplate) {
 			t.Rules[0] = `-s {{subnet}} -m comment --comment "{{note}}" -p tcp -m tcp --dport {{port}} -j ACCEPT`
 		},
+		"text in quotes": func(t *ruleTemplate) {
+			t.Rules[0] = `-s {{subnet}} -p tcp -m tcp --dport {{port}} -m foo --bar "a {{note}}" -j ACCEPT`
+		},
+		"text glued": func(t *ruleTemplate) {
+			t.Rules[0] = `-s {{subnet}} -p tcp -m tcp --dport {{port}} -m foo --bar a{{note}} -j ACCEPT`
+		},
 		"no rules":      func(t *ruleTemplate) { t.Rules, t.Schema.Params = nil, nil },
 		"empty name":    func(t *ruleTemplate) { t.Name = " " },
 		"chain in rule": func(t *ruleTemplate) { t.Rules[1] = "-A INPUT -j DROP" },
@@ -332,5 +338,22 @@ func TestApplyTemplateRefuses(t *testing.T) {
 	var cs rules.ChangeSet
 	if _, err := applyTemplate(base, &cs, base, allEditable, tplTarget{Table: "filter", Chain: "DOCKER", Pos: 0}, twoRules(t)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestApplyTemplateDeletedChain(t *testing.T) {
+	base := classifiedRS(t, fixture)
+	var cs rules.ChangeSet
+	if err := DeleteRule(base, &cs, "filter", "INPUT", 0); err != nil { // the hook
+		t.Fatal(err)
+	}
+	if err := DeleteChain(base, &cs, "filter", "RW-INPUT"); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := rules.ApplyChangeSet(base, cs)
+	classifiedView := classifiedRS(t, rules.Render(view))
+	_, err := applyTemplate(base, &cs, classifiedView, allEditable, tplTarget{Table: "filter", Chain: "RW-INPUT", Pos: -1}, twoRules(t))
+	if err == nil || !strings.Contains(err.Error(), "deleted in your draft") {
+		t.Fatalf("deleted chain: %v", err)
 	}
 }

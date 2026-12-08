@@ -194,3 +194,33 @@ func TestUserTemplates(t *testing.T) {
 		t.Fatalf("duplicate\n%s", excerpt(body))
 	}
 }
+
+func TestTemplatePolicyStaysWithItsChain(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	ctx := context.Background()
+	id := h.templateID("Baseline host")
+	if body := h.get("/templates/"+id+"/use", http.StatusOK); !strings.Contains(body, "policy of <code>filter/INPUT</code>") {
+		t.Fatalf("label does not name the chain\n%s", excerpt(body))
+	}
+	// FORWARD is offered (built-in, editable); the INPUT policy must not follow the rules there.
+	form := url.Values{"p_admin_subnet": {"198.51.100.0/24"}, "chain": {"FORWARD"}, "pos": {"bottom"}, "policy": {"1"}, "do": {"preview"}}
+	body := h.post("/templates/"+id+"/use", form, http.StatusOK)
+	if strings.Contains(body, "set the policy of filter/") || !strings.Contains(body, "not applied when the rules go to FORWARD") {
+		t.Fatalf("preview\n%s", excerpt(body))
+	}
+	form.Set("do", "add")
+	h.post("/templates/"+id+"/use", form, http.StatusOK)
+	d, err := h.st.GetDraft(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range d.ChangeSet.Changes {
+		if c.Desired != nil && c.Chain == "FORWARD" && c.Desired.Policy != "DROP" || c.Chain == "INPUT" {
+			t.Errorf("policy or INPUT touched: %+v", c)
+		}
+	}
+	if p := DraftChain(classifiedRS(t, fixture), &d.ChangeSet, "filter", "INPUT").Policy; p != "ACCEPT" {
+		t.Errorf("INPUT policy %s", p)
+	}
+}
