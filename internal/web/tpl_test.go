@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
+	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
 
 func TestParamValues(t *testing.T) {
@@ -157,5 +159,92 @@ func TestTemplateStoreRoundTrip(t *testing.T) {
 	st.Rules = []byte(`{"not":"a list"}`)
 	if _, err := templateFromStore(st); err == nil {
 		t.Fatal("bad rules JSON accepted")
+	}
+}
+
+func builtinByName(t *testing.T, list []ruleTemplate, name string) ruleTemplate {
+	t.Helper()
+	for _, b := range list {
+		if b.Name == name {
+			return b
+		}
+	}
+	t.Fatalf("no built-in %q", name)
+	return ruleTemplate{}
+}
+
+func TestBuiltinTemplates(t *testing.T) {
+	list := builtinTemplates("8443")
+	if len(list) != 5 {
+		t.Fatalf("%d built-ins", len(list))
+	}
+	for _, b := range list {
+		if errs := b.check(); len(errs) > 0 {
+			t.Errorf("%s: %+v", b.Name, errs)
+		}
+		if b.Schema.Table != "filter" || b.Schema.Chain != "RW-INPUT" || !b.Builtin || b.Description == "" {
+			t.Errorf("%s: %+v", b.Name, b)
+		}
+	}
+	base := builtinByName(t, list, "Baseline host")
+	if base.Schema.Policy != "DROP" {
+		t.Errorf("baseline policy %q", base.Schema.Policy)
+	}
+	rs, errs := base.render(map[string]string{"admin_subnet": "198.51.100.0/24"}, "RW-INPUT")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	want := []string{
+		"-i lo -j ACCEPT",
+		"-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+		"-p icmp -m icmp --icmp-type 8 -m limit --limit 5/sec --limit-burst 10 -j ACCEPT",
+		"-s 198.51.100.0/24 -p tcp -m tcp --dport 22 -j ACCEPT",
+	}
+	if got := renderLines(rs); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("baseline\n%s", strings.Join(got, "\n"))
+	}
+	ui := builtinByName(t, list, "Restrict the rulewarden UI to a subnet")
+	if p, _ := ui.param("ui_port"); p.Default != "8443" {
+		t.Errorf("ui_port default %q", p.Default)
+	}
+	logDrop := builtinByName(t, list, "Log and drop")
+	rs, errs = logDrop.render(nil, "RW-INPUT")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if got := renderLines(rs); got[0] != `-m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix "rw-drop: "` || got[1] != "-j DROP" {
+		t.Fatalf("log and drop %q", got)
+	}
+}
+
+func TestSeedTemplates(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	list, err := h.st.ListTemplates(ctx)
+	if err != nil || len(list) != 5 || !list[0].Builtin {
+		t.Fatalf("seeded %d, %v", len(list), err)
+	}
+	// A user template that holds a built-in's name survives a later seeding.
+	web, _ := templateFromStore(list[4])
+	if err := h.st.DeleteTemplate(ctx, list[4].ID); err == nil {
+		t.Fatal("deleted a built-in")
+	}
+	if err := h.st.PruneBuiltinTemplates(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.CreateTemplate(ctx, store.Template{Name: web.Name, Description: "mine"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.srv.seedTemplates(ctx); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = h.st.ListTemplates(ctx)
+	if len(list) != 5 {
+		t.Fatalf("after reseed %d", len(list))
+	}
+	for _, tpl := range list {
+		if tpl.Name == web.Name && (tpl.Builtin || tpl.Description != "mine") {
+			t.Fatalf("user template taken over: %+v", tpl)
+		}
 	}
 }

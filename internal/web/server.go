@@ -86,6 +86,11 @@ func New(d Deps) (*Server, error) {
 		}
 		s.pages[base] = t
 	}
+	if d.Store != nil {
+		if err := s.seedTemplates(context.Background()); err != nil {
+			s.Log.Warn("cannot store the built-in templates", "err", err)
+		}
+	}
 	return s, nil
 }
 
