@@ -115,26 +115,8 @@ func (s *Store) UpsertBuiltinTemplate(ctx context.Context, t Template) error {
 // an earlier version shipped and this one no longer does.
 func (s *Store) PruneBuiltinTemplates(ctx context.Context, keep []string) error {
 	return s.writeTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id, name FROM templates WHERE builtin = 1`)
+		drop, err := builtinsNotIn(ctx, tx, keep)
 		if err != nil {
-			return err
-		}
-		var drop []int64
-		for rows.Next() {
-			var (
-				id   int64
-				name string
-			)
-			if err := rows.Scan(&id, &name); err != nil {
-				rows.Close()
-				return err
-			}
-			if !slices.Contains(keep, name) {
-				drop = append(drop, id)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		for _, id := range drop {
@@ -197,6 +179,29 @@ func (s *Store) DeleteTemplate(ctx context.Context, id int64) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM templates WHERE id = ?`, id)
 		return err
 	})
+}
+
+// builtinsNotIn returns the ids of the built-in templates whose names are not in keep.
+func builtinsNotIn(ctx context.Context, tx *sql.Tx, keep []string) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, name FROM templates WHERE builtin = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var drop []int64
+	for rows.Next() {
+		var (
+			id   int64
+			name string
+		)
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(keep, name) {
+			drop = append(drop, id)
+		}
+	}
+	return drop, rows.Err()
 }
 
 func requireUserTemplate(ctx context.Context, tx *sql.Tx, id int64) error {

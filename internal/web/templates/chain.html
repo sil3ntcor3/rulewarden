@@ -27,7 +27,7 @@
     <p class="small-screen-note notice">Use a larger screen for editing.</p>
     {{range .Issues}}<div class="errors" role="alert">{{.Path}}: {{.Msg}}</div>{{end}}
     <div class="actions">
-      {{if .CanEdit}}<a class="btn primary edit-only" href="/ruleset/{{.Table}}/{{.Chain}}/rules/new">+ Add rule</a>{{end}}
+      {{if .CanEdit}}<a class="btn primary edit-only" href="/ruleset/{{.Table}}/{{.Chain}}/rules/new">+ Add rule</a> <a class="btn edit-only" href="/templates?table={{.Table}}&amp;chain={{.Chain}}">Template</a>{{end}}
       <a class="btn" href="?counters={{if .Counters}}0{{else}}1{{end}}">{{if .Counters}}Hide{{else}}Show{{end}} counters</a>
       <label class="inline"><span class="sr-only">Filter rows</span><input type="search" id="row-filter" placeholder="Filter rows" aria-controls="rules-table"></label>
       {{if .Policy}}{{if $.Can "operator"}}{{if not .Locked}}
@@ -47,7 +47,7 @@
       {{range .Rows}}
       <tr class="rule d-{{.Kind}}{{if .Locked}} locked{{end}}" {{if .Index}}data-index="{{.Index}}"{{end}} {{if .Editable}}data-movable="1"{{end}}>
         <td>{{if .Editable}}<span class="handle" aria-hidden="true" title="Drag to reorder">⠿</span>{{else if .Locked}}<span aria-label="locked">🔒</span>{{end}}</td>
-        <td class="num">{{if .Index}}{{.Index}}{{else}}–{{end}}</td>
+        <td class="num">{{if and .Index ($.Can "operator") (not (eq .Kind "removed"))}}<input type="checkbox" form="save-tpl" name="rule" value="{{.Index}}" aria-label="Select rule {{.Index}} for a template"> {{end}}{{if .Index}}{{.Index}}{{else}}–{{end}}</td>
         <td class="mono">{{.Sum.Proto}}</td>
         <td class="mono spec">{{.Sum.Src}}</td>
         <td class="mono spec">{{.Sum.Dst}}</td>
@@ -73,12 +73,16 @@
         </td>
       </tr>
       {{else}}
-      <tr><td colspan="12" class="muted">No rules in {{.Chain}}.{{if .CanEdit}} <a href="/ruleset/{{.Table}}/{{.Chain}}/rules/new">Add rule</a> or <a href="/wizards">use a wizard</a>{{end}}</td></tr>
+      <tr><td colspan="12" class="muted">No rules in {{.Chain}}.{{if .CanEdit}} <a href="/ruleset/{{.Table}}/{{.Chain}}/rules/new">Add rule</a>, <a href="/templates?table={{.Table}}&amp;chain={{.Chain}}">use a template</a> or <a href="/wizards">use a wizard</a>{{end}}</td></tr>
       {{end}}
       </tbody>
     </table>
     {{if .Policy}}<p class="policy-footer">If no rule matches: <span class="pill {{verdictClass .Policy}}">{{.Policy}}</span></p>
     {{else}}<p class="policy-footer muted">If no rule matches, the packet returns to the chain that jumped here.</p>{{end}}
+    {{if and ($.Can "operator") .Rows}}<form id="save-tpl" method="get" action="/templates/new" class="actions">
+      <input type="hidden" name="table" value="{{.Table}}"><input type="hidden" name="chain" value="{{.Chain}}">
+      <button type="submit">Save selected rules as a template</button>
+    </form>{{end}}
   </section>
 </div>
 {{end}}

@@ -99,22 +99,26 @@ func TestRenderTemplate(t *testing.T) {
 func TestTemplateCheck(t *testing.T) {
 	base := uiTemplate
 	cases := map[string]func(*ruleTemplate){
-		"undeclared":     func(t *ruleTemplate) { t.Rules = append(t.Rules, "-s {{other}} -j DROP") },
-		"unused":         func(t *ruleTemplate) { t.Schema.Params = append(t.Schema.Params, tplParam{Name: "iface", Type: "iface"}) },
-		"bad name":       func(t *ruleTemplate) { t.Schema.Params[1].Name = "Port" },
-		"unknown type":   func(t *ruleTemplate) { t.Schema.Params[1].Type = "int" },
-		"duplicate":      func(t *ruleTemplate) { t.Schema.Params[2].Name = "port" },
-		"bad default":    func(t *ruleTemplate) { t.Schema.Params[1].Default = "http" },
-		"unparsable":     func(t *ruleTemplate) { t.Rules[1] = "-p tcp --bogus {{port}}" },
-		"policy":         func(t *ruleTemplate) { t.Schema.Chain, t.Schema.Policy = "ADMIN", "DROP" },
-		"bad policy":     func(t *ruleTemplate) { t.Schema.Policy = "REJECT" },
-		"table":          func(t *ruleTemplate) { t.Schema.Table = "security" },
-		"chain":          func(t *ruleTemplate) { t.Schema.Chain = "bad chain" },
-		"stray braces":   func(t *ruleTemplate) { t.Rules[1] = "-p tcp -m tcp --dport {{port} -j DROP" },
-		"quoted text":    func(t *ruleTemplate) { t.Rules[0] = `-s {{subnet}} -m comment --comment "{{note}}" -p tcp -m tcp --dport {{port}} -j ACCEPT` },
-		"no rules":       func(t *ruleTemplate) { t.Rules, t.Schema.Params = nil, nil },
-		"empty name":     func(t *ruleTemplate) { t.Name = " " },
-		"chain in rule":  func(t *ruleTemplate) { t.Rules[1] = "-A INPUT -j DROP" },
+		"undeclared": func(t *ruleTemplate) { t.Rules = append(t.Rules, "-s {{other}} -j DROP") },
+		"unused": func(t *ruleTemplate) {
+			t.Schema.Params = append(t.Schema.Params, tplParam{Name: "iface", Type: "iface"})
+		},
+		"bad name":     func(t *ruleTemplate) { t.Schema.Params[1].Name = "Port" },
+		"unknown type": func(t *ruleTemplate) { t.Schema.Params[1].Type = "int" },
+		"duplicate":    func(t *ruleTemplate) { t.Schema.Params[2].Name = "port" },
+		"bad default":  func(t *ruleTemplate) { t.Schema.Params[1].Default = "http" },
+		"unparsable":   func(t *ruleTemplate) { t.Rules[1] = "-p tcp --bogus {{port}}" },
+		"policy":       func(t *ruleTemplate) { t.Schema.Chain, t.Schema.Policy = "ADMIN", "DROP" },
+		"bad policy":   func(t *ruleTemplate) { t.Schema.Policy = "REJECT" },
+		"table":        func(t *ruleTemplate) { t.Schema.Table = "security" },
+		"chain":        func(t *ruleTemplate) { t.Schema.Chain = "bad chain" },
+		"stray braces": func(t *ruleTemplate) { t.Rules[1] = "-p tcp -m tcp --dport {{port} -j DROP" },
+		"quoted text": func(t *ruleTemplate) {
+			t.Rules[0] = `-s {{subnet}} -m comment --comment "{{note}}" -p tcp -m tcp --dport {{port}} -j ACCEPT`
+		},
+		"no rules":      func(t *ruleTemplate) { t.Rules, t.Schema.Params = nil, nil },
+		"empty name":    func(t *ruleTemplate) { t.Name = " " },
+		"chain in rule": func(t *ruleTemplate) { t.Rules[1] = "-A INPUT -j DROP" },
 	}
 	for name, mod := range cases {
 		tpl := base()
