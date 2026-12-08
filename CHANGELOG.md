@@ -35,9 +35,15 @@ All notable changes to this project are documented here. The format follows
   user chains the file doesn't contain. Applying it records an `import` version. The live
   ruleset, the draft and any version can be exported in full or as the persistable part.
   Imports and exports are audited (`draft.imported`, `ruleset.exported`).
+- Wizards (`/wizards`): allow a port or service, block an IP or range, port forward (DNAT) and
+  NAT/masquerade. Each shows the exact rules, warns about management ports opened to anyone,
+  Docker-published ports it would take over and `net.ipv4.ip_forward=0`, refuses to block the
+  user's own address unless acknowledged, and adds the rules to the draft. Missing `RW-*`
+  chains and their hooks are created (the FORWARD hook in `DOCKER-USER` on Docker hosts).
 
 ### Fixed
 
+- The dashboard no longer says persistence is not managed; it shows the boot-file state.
 - Reverting to a version (and discarding drift) no longer replaces whole built-in chains:
   rulewarden-owned and unowned rules are restored, and rules a tool added since (for example
   a Docker MASQUERADE in nat POSTROUTING) are kept. A missing rulewarden hook inside Docker's

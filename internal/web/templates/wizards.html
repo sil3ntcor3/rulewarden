@@ -1,0 +1,12 @@
+{{define "content"}}
+<h1>Wizards</h1>
+<p>Short forms for common tasks. Each one shows the exact rules it generates and adds them to your draft; nothing is applied until you review the draft and apply it with a rollback timer.</p>
+<div class="cards">
+{{range .Data}}
+  <div class="card">
+    <h2><a href="/wizards/{{.Name}}">{{.Title}}</a></h2>
+    <p>{{.Summary}}</p>
+  </div>
+{{end}}
+</div>
+{{end}}

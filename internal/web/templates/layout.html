@@ -52,6 +52,7 @@
 <nav class="side" aria-label="Main">
   <a href="/" {{if eq .Nav "dashboard"}}aria-current="page"{{end}}>Dashboard</a>
   <a href="/ruleset/filter/INPUT" {{if eq .Nav "chain" "nft" "editor"}}aria-current="page"{{end}}>Ruleset</a>
+  {{if .Can "operator"}}<a href="/wizards" {{if eq .Nav "wizards" "wizard"}}aria-current="page"{{end}}>Wizards</a>{{end}}
   {{if .Can "operator"}}<a href="/draft" {{if eq .Nav "draft"}}aria-current="page"{{end}}>Draft &amp; apply</a>{{end}}
   <a href="/apply" {{if eq .Nav "apply"}}aria-current="page"{{end}}>Pending apply</a>
   <a href="/history" {{if eq .Nav "history" "version"}}aria-current="page"{{end}}>History</a>

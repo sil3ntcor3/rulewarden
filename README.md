@@ -18,6 +18,9 @@ timer, so a bad rule can't permanently lock you out.
 - Apply atomically with `iptables-restore`. A **backend-owned rollback timer** restores the
   previous rules if you don't confirm, even if your browser or network connection is gone.
 - Lockout protection for SSH, the UI's own port and your current source IP.
+- Wizards for common tasks: allow a port or service, block an address or range, port forward
+  (DNAT) and NAT/masquerade. They create rulewarden's chains and hooks as needed and add the
+  rules to your draft.
 - Versioned change history with one-click revert, plus drift detection.
 - Import an `iptables-save` file into a draft (other tools' chains skipped unless unlocked),
   and export the live ruleset, a draft or any version, in full or only the persistable part.
