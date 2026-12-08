@@ -20,7 +20,7 @@
 <fieldset><legend>{{if .T.Schema.Params}}2{{else}}1{{end}}. Where</legend>
   <div class="grid2">
     <div><label for="f-chain">Chain in {{.T.Schema.Table}}</label>
-      <select id="f-chain" name="chain">{{range .Chains}}<option {{if eq . $.Data.Chain}}selected{{end}}>{{.}}</option>{{end}}</select></div>
+      <select id="f-chain" name="chain">{{range .Chains}}<option {{if eq . $.Data.Chain}}selected{{end}}>{{.}}</option>{{end}}</select>{{template "ferr" (index $e "chain")}}</div>
     <div><p>Position</p>
       <label class="inline"><input type="radio" name="pos" value="top" {{if eq .Pos "top"}}checked{{end}}> At the top</label>
       <label class="inline"><input type="radio" name="pos" value="bottom" {{if eq .Pos "bottom"}}checked{{end}}> At the bottom</label>

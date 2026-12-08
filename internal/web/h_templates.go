@@ -148,7 +148,13 @@ func (s *Server) templateUse(w http.ResponseWriter, r *http.Request) {
 	for _, pm := range t.Schema.Params {
 		p.Values[pm.Name] = strings.TrimSpace(r.PostFormValue("p_" + pm.Name))
 	}
-	p.Chain, p.Pos, p.BeforeN = r.PostFormValue("chain"), r.PostFormValue("pos"), strings.TrimSpace(r.PostFormValue("before_n"))
+	// The chain must be one the page offered.
+	if i := slices.Index(p.Chains, r.PostFormValue("chain")); i >= 0 {
+		p.Chain = p.Chains[i]
+	} else {
+		p.Errs["chain"] = "Choose one of the offered chains"
+	}
+	p.Pos, p.BeforeN = r.PostFormValue("pos"), strings.TrimSpace(r.PostFormValue("before_n"))
 	p.PolicyOn = t.Schema.Policy != "" && r.PostFormValue("policy") == "1"
 	tgt := tplTarget{Table: t.Schema.Table, Chain: p.Chain}
 	switch p.Pos {
@@ -174,7 +180,7 @@ func (s *Server) templateUse(w http.ResponseWriter, r *http.Request) {
 		p.ErrList = append(p.ErrList, e.Msg)
 	}
 	for f, m := range p.Errs {
-		if f == "pos" || f == "before_n" {
+		if f == "pos" || f == "before_n" || f == "chain" {
 			p.ErrList = append(p.ErrList, m)
 		}
 	}
@@ -204,7 +210,8 @@ func (s *Server) templateUse(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	redirectFlash(w, r, chainURL(t.Schema.Table, p.Chain), t.Name+": "+plural(len(rs), "rule")+" added to your draft.")
+	// Like the wizards' "Add to draft", go to the draft: the redirect target stays a fixed path.
+	redirectFlash(w, r, "/draft", t.Name+": "+plural(len(rs), "rule")+" added to your draft. Review it and apply as usual.")
 }
 
 // --- creating and editing user templates ---

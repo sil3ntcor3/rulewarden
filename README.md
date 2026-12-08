@@ -21,6 +21,9 @@ timer, so a bad rule can't permanently lock you out.
 - Wizards for common tasks: allow a port or service, block an address or range, port forward
   (DNAT) and NAT/masquerade. They create rulewarden's chains and hooks as needed and add the
   rules to your draft.
+- Templates: five built-ins (baseline host, restrict the UI to a subnet, web server, WireGuard
+  endpoint, log and drop) and your own, saved from selected rules with typed `{{placeholders}}`.
+  Fill in the values, preview the rules and add them to any editable chain of your draft.
 - Versioned change history with one-click revert, plus drift detection.
 - Import an `iptables-save` file into a draft (other tools' chains skipped unless unlocked),
   and export the live ruleset, a draft or any version, in full or only the persistable part.

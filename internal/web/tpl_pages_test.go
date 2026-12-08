@@ -126,7 +126,7 @@ func TestUseTemplate(t *testing.T) {
 	}
 	form.Set("chain", "DOCKER")
 	form.Del("policy")
-	if body := h.post("/templates/"+id+"/use", form, http.StatusConflict); !strings.Contains(body, "locked") {
+	if body := h.post("/templates/"+id+"/use", form, http.StatusUnprocessableEntity); !strings.Contains(body, "Choose one of the offered chains") {
 		t.Fatalf("locked\n%s", excerpt(body))
 	}
 }
