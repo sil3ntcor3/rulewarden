@@ -281,3 +281,61 @@ func (t ruleTemplate) toStore() (store.Template, error) {
 	}
 	return store.Template{ID: t.ID, Name: t.Name, Description: t.Description, Builtin: t.Builtin, ParamsSchema: schema, Rules: body}, nil
 }
+
+// tplTarget is where a template's rules go.
+type tplTarget struct {
+	Table, Chain string
+	Pos          int    // 0 top, -1 bottom, N>0 before rule N (1-based)
+	Policy       string // "" leaves the policy alone
+}
+
+// applyTemplate adds rs, in order, to the target chain of the draft cs. view is the classified
+// draft ruleset (base with cs applied), used for owners. A missing rulewarden chain for a
+// built-in (RW-INPUT) is created and hooked like the wizards do; any other chain must exist and
+// be editable. It returns what else the draft gets, for the preview.
+func applyTemplate(base *rules.Ruleset, cs *rules.ChangeSet, view *rules.Ruleset, editable func(rules.Owner) bool, tgt tplTarget, rs []*rules.Rule) ([]string, error) {
+	b := builtinOf(tgt.Table, tgt.Chain)
+	managed := b != "" && tgt.Chain == managedChain(b)
+	if c := view.Lookup(tgt.Table, tgt.Chain); c != nil {
+		if !editable(c.Owner) {
+			return nil, fmt.Errorf("%s/%s is owned by %s and locked: an admin must unlock %s's rules first", tgt.Table, tgt.Chain, c.Owner.Name, c.Owner.Name)
+		}
+	} else if !managed {
+		return nil, fmt.Errorf("chain %s/%s doesn't exist in your draft", tgt.Table, tgt.Chain)
+	}
+	if tgt.Policy != "" && b == "" {
+		return nil, fmt.Errorf("a policy can only be set for a built-in chain, and %s isn't one or rulewarden's chain for one", tgt.Chain)
+	}
+	var notes []string
+	if managed {
+		n, err := ensureManaged(base, cs, tgt.Table, b)
+		if err != nil {
+			return nil, err
+		}
+		notes = n
+	}
+	pos := tgt.Pos
+	if pos > 0 {
+		n := len(DraftChain(base, cs, tgt.Table, tgt.Chain).Rules)
+		if pos > n+1 {
+			return nil, fmt.Errorf("can't insert before rule %d: %s has %s", pos, tgt.Chain, plural(n, "rule"))
+		}
+		pos--
+	}
+	for i, r := range rs {
+		p := pos
+		if p >= 0 {
+			p += i
+		}
+		if err := InsertRule(base, cs, tgt.Table, tgt.Chain, p, r.Clone()); err != nil {
+			return nil, err
+		}
+	}
+	if tgt.Policy != "" {
+		if err := SetPolicy(base, cs, tgt.Table, b, tgt.Policy); err != nil {
+			return nil, err
+		}
+		notes = append(notes, "set the policy of "+tgt.Table+"/"+b+" to "+tgt.Policy)
+	}
+	return notes, nil
+}

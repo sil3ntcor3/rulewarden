@@ -248,3 +248,85 @@ func TestSeedTemplates(t *testing.T) {
 		}
 	}
 }
+
+func twoRules(t *testing.T) []*rules.Rule {
+	t.Helper()
+	return []*rules.Rule{mustRule(t, "-p tcp -m tcp --dport 80 -j ACCEPT"), mustRule(t, "-p tcp -m tcp --dport 443 -j ACCEPT")}
+}
+
+func allEditable(rules.Owner) bool { return true }
+
+func TestApplyTemplate(t *testing.T) {
+	base := classifiedRS(t, fixture)
+	try := func(tgt tplTarget) (rules.ChangeSet, []string) {
+		t.Helper()
+		var cs rules.ChangeSet
+		notes, err := applyTemplate(base, &cs, base, allEditable, tgt, twoRules(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cs, notes
+	}
+	chain := func(cs rules.ChangeSet, name string) string {
+		return strings.Join(rulesText(DraftChain(base, &cs, "filter", name)), "\n")
+	}
+	drop, http, https := "-s 203.0.113.0/24 -j DROP", "-p tcp -m tcp --dport 80 -j ACCEPT", "-p tcp -m tcp --dport 443 -j ACCEPT"
+
+	cs, notes := try(tplTarget{Table: "filter", Chain: "RW-INPUT", Pos: -1})
+	if got := chain(cs, "RW-INPUT"); got != strings.Join([]string{drop, http, https}, "\n") || len(notes) != 0 {
+		t.Fatalf("bottom\n%s\n%v", got, notes)
+	}
+	cs, _ = try(tplTarget{Table: "filter", Chain: "RW-INPUT", Pos: 0})
+	top := strings.Join([]string{http, https, drop}, "\n")
+	if got := chain(cs, "RW-INPUT"); got != top {
+		t.Fatalf("top\n%s", got)
+	}
+	cs, _ = try(tplTarget{Table: "filter", Chain: "RW-INPUT", Pos: 1})
+	if got := chain(cs, "RW-INPUT"); got != top {
+		t.Fatalf("before 1\n%s", got)
+	}
+	cs, _ = try(tplTarget{Table: "filter", Chain: "RW-INPUT", Pos: 2})
+	if got := chain(cs, "RW-INPUT"); got != strings.Join([]string{drop, http, https}, "\n") {
+		t.Fatalf("before 2\n%s", got)
+	}
+
+	// A missing rulewarden chain is created and hooked.
+	cs, notes = try(tplTarget{Table: "filter", Chain: "RW-OUTPUT", Pos: -1})
+	if got := chain(cs, "RW-OUTPUT"); got != http+"\n"+https || len(notes) != 2 || chain(cs, "OUTPUT") != "-j RW-OUTPUT" {
+		t.Fatalf("RW-OUTPUT\n%s\n%v", got, notes)
+	}
+
+	// The suggested policy is set on the built-in chain.
+	cs, notes = try(tplTarget{Table: "filter", Chain: "RW-INPUT", Pos: -1, Policy: "DROP"})
+	d, issues := rules.ApplyChangeSet(base, cs)
+	if len(issues) > 0 || d.Lookup("filter", "INPUT").Policy != "DROP" || len(notes) != 1 {
+		t.Fatalf("policy %v %v", issues, notes)
+	}
+}
+
+func TestApplyTemplateRefuses(t *testing.T) {
+	base := classifiedRS(t, fixture)
+	locked := func(o rules.Owner) bool { return o.Kind != rules.OwnerTool }
+	for name, c := range map[string]struct {
+		tgt  tplTarget
+		ed   func(rules.Owner) bool
+		want string
+	}{
+		"locked tool chain": {tplTarget{Table: "filter", Chain: "DOCKER", Pos: -1}, locked, "locked"},
+		"missing chain":     {tplTarget{Table: "filter", Chain: "ADMIN", Pos: -1}, allEditable, "doesn't exist"},
+		"other table":       {tplTarget{Table: "raw", Chain: "RW-INPUT", Pos: -1}, allEditable, "doesn't exist"},
+		"past the end":      {tplTarget{Table: "filter", Chain: "RW-INPUT", Pos: 3}, allEditable, "has 1 rule"},
+		"policy on custom":  {tplTarget{Table: "filter", Chain: "DOCKER", Pos: -1, Policy: "DROP"}, allEditable, "policy"},
+	} {
+		var cs rules.ChangeSet
+		_, err := applyTemplate(base, &cs, base, c.ed, c.tgt, twoRules(t))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	// An unlocked tool chain is a valid target.
+	var cs rules.ChangeSet
+	if _, err := applyTemplate(base, &cs, base, allEditable, tplTarget{Table: "filter", Chain: "DOCKER", Pos: 0}, twoRules(t)); err != nil {
+		t.Fatal(err)
+	}
+}
