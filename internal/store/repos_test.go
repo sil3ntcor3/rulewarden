@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -633,5 +634,42 @@ func TestAuditRows(t *testing.T) {
 	rows, _, _ := s.ListAudit(ctx, AuditFilter{AfterID: 3})
 	if r := rows[0]; r.ActorID != 2 || r.ActorIP != "192.0.2.7" || string(r.Details) != `{"k":"v"}` || !r.TS.Equal(t0.Add(3*time.Minute)) {
 		t.Fatalf("row 4 = %+v", r)
+	}
+}
+
+func TestBuiltinSeeding(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	user, err := s.CreateTemplate(ctx, Template{Name: "Web server", Description: "mine"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A built-in never takes over a user template of the same name.
+	if err := s.UpsertBuiltinTemplate(ctx, Template{Name: "Web server", Description: "shipped"}); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("upsert over user template = %v, want ErrNameTaken", err)
+	}
+	got, _ := s.GetTemplate(ctx, user.ID)
+	if got.Builtin || got.Description != "mine" {
+		t.Fatalf("user template changed: %+v", got)
+	}
+	for _, n := range []string{"A", "B"} {
+		if err := s.UpsertBuiltinTemplate(ctx, Template{Name: n}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Refreshing an existing built-in still works.
+	if err := s.UpsertBuiltinTemplate(ctx, Template{Name: "A", Description: "v2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PruneBuiltinTemplates(ctx, []string{"A"}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.ListTemplates(ctx)
+	var names []string
+	for _, tpl := range list {
+		names = append(names, tpl.Name+":"+tpl.Description)
+	}
+	if strings.Join(names, ",") != "A:v2,Web server:mine" {
+		t.Fatalf("templates after prune = %v", names)
 	}
 }
