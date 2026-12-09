@@ -7,6 +7,9 @@
 //	rulewarden healthcheck probe /healthz on the local listener (for the container HEALTHCHECK)
 //	rulewarden recover     unlock, reset-2fa, reset-password, security-defaults or list-admins
 //	                       for an admin locked out of the UI (run on the host; see the runbook)
+//	rulewarden verify-audit [file]
+//	                       check a remote copy of the audit log (syslog lines or NDJSON; stdin
+//	                       when the file is omitted or "-"); needs no configuration
 package main
 
 import (
@@ -17,6 +20,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -55,12 +59,45 @@ func main() {
 		}
 	case "recover":
 		os.Exit(recoverCmd(os.Args[2:]))
+	case "verify-audit":
+		os.Exit(verifyAuditCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "version":
 		fmt.Println(version)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, healthcheck, recover or version)\n", cmd)
+		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, healthcheck, recover, verify-audit or version)\n", cmd)
 		os.Exit(2)
 	}
+}
+
+// verifyAuditCmd checks a remote copy of the audit log, read from the named file or from
+// stdin. It needs no configuration or database. Exit codes: 0 verified, 1 broken, 2 usage
+// or read error.
+func verifyAuditCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 1 {
+		fmt.Fprintln(stderr, "usage: rulewarden verify-audit [file]")
+		return 2
+	}
+	in := stdin
+	if len(args) == 1 && args[0] != "-" {
+		f, err := os.Open(args[0]) //nolint:gosec // the operator names the file to check
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		defer f.Close()
+		in = f
+	}
+	ok, n, at, err := audit.VerifyCopy(in)
+	switch {
+	case err != nil:
+		fmt.Fprintln(stderr, err)
+		return 2
+	case !ok:
+		fmt.Fprintf(stdout, "Audit copy broken at event #%d.\n", at)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Audit copy verified: %d events.\n", n)
+	return 0
 }
 
 // recoverCmd opens the database the way serve does, without starting HTTP or touching the
