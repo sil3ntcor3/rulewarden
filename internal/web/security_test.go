@@ -7,6 +7,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,11 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
+
+// fieldValue matches the input named name carrying value v.
+func fieldValue(name, v string) *regexp.Regexp {
+	return regexp.MustCompile(`name="` + name + `"[^>]*value="` + v + `"`)
+}
 
 func secForm(idle string, require bool) url.Values {
 	v := url.Values{
@@ -30,14 +36,17 @@ func secForm(idle string, require bool) url.Values {
 func TestSecuritySettings(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
-	if body := h.get("/admin/settings", 200); !strings.Contains(body, `value="30"`) {
-		t.Fatalf("defaults missing\n%s", excerpt(body))
+	body := h.get("/admin/settings", 200)
+	for name, v := range map[string]string{"idle_minutes": "30", "lockout_first_minutes": "15", "lockout_max_hours": "24"} {
+		if !fieldValue(name, v).MatchString(body) {
+			t.Fatalf("%s default %s missing\n%s", name, v, excerpt(body))
+		}
 	}
-	body := h.post("/admin/settings/security", secForm("4", false), 422)
+	body = h.post("/admin/settings/security", secForm("4", false), 422)
 	if !strings.Contains(html.UnescapeString(body), "5–240 minutes") {
 		t.Fatalf("no field error\n%s", excerpt(body))
 	}
-	if !strings.Contains(body, `value="4"`) {
+	if !fieldValue("idle_minutes", "4").MatchString(body) {
 		t.Fatalf("submitted value not kept\n%s", excerpt(body))
 	}
 	if got := h.srv.Auth.Security(context.Background()); got.IdleMinutes != 30 {
@@ -47,7 +56,7 @@ func TestSecuritySettings(t *testing.T) {
 		t.Fatalf("audited %d after 422", n)
 	}
 	body = h.post("/admin/settings/security", secForm("45", false), 200)
-	if !strings.Contains(body, "Security settings saved.") || !strings.Contains(body, `value="45"`) {
+	if !strings.Contains(body, "Security settings saved.") || !fieldValue("idle_minutes", "45").MatchString(body) {
 		t.Fatalf("saved page\n%s", excerpt(body))
 	}
 	if got := h.srv.Auth.Security(context.Background()); got.IdleMinutes != 45 || got.LifetimeHours != 8 || got.LockoutThreshold != 6 {
