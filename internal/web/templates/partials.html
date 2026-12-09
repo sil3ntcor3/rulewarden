@@ -32,7 +32,7 @@
 </div>
 {{end}}
 
-{{define "stepup"}}{{if .Done}}<p class="muted">Confirmed until {{.Until.Local.Format "15:04"}}.</p>{{else}}
+{{define "stepup"}}{{if .Done}}<p class="muted">Confirmed until {{hhmm .Until}}.</p>{{else}}
 <form method="post" action="/admin/reauth" class="caution-box">
   <p><strong>Confirm your password</strong> to make protected changes (valid for 10 minutes).</p>
   <input type="hidden" name="next" value="{{.Next}}">

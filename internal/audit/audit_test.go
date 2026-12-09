@@ -214,7 +214,7 @@ func TestVerifyDetectsTampering(t *testing.T) {
 		{"edit actor", `UPDATE audit_events SET actor_name = 'mallory' WHERE id = 2`, 2},
 		{"edit type", `UPDATE audit_events SET type = 'user.created' WHERE id = 4`, 4},
 		{"edit timestamp", `UPDATE audit_events SET ts = '2020-01-01T00:00:00.000000000Z' WHERE id = 5`, 5},
-		{"edit target of last", `UPDATE audit_events SET target = 'carol' WHERE id = 6`, 6},
+		{"edit target of last", `UPDATE audit_events SET target = 'bob2' WHERE id = 6`, 6},
 		{"delete middle row", `DELETE FROM audit_events WHERE id = 3`, 4},
 		{"delete first row", `DELETE FROM audit_events WHERE id = 1`, 2},
 		{"delete newest row", `DELETE FROM audit_events WHERE id = 6`, 6},

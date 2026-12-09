@@ -125,7 +125,7 @@ func TestVerifyAuditCmd(t *testing.T) {
 }
 
 func TestFormatRanges(t *testing.T) {
-	m := []audit.IDRange{{17, 17}, {40, 45}}
+	m := []audit.IDRange{{From: 17, To: 17}, {From: 40, To: 45}}
 	if got := formatMissing(m); got != "missing #17, #40–#45" {
 		t.Fatalf("got %q", got)
 	}

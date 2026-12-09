@@ -31,6 +31,7 @@ func flashDecode(s string) string {
 var funcs = template.FuncMap{
 	"abbr": abbr,
 	"ago":  ago,
+	"hhmm": hhmm,
 	"ts":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
 	"add":  func(a, b int) int { return a + b },
 	"has":  func(l []string, v string) bool { return slices.Contains(l, v) },

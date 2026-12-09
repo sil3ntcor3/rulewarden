@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestStepUpRequired(t *testing.T) {
 		path string
 		form url.Values
 	}{
-		{"/admin/users", url.Values{"username": {"carol"}, "role": {"viewer"}}},
+		{"/admin/users", url.Values{"username": {"bob2"}, "role": {"viewer"}}},
 		{"/admin/users/" + bob + "/role", url.Values{"role": {"admin"}}},
 		{"/admin/users/" + bob + "/reset-password", nil},
 		{"/admin/users/" + bob + "/reset-2fa", nil},
@@ -84,6 +85,33 @@ func TestStepUpRequired(t *testing.T) {
 	}
 	if u, _ := h.st.GetUser(context.Background(), h.userID("bob")); string(u.Role) != "operator" {
 		t.Fatalf("role not changed after step-up: %s", u.Role)
+	}
+}
+
+func TestStepUpTimeIsUTC(t *testing.T) {
+	old := time.Local
+	time.Local = time.FixedZone("TST", 5*3600)
+	t.Cleanup(func() { time.Local = old })
+	h := newHarness(t)
+	h.setup()
+	h.viewer()
+	until := regexp.MustCompile(`until \d\d:\d\d UTC`)
+	if body := h.post("/admin/reauth", url.Values{"password": {pw}, "next": {"/admin/users"}}, 200); !until.MatchString(html.UnescapeString(body)) {
+		t.Fatalf("reauth flash not in UTC\n%s", excerpt(body))
+	}
+	if body := h.get("/admin/users", 200); !regexp.MustCompile(`Confirmed until \d\d:\d\d UTC`).MatchString(body) {
+		t.Fatalf("stepup partial not in UTC\n%s", excerpt(body))
+	}
+}
+
+func TestReauthLockoutIsAudited(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	for i := 0; i < 10; i++ {
+		h.post("/admin/reauth", url.Values{"password": {"wrong-password-here"}, "next": {"/admin/users"}}, 200)
+	}
+	if n := h.auditCount(audit.AuthLocked); n != 1 {
+		t.Fatalf("auth.locked audited %d times after 10 bad step-ups", n)
 	}
 }
 

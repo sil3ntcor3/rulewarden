@@ -61,20 +61,20 @@ func TestAuditFilters(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
 	alice := h.userID("alice")
-	h.appendEvent(audit.Event{Type: audit.UserCreated, Target: "carol-by-alice", ActorID: alice, ActorName: "alice"})
+	h.appendEvent(audit.Event{Type: audit.UserCreated, Target: "bob2-by-alice", ActorID: alice, ActorName: "alice"})
 	h.appendEvent(audit.Event{Type: audit.SettingsChanged, Target: "sys-setting"})
 	h.appendEvent(audit.Event{Type: audit.ExecutorEvent, Target: "sys-exec"})
 
 	body := h.get("/audit?actor="+strconv.FormatInt(alice, 10), 200)
-	if !strings.Contains(body, "carol-by-alice") || strings.Contains(body, "sys-setting") {
+	if !strings.Contains(body, "bob2-by-alice") || strings.Contains(body, "sys-setting") {
 		t.Fatalf("actor filter\n%s", excerpt(body))
 	}
 	body = h.get("/audit?actor=0", 200)
-	if strings.Contains(body, "carol-by-alice") || !strings.Contains(body, "sys-setting") || !strings.Contains(body, "sys-exec") {
+	if strings.Contains(body, "bob2-by-alice") || !strings.Contains(body, "sys-setting") || !strings.Contains(body, "sys-exec") {
 		t.Fatalf("system filter\n%s", excerpt(body))
 	}
 	body = h.get("/audit?category=user&category=settings", 200)
-	if !strings.Contains(body, "carol-by-alice") || !strings.Contains(body, "sys-setting") || strings.Contains(body, "sys-exec") {
+	if !strings.Contains(body, "bob2-by-alice") || !strings.Contains(body, "sys-setting") || strings.Contains(body, "sys-exec") {
 		t.Fatalf("category filter\n%s", excerpt(body))
 	}
 	for _, c := range []string{"user", "settings"} {
