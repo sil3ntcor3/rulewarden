@@ -1,5 +1,20 @@
 {{define "content"}}
 <h1>Settings</h1>
+<p class="muted">Changes to security settings and unlocking other tools' rules need a recent password confirmation.</p>
+{{template "stepup" .Data.StepUp}}
+<h2 id="security">Security</h2>
+{{if .Data.SecurityErrs}}<div class="errors" role="alert"><ul>{{range .Data.SecurityErrs}}<li>{{.Msg}}</li>{{end}}</ul></div>{{end}}
+{{with .Data.Security}}
+<form method="post" action="/admin/settings/security" class="stack">
+  <p><label for="sec-idle">Idle timeout (minutes)</label> <input id="sec-idle" type="number" name="idle_minutes" min="5" max="240" value="{{.IdleMinutes}}" required><br><span class="muted">5–240 minutes. Sessions end after this long without activity.</span></p>
+  <p><label for="sec-life">Session lifetime (hours)</label> <input id="sec-life" type="number" name="lifetime_hours" min="1" max="72" value="{{.LifetimeHours}}" required><br><span class="muted">1–72 hours. Sessions end this long after sign-in, whatever the activity.</span></p>
+  <p><label for="sec-thr">Failed sign-ins before lockout</label> <input id="sec-thr" type="number" name="lockout_threshold" min="5" max="50" value="{{.LockoutThreshold}}" required><br><span class="muted">5–50 attempts.</span></p>
+  <p><label for="sec-first">First lockout (minutes)</label> <input id="sec-first" type="number" name="lockout_first_minutes" min="1" max="240" value="{{.LockoutFirstMinutes}}" required><br><span class="muted">1–240 minutes. Each further lockout doubles it.</span></p>
+  <p><label for="sec-max">Maximum lockout (hours)</label> <input id="sec-max" type="number" name="lockout_max_hours" min="1" max="72" value="{{.LockoutMaxHours}}" required><br><span class="muted">1–72 hours, at least the first lockout.</span></p>
+  <p><label class="inline"><input type="checkbox" name="admins_require_2fa" {{if .AdminsRequire2FA}}checked{{end}}> Require two-factor authentication for all admins</label><br><span class="muted">Admins without it are asked to set it up at their next request.</span></p>
+  <button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}}>Save security settings</button>
+</form>
+{{end}}
 <h2>Drift</h2>
 <form method="post" action="/admin/settings/drift" class="inline-form">
   <label for="di">Compare the live ruleset with the last confirmed version every</label>
@@ -36,7 +51,6 @@ sudo apt-get install -y iptables-persistent</code></pre>
 <h2>Protection: other tools' rules</h2>
 <p>Rules owned by other tools are locked by default. Unlocking lets operators edit them, with an acknowledgement on every apply. Such edits are runtime only.</p>
 {{if not .Data.ForeignEdits}}<p class="notice danger">This host sets <code>RULEWARDEN_FOREIGN_EDITS=deny</code>. The executor refuses edits to other tools' rules even when unlocked here.</p>{{end}}
-{{template "stepup" .Data.StepUp}}
 <table>
   <thead><tr><th scope="col">Owner</th><th scope="col">On this host</th><th scope="col">State</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
   <tbody>

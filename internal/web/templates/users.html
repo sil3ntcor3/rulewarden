@@ -10,7 +10,7 @@
   <tr>
     <td>{{.Username}}{{if eq .ID $.S.User.ID}} (you){{end}}</td>
     <td>{{.Role}}</td>
-    <td>{{if .TOTPEnabled}}✓ on{{if .Require2FA}} · required{{end}}{{else if .Require2FA}}required, not set up ⚠{{else}}off{{end}}</td>
+    <td>{{if and $.Data.Admins2FA (eq (print .Role) "admin")}}required (all admins){{if not .TOTPEnabled}}, not set up ⚠{{end}}{{else if .TOTPEnabled}}✓ on{{if .Require2FA}} · required{{end}}{{else if .Require2FA}}required, not set up ⚠{{else}}off{{end}}</td>
     <td>{{if .Disabled}}disabled{{else if not .LockedUntil.IsZero}}locked until {{ts .LockedUntil}}{{else}}active{{end}}</td>
     <td>{{ago .LastLoginAt}}</td>
     <td><details><summary>Manage<span class="sr-only"> {{.Username}}</span></summary>

@@ -219,6 +219,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/settings", s.minRole(a, s.settingsView))
 	mux.HandleFunc("POST /admin/settings/protection", s.minRole(a, s.protectionSet))
 	mux.HandleFunc("POST /admin/settings/drift", s.minRole(a, s.driftSettingSet))
+	mux.HandleFunc("POST /admin/settings/security", s.minRole(a, s.securitySet))
 	mux.HandleFunc("POST /admin/persist/rewrite", s.minRole(a, s.persistRewrite))
 	mux.HandleFunc("POST /admin/reauth", s.minRole(a, s.reauth))
 

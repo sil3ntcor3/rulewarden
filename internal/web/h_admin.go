@@ -45,11 +45,12 @@ func (s *Server) steppedUp(w http.ResponseWriter, r *http.Request, back string) 
 }
 
 type usersPage struct {
-	StepUp  stepUpView
-	Users   []store.User
-	TempPW  string
-	TempFor string
-	Error   string
+	StepUp    stepUpView
+	Admins2FA bool
+	Users     []store.User
+	TempPW    string
+	TempFor   string
+	Error     string
 }
 
 func (s *Server) usersList(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +64,7 @@ func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, status int,
 		return
 	}
 	p.Users = list
+	p.Admins2FA = s.Auth.Security(r.Context()).AdminsRequire2FA
 	p.StepUp = s.stepUpFor(sess(r), "/admin/users")
 	s.render(w, r, status, "users", "Users", p)
 }
@@ -210,11 +212,23 @@ type settingsPage struct {
 	StepUp        stepUpView
 	Backend       string
 	DriftInterval int
+	Security      auth.Security
+	SecurityErrs  []auth.FieldError
 }
 
 func (s *Server) settingsView(w http.ResponseWriter, r *http.Request) {
+	s.renderSettings(w, r, http.StatusOK, nil, nil)
+}
+
+// renderSettings renders the Settings page. sec and errs carry rejected Security form
+// values back to the card; with sec nil the card shows the policy in force.
+func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, status int, sec *auth.Security, errs []auth.FieldError) {
 	sc := sess(r)
-	p := settingsPage{StepUp: s.stepUpFor(sc, "/admin/settings"), DriftInterval: s.driftIntervalSeconds(r.Context())}
+	p := settingsPage{StepUp: s.stepUpFor(sc, "/admin/settings"), DriftInterval: s.driftIntervalSeconds(r.Context()),
+		Security: s.Auth.Security(r.Context()), SecurityErrs: errs}
+	if sec != nil {
+		p.Security = *sec
+	}
 	unl := s.unlockedOwners(r.Context())
 	present := map[string]bool{}
 	if ls, err := s.live(r.Context(), false); err == nil {
@@ -242,7 +256,41 @@ func (s *Server) settingsView(w http.ResponseWriter, r *http.Request) {
 		}
 		return p.Owners[i].Name < p.Owners[j].Name
 	})
-	s.render(w, r, http.StatusOK, "settings", "Settings", p)
+	s.render(w, r, status, "settings", "Settings", p)
+}
+
+func (s *Server) securitySet(w http.ResponseWriter, r *http.Request) {
+	if !s.steppedUp(w, r, "/admin/settings") {
+		return
+	}
+	atoi := func(name string) int {
+		n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue(name)))
+		if err != nil {
+			return -1 // out of every range, so Validate reports it
+		}
+		return n
+	}
+	sec := auth.Security{
+		IdleMinutes: atoi("idle_minutes"), LifetimeHours: atoi("lifetime_hours"),
+		LockoutThreshold: atoi("lockout_threshold"), LockoutFirstMinutes: atoi("lockout_first_minutes"),
+		LockoutMaxHours: atoi("lockout_max_hours"), AdminsRequire2FA: r.PostFormValue("admins_require_2fa") != "",
+	}
+	if errs := sec.Validate(); len(errs) > 0 {
+		s.renderSettings(w, r, http.StatusUnprocessableEntity, &sec, errs)
+		return
+	}
+	sc := sess(r)
+	old := s.Auth.Security(r.Context())
+	if err := s.Store.SetSetting(r.Context(), auth.SettingSecurity, sec, sc.User.ID); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	s.audit(r, audit.SettingsChanged, auth.SettingSecurity, map[string]any{"area": "security", "old": old, "new": sec})
+	msg := "Security settings saved."
+	if sec.AdminsRequire2FA && !old.AdminsRequire2FA && sc.Role == auth.RoleAdmin && !sc.User.TOTPEnabled {
+		msg += " Set up two-factor authentication now: you'll be asked before anything else."
+	}
+	redirectFlash(w, r, "/admin/settings", msg)
 }
 
 func (s *Server) protectionSet(w http.ResponseWriter, r *http.Request) {
