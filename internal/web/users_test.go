@@ -2,37 +2,17 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 )
-
-// testClock is a settable clock shared by auth and audit in the harness.
-type testClock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func newTestClock() *testClock { return &testClock{t: time.Now().UTC()} }
-
-func (c *testClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.t
-}
-
-func (c *testClock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.t = c.t.Add(d)
-}
 
 func (h *harness) usersSnapshot() string {
 	h.t.Helper()
@@ -155,16 +135,40 @@ func TestEndSessions(t *testing.T) {
 	}
 	found := false
 	for _, e := range p.Records {
-		if strings.Contains(fmt.Sprint(e.Details), "sessions ended") {
+		var d struct {
+			Change string `json:"change"`
+			Count  int    `json:"count"`
+		}
+		if json.Unmarshal(e.Details, &d) == nil && d.Change == "sessions ended" {
 			found = true
+			if d.Count != 1 {
+				t.Fatalf("audited count = %d, want 1", d.Count)
+			}
 		}
 	}
 	if !found {
 		t.Fatalf("no sessions ended audit: %+v", p.Records)
 	}
-	// Ending your own keeps the current session.
-	h.post(fmt.Sprintf("/admin/users/%d/revoke-sessions", h.userID("alice")), nil, 200)
-	h.get("/admin/users", 200)
+	// Ending your own sessions keeps the current one and ends the others.
+	other := newClient(h)
+	resp, err = other.PostForm(h.ts.URL+"/login", url.Values{"username": {"alice"}, "password": {pw}})
+	h.check(resp, err, 200)
+	resp, err = h.c.PostForm(h.ts.URL+fmt.Sprintf("/admin/users/%d/revoke-sessions", h.userID("alice")), nil)
+	body = h.check(resp, err, 200)
+	if resp.Request.URL.Path != "/admin/users" {
+		t.Fatalf("alice's own session ended: landed on %s", resp.Request.URL.Path)
+	}
+	if !strings.Contains(body, "Ended 1 session(s) for alice.") {
+		t.Fatalf("self flash\n%s", excerpt(body))
+	}
+	resp, err = other.Get(h.ts.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Request.URL.Path != "/login" {
+		t.Fatalf("alice's other session not ended: %s", resp.Request.URL.Path)
+	}
 }
 
 func TestUsers2FAColumn(t *testing.T) {
