@@ -2,6 +2,7 @@
 <h1>Users</h1>
 {{with .Data.Error}}<div class="errors" role="alert">{{.}}</div>{{end}}
 {{if .Data.TempPW}}<div class="notice warn" role="alert"><strong>Temporary password for {{.Data.TempFor}}:</strong> <code>{{.Data.TempPW}}</code><br>Give it to them over a secure channel. It is shown once; they must change it at first sign-in.</div>{{end}}
+{{template "stepup" .Data.StepUp}}
 <table>
   <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">2FA</th><th scope="col">Status</th><th scope="col">Last sign-in</th><th scope="col">Actions</th></tr></thead>
   <tbody>
@@ -9,7 +10,7 @@
   <tr>
     <td>{{.Username}}{{if eq .ID $.S.User.ID}} (you){{end}}</td>
     <td>{{.Role}}</td>
-    <td>{{if .TOTPEnabled}}✓ on{{else}}off{{end}}{{if .Require2FA}} · required{{end}}</td>
+    <td>{{if .TOTPEnabled}}✓ on{{if .Require2FA}} · required{{end}}{{else if .Require2FA}}required, not set up ⚠{{else}}off{{end}}</td>
     <td>{{if .Disabled}}disabled{{else if not .LockedUntil.IsZero}}locked until {{ts .LockedUntil}}{{else}}active{{end}}</td>
     <td>{{ago .LastLoginAt}}</td>
     <td><details><summary>Manage<span class="sr-only"> {{.Username}}</span></summary>
@@ -21,6 +22,7 @@
         <form method="post" action="/admin/users/{{.ID}}/unlock"><button type="submit">Unlock</button></form>
         {{if .Require2FA}}<form method="post" action="/admin/users/{{.ID}}/optional-2fa"><button type="submit">Make 2FA optional</button></form>{{else}}<form method="post" action="/admin/users/{{.ID}}/require-2fa"><button type="submit">Require 2FA</button></form>{{end}}
         <form method="post" action="/admin/users/{{.ID}}/reset-password" data-confirm="Reset {{.Username}}'s password? Their sessions end."><button type="submit">Reset password</button></form>
+        <form method="post" action="/admin/users/{{.ID}}/revoke-sessions" data-confirm="End all of {{.Username}}'s sessions?"><button type="submit">End sessions</button></form>
         {{if .TOTPEnabled}}<form method="post" action="/admin/users/{{.ID}}/reset-2fa" data-confirm="Reset {{.Username}}'s two-factor authentication?"><button type="submit">Reset 2FA</button></form>{{end}}
         {{if ne .ID $.S.User.ID}}<form method="post" action="/admin/users/{{.ID}}/delete" data-confirm="Delete {{.Username}}? This can't be undone."><button type="submit" class="danger">Delete</button></form>{{end}}
       </div>

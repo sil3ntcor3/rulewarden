@@ -36,15 +36,7 @@ sudo apt-get install -y iptables-persistent</code></pre>
 <h2>Protection: other tools' rules</h2>
 <p>Rules owned by other tools are locked by default. Unlocking lets operators edit them, with an acknowledgement on every apply. Such edits are runtime only.</p>
 {{if not .Data.ForeignEdits}}<p class="notice danger">This host sets <code>RULEWARDEN_FOREIGN_EDITS=deny</code>. The executor refuses edits to other tools' rules even when unlocked here.</p>{{end}}
-{{if not .Data.SteppedUp}}
-<form method="post" action="/admin/reauth" class="caution-box">
-  <p><strong>Confirm it's you</strong> to unlock an owner (valid for 5 minutes).</p>
-  <input type="hidden" name="next" value="/admin/settings">
-  <label for="sp">Password</label><input id="sp" type="password" name="password" required autocomplete="current-password">
-  {{if .S.User.TOTPEnabled}}<label for="sc">6-digit code</label><input id="sc" name="code" inputmode="numeric" autocomplete="one-time-code" required>{{end}}
-  <div class="actions"><button type="submit">Confirm</button></div>
-</form>
-{{end}}
+{{template "stepup" .Data.StepUp}}
 <table>
   <thead><tr><th scope="col">Owner</th><th scope="col">On this host</th><th scope="col">State</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
   <tbody>
@@ -53,7 +45,7 @@ sudo apt-get install -y iptables-persistent</code></pre>
     <td><form method="post" action="/admin/settings/protection">
       <input type="hidden" name="owner" value="{{.Name}}">
       {{if .Unlocked}}<input type="hidden" name="unlock" value="0"><button type="submit">Lock</button>
-      {{else}}<input type="hidden" name="unlock" value="1"><button type="submit" {{if not $.Data.SteppedUp}}disabled{{end}} data-confirm="Unlock {{.Name}}'s rules? Edits are runtime only and {{.Name}} may overwrite them.">Unlock</button>{{end}}
+      {{else}}<input type="hidden" name="unlock" value="1"><button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}} data-confirm="Unlock {{.Name}}'s rules? Edits are runtime only and {{.Name}} may overwrite them.">Unlock</button>{{end}}
     </form></td></tr>
   {{end}}
   </tbody>

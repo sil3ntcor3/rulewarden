@@ -177,6 +177,7 @@ type harness struct {
 	exec *fakeExec
 	st   *store.Store
 	auth *auth.Service
+	clk  *testClock
 }
 
 var cheap = auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
@@ -195,13 +196,14 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	as, err := auth.New(st, box, auth.Config{PasswordParams: cheap, RecoveryParams: cheap})
+	clk := newTestClock()
+	as, err := auth.New(st, box, auth.Config{PasswordParams: cheap, RecoveryParams: cheap, Clock: clk})
 	if err != nil {
 		t.Fatal(err)
 	}
 	fe := &fakeExec{text: fixture}
 	cfg := Config{Listen: "127.0.0.1:9473", DataDir: dir, SSHPorts: []uint16{22}, HostLabel: "test", Version: "test"}
-	srv, err := New(Deps{Cfg: cfg, Store: st, Auth: as, Audit: audit.New(st, store.SystemClock{}), Exec: fe,
+	srv, err := New(Deps{Cfg: cfg, Store: st, Auth: as, Audit: audit.New(st, clk), Exec: fe,
 		Log: slog.New(slog.NewTextHandler(tWriter{t}, &slog.HandlerOptions{Level: slog.LevelWarn}))})
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +213,7 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(ts.Close)
 	c := ts.Client()
 	c.Jar, _ = cookiejar.New(nil)
-	return &harness{t: t, srv: srv, ts: ts, c: c, exec: fe, st: st, auth: as}
+	return &harness{t: t, srv: srv, ts: ts, c: c, exec: fe, st: st, auth: as, clk: clk}
 }
 
 var templateErr = regexp.MustCompile(`template: |html/template|<no value>|%!`)

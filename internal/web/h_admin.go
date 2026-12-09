@@ -17,7 +17,35 @@ import (
 
 // ---- users ----
 
+// stepUpView drives the "stepup" partial: whether the session confirmed its credentials
+// within auth.StepUpWindow, and where the confirm form returns to.
+type stepUpView struct {
+	Done    bool
+	Until   time.Time
+	HasTOTP bool
+	Next    string
+}
+
+func (s *Server) stepUpFor(sc *sessionCtx, next string) stepUpView {
+	v := stepUpView{HasTOTP: sc.User.TOTPEnabled, Next: next}
+	if s.Auth.RecentlyReauthenticated(sc.Session, auth.StepUpWindow) {
+		v.Done, v.Until = true, sc.Session.ReauthAt.Add(auth.StepUpWindow)
+	}
+	return v
+}
+
+// steppedUp reports whether the session confirmed its credentials recently. If not it
+// redirects to back with a flash and returns false; the caller must return.
+func (s *Server) steppedUp(w http.ResponseWriter, r *http.Request, back string) bool {
+	if s.Auth.RecentlyReauthenticated(sess(r).Session, auth.StepUpWindow) {
+		return true
+	}
+	redirectFlash(w, r, back, "Confirm it's you first: this change needs your password (and code) from the last 10 minutes.")
+	return false
+}
+
 type usersPage struct {
+	StepUp  stepUpView
 	Users   []store.User
 	TempPW  string
 	TempFor string
@@ -35,10 +63,14 @@ func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, status int,
 		return
 	}
 	p.Users = list
+	p.StepUp = s.stepUpFor(sess(r), "/admin/users")
 	s.render(w, r, status, "users", "Users", p)
 }
 
 func (s *Server) userCreate(w http.ResponseWriter, r *http.Request) {
+	if !s.steppedUp(w, r, "/admin/users") {
+		return
+	}
 	name := strings.TrimSpace(r.PostFormValue("username"))
 	role, err := auth.ParseRole(r.PostFormValue("role"))
 	if err != nil {
@@ -84,6 +116,9 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PathValue("action")
+	if action != "unlock" && !s.steppedUp(w, r, "/admin/users") {
+		return
+	}
 	self := u.ID == sc.User.ID
 	if self && (action == "role" || action == "disable" || action == "delete") {
 		redirectFlash(w, r, "/admin/users", "You can't change your own role, disable or delete yourself. Ask another admin.")
@@ -126,6 +161,14 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 	case "reset-2fa":
 		err = s.Auth.ResetTOTP(r.Context(), id)
 		msg, details = "Two-factor authentication reset for "+u.Username+".", map[string]any{"change": "2fa reset"}
+	case "revoke-sessions":
+		var n int64
+		if self {
+			n, err = s.Auth.LogoutOthers(r.Context(), id, sc.Token)
+		} else {
+			n, err = s.Auth.LogoutAll(r.Context(), id)
+		}
+		msg, details = "Ended "+strconv.FormatInt(n, 10)+" session(s) for "+u.Username+".", map[string]any{"change": "sessions ended", "count": n}
 	case "delete":
 		err = s.Store.DeleteUser(r.Context(), id)
 		if err == nil {
@@ -164,14 +207,14 @@ type ownerState struct {
 type settingsPage struct {
 	Owners        []ownerState
 	ForeignEdits  bool
-	SteppedUp     bool
+	StepUp        stepUpView
 	Backend       string
 	DriftInterval int
 }
 
 func (s *Server) settingsView(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
-	p := settingsPage{SteppedUp: s.Auth.RecentlyReauthenticated(sc.Session, stepUpWindow), DriftInterval: s.driftIntervalSeconds(r.Context())}
+	p := settingsPage{StepUp: s.stepUpFor(sc, "/admin/settings"), DriftInterval: s.driftIntervalSeconds(r.Context())}
 	unl := s.unlockedOwners(r.Context())
 	present := map[string]bool{}
 	if ls, err := s.live(r.Context(), false); err == nil {
@@ -210,8 +253,7 @@ func (s *Server) protectionSet(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, "/admin/settings", "Unknown owner.")
 		return
 	}
-	if unlock && !s.Auth.RecentlyReauthenticated(sc.Session, stepUpWindow) {
-		redirectFlash(w, r, "/admin/settings", "Confirm your password (and code) first: unlocking another tool's rules needs a fresh sign-in.")
+	if unlock && !s.steppedUp(w, r, "/admin/settings") {
 		return
 	}
 	unl := s.unlockedOwners(r.Context())

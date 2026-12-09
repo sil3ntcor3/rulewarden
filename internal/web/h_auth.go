@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
@@ -364,7 +363,7 @@ func (s *Server) sessionsRevoke(w http.ResponseWriter, r *http.Request) {
 	redirectFlash(w, r, "/account", "Signed out "+strconv.FormatInt(int64(n), 10)+" other session(s).")
 }
 
-// reauth is the admin step-up used before unlocking tool-owned chains.
+// reauth is the admin step-up used before protected admin changes.
 func (s *Server) reauth(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
 	next := r.PostFormValue("next")
@@ -376,7 +375,11 @@ func (s *Server) reauth(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, next, "Re-authentication failed.")
 		return
 	}
-	redirectFlash(w, r, next, "Confirmed. You can change protected settings for the next 5 minutes.")
+	msg := "Confirmed."
+	if se, _, err := s.Auth.ValidateSession(r.Context(), sc.Token); err == nil {
+		msg = "Confirmed. You can make protected changes until " + se.ReauthAt.Add(auth.StepUpWindow).Local().Format("15:04") + "."
+	}
+	redirectFlash(w, r, next, msg)
 }
 
 // accountReauth refreshes the step-up before 2FA enrolment. It also serves sessions that
@@ -395,5 +398,3 @@ func (s *Server) accountReauth(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, "/account/2fa/enroll", http.StatusSeeOther)
 }
-
-const stepUpWindow = 5 * time.Minute
