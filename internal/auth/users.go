@@ -53,7 +53,7 @@ func (s *Service) ChangePassword(ctx context.Context, token, current, newPasswor
 	if err != nil {
 		return err
 	}
-	if State(se, u) == StateNeedsTOTP {
+	if State(se, u, false) == StateNeedsTOTP {
 		return ErrSessionInvalid
 	}
 	if now := s.now(); u.LockedAt(now) {

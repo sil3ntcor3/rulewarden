@@ -293,7 +293,7 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		sc := &sessionCtx{Token: tok, Session: se, User: u, Role: role, State: auth.State(se, u)}
+		sc := &sessionCtx{Token: tok, Session: se, User: u, Role: role, State: s.Auth.SessionState(r.Context(), se, u)}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxSession, sc)))
 	})
 }

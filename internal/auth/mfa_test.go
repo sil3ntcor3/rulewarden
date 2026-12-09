@@ -41,8 +41,8 @@ func TestTOTPEnrollmentFlow(t *testing.T) {
 		t.Fatal("session not rotated on enrolment")
 	}
 	se, u, err := e.svc.ValidateSession(e.ctx, out.Session.Token)
-	if err != nil || State(se, u) != StateAuthenticated {
-		t.Fatalf("post-enrolment state = %v, %v", State(se, u), err)
+	if err != nil || State(se, u, false) != StateAuthenticated {
+		t.Fatalf("post-enrolment state = %v, %v", State(se, u, false), err)
 	}
 	stored, _ := e.st.UnusedRecoveryCodes(e.ctx, alice.ID)
 	if len(stored) != RecoveryCodeCount {

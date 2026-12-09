@@ -73,11 +73,12 @@ const (
 )
 
 // State derives the session's authentication state from the session and its user.
-func State(se store.Session, u store.User) AuthState {
+// adminsRequire2FA is the stored security setting; use Service.SessionState to apply it.
+func State(se store.Session, u store.User, adminsRequire2FA bool) AuthState {
 	switch {
 	case u.TOTPEnabled && !se.MFAPassed:
 		return StateNeedsTOTP
-	case !u.TOTPEnabled && u.Require2FA:
+	case !u.TOTPEnabled && (u.Require2FA || (adminsRequire2FA && u.Role == string(RoleAdmin))):
 		return StateNeedsEnrollment
 	}
 	return StateAuthenticated
@@ -99,7 +100,7 @@ func (s *Service) issueSession(ctx context.Context, userID int64, mfaPassed bool
 		UserAgent: truncate(ua, 256),
 		CreatedAt: now,
 		LastSeen:  now,
-		ExpiresAt: now.Add(s.cfg.AbsoluteTimeout),
+		ExpiresAt: now.Add(s.limits(ctx).lifetime),
 		ReauthAt:  now,
 	}
 	if err := s.st.CreateSession(ctx, se); err != nil {
@@ -131,8 +132,8 @@ func (s *Service) ValidateSession(ctx context.Context, token string) (store.Sess
 	now := s.now()
 	expired := err != nil || u.Disabled ||
 		!now.Before(se.ExpiresAt) ||
-		now.Sub(se.LastSeen) >= s.cfg.IdleTimeout ||
-		(State(se, u) == StateNeedsTOTP && now.Sub(se.CreatedAt) >= s.cfg.MFATimeout)
+		now.Sub(se.LastSeen) >= s.limits(ctx).idle ||
+		(State(se, u, false) == StateNeedsTOTP && now.Sub(se.CreatedAt) >= s.cfg.MFATimeout)
 	if expired {
 		if derr := s.st.DeleteSession(ctx, hash); derr != nil {
 			return store.Session{}, store.User{}, derr
@@ -203,7 +204,7 @@ func (s *Service) LogoutOthers(ctx context.Context, userID int64, keepToken stri
 
 // SweepSessions deletes expired and idle sessions; run it periodically.
 func (s *Service) SweepSessions(ctx context.Context) (int64, error) {
-	return s.st.DeleteExpiredSessions(ctx, s.cfg.IdleTimeout)
+	return s.st.DeleteExpiredSessions(ctx, s.limits(ctx).idle)
 }
 
 // RecentlyReauthenticated reports whether the session's user proved their credentials

@@ -159,7 +159,7 @@ func (s *Service) enrollableSession(ctx context.Context, token string) (store.Se
 	if err != nil {
 		return se, u, err
 	}
-	if State(se, u) == StateNeedsTOTP {
+	if State(se, u, false) == StateNeedsTOTP {
 		return se, u, ErrSessionInvalid
 	}
 	if !s.RecentlyReauthenticated(se, StepUpWindow) {
@@ -269,7 +269,7 @@ func (s *Service) DisableTOTP(ctx context.Context, userID int64) error {
 	if err != nil {
 		return err
 	}
-	if u.Require2FA {
+	if u.Require2FA || (u.Role == string(RoleAdmin) && s.limits(ctx).adminsRequire) {
 		return ErrTwoFactorRequired
 	}
 	return s.st.DisableTOTP(ctx, userID)
@@ -294,7 +294,7 @@ func (s *Service) Reauthenticate(ctx context.Context, token, password, code stri
 	if err != nil {
 		return err
 	}
-	if State(se, u) == StateNeedsTOTP {
+	if State(se, u, false) == StateNeedsTOTP {
 		return ErrSessionInvalid
 	}
 	now := s.now()
