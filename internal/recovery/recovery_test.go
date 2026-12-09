@@ -74,7 +74,7 @@ func (e *env) oneEvent(typ audit.Type, target string) map[string]any {
 		e.t.Fatalf("want 1 audit event, got %d: %+v", len(recs), recs)
 	}
 	r := recs[0]
-	if r.Type != typ || r.Target != target || r.ActorID != 0 || r.ActorIP != "" {
+	if r.Type != typ || r.Target != target || r.ActorID != 0 || r.ActorName != "recover" || r.ActorIP != "" {
 		e.t.Fatalf("unexpected event %+v", r)
 	}
 	var d map[string]any

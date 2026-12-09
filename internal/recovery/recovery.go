@@ -77,7 +77,7 @@ func userCommand(ctx context.Context, d Deps, cmd, name string, stdout io.Writer
 			return err
 		}
 		if err := record(ctx, d, audit.UserUnlocked, u.Username, map[string]any{"command": cmd}); err != nil {
-			return err
+			return fmt.Errorf("%s was unlocked but the audit event failed: %w", u.Username, err)
 		}
 		fmt.Fprintf(stdout, "Unlocked %s.\n", u.Username)
 	case "reset-2fa":
@@ -86,7 +86,7 @@ func userCommand(ctx context.Context, d Deps, cmd, name string, stdout io.Writer
 			return err
 		}
 		if err := record(ctx, d, audit.UserUpdated, u.Username, map[string]any{"command": cmd, "change": "2fa reset"}); err != nil {
-			return err
+			return fmt.Errorf("two-factor authentication was reset but the audit event failed: %w", err)
 		}
 		fmt.Fprintf(stdout, "Two-factor authentication reset for %s; their sessions are ended.\n", u.Username)
 	case "reset-password":
@@ -96,7 +96,7 @@ func userCommand(ctx context.Context, d Deps, cmd, name string, stdout io.Writer
 			return err
 		}
 		if err := record(ctx, d, audit.UserUpdated, u.Username, map[string]any{"command": cmd, "change": "password reset"}); err != nil {
-			return fmt.Errorf("password was reset but the audit event failed: %w", err)
+			return fmt.Errorf("password was reset but the audit event failed: %w; run the command again for a new temporary password", err)
 		}
 		fmt.Fprintf(stdout, "Temporary password for %s: %s\n", u.Username, pw)
 		fmt.Fprintln(stdout, "It must be changed at next sign-in. It is not stored or shown again.")
@@ -111,7 +111,7 @@ func securityDefaults(ctx context.Context, d Deps, stdout io.Writer) error {
 	}
 	if err := record(ctx, d, audit.SettingsChanged, auth.SettingSecurity,
 		map[string]any{"command": "security-defaults", "area": "security", "new": def}); err != nil {
-		return err
+		return fmt.Errorf("security settings were reset but the audit event failed: %w", err)
 	}
 	fmt.Fprintln(stdout, "Security settings are back to their defaults.")
 	return nil
@@ -156,6 +156,6 @@ func yesNo(b bool) string {
 
 func record(ctx context.Context, d Deps, t audit.Type, target string, details map[string]any) error {
 	details["via"] = "recover"
-	_, err := d.Audit.Append(ctx, audit.Event{Type: t, Target: target, Details: details})
+	_, err := d.Audit.Append(ctx, audit.Event{ActorName: "recover", Type: t, Target: target, Details: details})
 	return err
 }
