@@ -36,12 +36,14 @@ type AuditFilter struct {
 	Since   time.Time // inclusive
 	Until   time.Time // exclusive
 	ActorID int64
-	Types   []string // exact types; an entry ending in ".*" matches a prefix ("auth.*")
-	Text    string   // substring of actor name, IP, type, target or details
-	AfterID int64    // only rows with id > AfterID
-	Limit   int      // ListAudit: default 100, max 1000; EachAudit: 0 means no limit
-	Offset  int
-	Newest  bool // newest first (default oldest first)
+	// SystemOnly selects rows with no actor; ignored when ActorID is set.
+	SystemOnly bool
+	Types      []string // exact types; an entry ending in ".*" matches a prefix ("auth.*")
+	Text       string   // substring of actor name, IP, type, target or details
+	AfterID    int64    // only rows with id > AfterID
+	Limit      int      // ListAudit: default 100, max 1000; EachAudit: 0 means no limit
+	Offset     int
+	Newest     bool // newest first (default oldest first)
 }
 
 const auditColumns = `id, ts, actor_id, actor_name, actor_ip, session, type, target, details, prev_hash, hash`
@@ -130,6 +132,8 @@ func auditWhere(f AuditFilter) (string, []any) {
 	if f.ActorID != 0 {
 		where = append(where, `actor_id = ?`)
 		args = append(args, f.ActorID)
+	} else if f.SystemOnly {
+		where = append(where, `actor_id IS NULL`)
 	}
 	if f.AfterID > 0 {
 		where = append(where, `id > ?`)
@@ -231,4 +235,34 @@ func (s *Store) EachAudit(ctx context.Context, f AuditFilter, fn func(AuditRow) 
 		}
 		return rows.Err()
 	})
+}
+
+// AuditActor is a user that appears as the actor of audit events.
+type AuditActor struct {
+	ID   int64
+	Name string
+}
+
+// ListAuditActors returns every distinct non-system actor id with the name it had on its
+// newest event, ordered by name.
+func (s *Store) ListAuditActors(ctx context.Context) ([]AuditActor, error) {
+	var out []AuditActor
+	err := s.readTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT actor_id, actor_name FROM audit_events
+			WHERE id IN (SELECT MAX(id) FROM audit_events WHERE actor_id IS NOT NULL GROUP BY actor_id)
+			ORDER BY actor_name, actor_id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a AuditActor
+			if err := rows.Scan(&a.ID, &a.Name); err != nil {
+				return err
+			}
+			out = append(out, a)
+		}
+		return rows.Err()
+	})
+	return out, err
 }

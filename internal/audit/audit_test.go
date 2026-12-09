@@ -214,7 +214,7 @@ func TestVerifyDetectsTampering(t *testing.T) {
 		{"edit actor", `UPDATE audit_events SET actor_name = 'mallory' WHERE id = 2`, 2},
 		{"edit type", `UPDATE audit_events SET type = 'user.created' WHERE id = 4`, 4},
 		{"edit timestamp", `UPDATE audit_events SET ts = '2020-01-01T00:00:00.000000000Z' WHERE id = 5`, 5},
-		{"edit target of last", `UPDATE audit_events SET target = 'carol' WHERE id = 6`, 6},
+		{"edit target of last", `UPDATE audit_events SET target = 'bob2' WHERE id = 6`, 6},
 		{"delete middle row", `DELETE FROM audit_events WHERE id = 3`, 4},
 		{"delete first row", `DELETE FROM audit_events WHERE id = 1`, 2},
 		{"delete newest row", `DELETE FROM audit_events WHERE id = 6`, 6},
@@ -453,7 +453,7 @@ func TestListExportAndOfflineVerify(t *testing.T) {
 }
 
 func TestTypes(t *testing.T) {
-	if len(Types()) != 35 {
+	if len(Types()) != 36 {
 		t.Fatalf("%d types", len(Types()))
 	}
 	if tt := CategoryTypes("template"); len(tt) != 1 || tt[0] != "template.*" {
@@ -477,6 +477,7 @@ func TestTypes(t *testing.T) {
 		want []string
 	}{
 		{"auth", []string{"auth.*"}},
+		{"audit", []string{"audit.*"}},
 		{"confirm", []string{"apply.confirmed"}},
 		{"rollback", []string{"apply.rolled_back"}},
 		{"nonsense", nil},
@@ -510,5 +511,97 @@ func TestCanonicalHelpers(t *testing.T) {
 	d, red, err := canonicalDetails(nil)
 	if string(d) != "{}" || red != nil || err != nil {
 		t.Errorf("canonicalDetails(nil) = %s, %v, %v", d, red, err)
+	}
+}
+
+func TestExportLineMatchesExport(t *testing.T) {
+	e := newEnv(t)
+	for _, ev := range []Event{
+		{ActorID: 1, ActorName: "alice", ActorIP: "192.0.2.10", Type: AuthLogin, Target: "alice"},
+		{Type: SettingsChanged, Target: "syslog", Details: map[string]any{"html": "<a&b>", "host": "logs.example.com"}},
+	} {
+		if _, err := e.log.Append(e.ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var buf bytes.Buffer
+	if err := e.log.Export(e.ctx, &buf, Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	err := e.st.EachAudit(e.ctx, store.AuditFilter{}, func(r store.AuditRow) error {
+		line, err := ExportLine(recordFromRow(r))
+		if err != nil {
+			return err
+		}
+		if bytes.HasSuffix(line, []byte("\n")) {
+			t.Errorf("line %d ends in a newline", r.ID)
+		}
+		want = append(want, string(line)+"\n")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != strings.Join(want, "") {
+		t.Fatalf("Export:\n%s\nExportLine:\n%s", got, strings.Join(want, ""))
+	}
+	if !strings.Contains(buf.String(), `"<a&b>"`) {
+		t.Errorf("HTML escaped: %s", buf.String())
+	}
+	// A record without details exports {} like Export does.
+	line, err := ExportLine(Record{ID: 9, TS: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), Type: AuthLogin})
+	if err != nil || !strings.Contains(string(line), `"details":{}`) {
+		t.Fatalf("empty details: %s %v", line, err)
+	}
+}
+
+func TestOnAppend(t *testing.T) {
+	e := newEnv(t)
+	var calls int
+	var mu sync.Mutex
+	e.log.OnAppend(func() {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		// The event is committed before the hook runs.
+		if h, err := e.st.GetAuditHead(e.ctx); err != nil || h.ID != int64(calls) {
+			t.Errorf("hook ran before commit: head %d calls %d err %v", h.ID, calls, err)
+		}
+	})
+	for range 3 {
+		if _, err := e.log.Append(e.ctx, Event{Type: AuthLogin, Target: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.log.Append(e.ctx, Event{Type: "nope"}); err == nil {
+		t.Fatal("unknown type accepted")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 3 {
+		t.Fatalf("hook called %d times, want 3", calls)
+	}
+}
+
+// A second process (rulewarden recover) appends to the same database. The first process's
+// tail-truncation check must not take that for a break.
+func TestVerifyAfterForeignAppend(t *testing.T) {
+	e := newEnv(t)
+	other, err := store.OpenWithOptions(e.path, store.Options{Clock: e.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	b := New(other, e.clock)
+	ev := Event{Type: UserUnlocked, Target: "alice"}
+	if _, err := e.log.Append(e.ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Append(e.ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	if ok, at, err := e.log.Verify(e.ctx); err != nil || !ok {
+		t.Fatalf("verify: ok=%v at=%d err=%v", ok, at, err)
 	}
 }

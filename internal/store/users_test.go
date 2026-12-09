@@ -117,7 +117,7 @@ func TestLastAdminGuardConcurrent(t *testing.T) {
 	for round := 0; round < 5; round++ {
 		s, _ := openTest(t)
 		admins := []User{mustUser(t, s, "alice", RoleAdmin), mustUser(t, s, "bob", RoleAdmin),
-			mustUser(t, s, "carol", RoleAdmin)}
+			mustUser(t, s, "bob2", RoleAdmin)}
 
 		var wg sync.WaitGroup
 		errs := make(chan error, 64)
@@ -160,7 +160,7 @@ func TestDeleteUser(t *testing.T) {
 	ctx := context.Background()
 	mustUser(t, s, "alice", RoleAdmin)
 	bob := mustUser(t, s, "bob", RoleOperator)
-	carol := mustUser(t, s, "carol", RoleViewer)
+	bob2 := mustUser(t, s, "bob2", RoleViewer)
 
 	if _, err := s.InsertVersion(ctx, NewVersion{Kind: KindApply, Status: StatusConfirmed, AuthorID: bob.ID}); err != nil {
 		t.Fatal(err)
@@ -168,19 +168,19 @@ func TestDeleteUser(t *testing.T) {
 	if err := s.DeleteUser(ctx, bob.ID); !errors.Is(err, ErrUserHasVersions) {
 		t.Fatalf("DeleteUser(bob) = %v, want ErrUserHasVersions", err)
 	}
-	if err := s.CreateSession(ctx, Session{IDHash: []byte("c1"), UserID: carol.ID, ExpiresAt: s.Now().Add(time.Hour)}); err != nil {
+	if err := s.CreateSession(ctx, Session{IDHash: []byte("c1"), UserID: bob2.ID, ExpiresAt: s.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SaveDraft(ctx, carol.ID, 0, emptyChangeSet()); err != nil {
+	if _, err := s.SaveDraft(ctx, bob2.ID, 0, emptyChangeSet()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteUser(ctx, carol.ID); err != nil {
-		t.Fatalf("DeleteUser(carol) = %v", err)
+	if err := s.DeleteUser(ctx, bob2.ID); err != nil {
+		t.Fatalf("DeleteUser(bob2) = %v", err)
 	}
 	if _, err := s.GetSession(ctx, []byte("c1")); !errors.Is(err, ErrNotFound) {
 		t.Errorf("session survived user deletion: %v", err)
 	}
-	if _, err := s.GetDraft(ctx, carol.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := s.GetDraft(ctx, bob2.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("draft survived user deletion: %v", err)
 	}
 }

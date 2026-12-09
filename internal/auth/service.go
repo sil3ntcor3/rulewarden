@@ -96,6 +96,7 @@ type Service struct {
 	ipLimit   *IPLimiter
 	phantoms  *phantomLockouts
 	dummyHash string
+	fallback  limits // defaults merged with Config overrides, used when no valid setting exists
 }
 
 // New builds a Service. box encrypts TOTP secrets; it must use the key from
@@ -104,6 +105,7 @@ func New(st *store.Store, box *SecretBox, cfg Config) (*Service, error) {
 	if st == nil || box == nil {
 		return nil, errors.New("auth: store and secret box are required")
 	}
+	fallback := configOverrides(cfg)
 	cfg.setDefaults()
 	lim := NewLimiter(cfg.MaxConcurrentHashes)
 	pw, err := NewHasher(cfg.PasswordParams, lim, cfg.Rand)
@@ -116,6 +118,7 @@ func New(st *store.Store, box *SecretBox, cfg Config) (*Service, error) {
 	}
 	s := &Service{
 		cfg:       cfg,
+		fallback:  fallback,
 		st:        st,
 		box:       box,
 		passwords: pw,

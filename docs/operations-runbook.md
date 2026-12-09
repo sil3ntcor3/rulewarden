@@ -3,7 +3,7 @@
 > **Status:** outline written during design. The lockout recovery procedure below is part of
 > the design and is tested in Phase 2. The other sections are completed in Phase 3.
 
-## 1. Recovering from a lockout without the UI
+## 1. Recovering from a firewall lockout without the UI
 
 You have console access (physical, IPMI, or your hypervisor's console) or a still-open SSH session.
 
@@ -61,10 +61,102 @@ page. Either way the boot file is rewritten from the new confirmed state.
   an admin can rewrite the file in Settings → Persistence)
 - `netfilter-persistent reload` (flushes whole tables, including Docker's)
 
-## 2. Install (Phase 3)
+## 2. Locked out of the UI (accounts)
 
-## 3. Upgrade (Phase 3)
+Use this when an admin cannot sign in (a temporary lockout, a lost authenticator, a forgotten
+password) and no other admin can help. If another admin can sign in, use Users in the UI
+instead: Unlock needs no step-up. `recover` runs on the host, next to the web container
+(the image is distroless, so there is no shell to open):
 
-## 4. Backup and restore (Phase 3)
+```bash
+docker compose exec web rulewarden recover list-admins           # read-only: state of each admin
+docker compose exec web rulewarden recover unlock alice          # lift a temporary lockout
+docker compose exec web rulewarden recover reset-2fa alice       # remove 2FA, end alice's sessions
+docker compose exec web rulewarden recover reset-password alice  # temporary password, printed once
+docker compose exec web rulewarden recover security-defaults     # reset the Security settings
+```
 
-## 5. Health checks and logs (Phase 3)
+- `reset-password` prints the temporary password on stdout only. alice must change it at the
+  next sign-in, and her sessions are ended. Pass it on over a safe channel.
+- `recover` never creates users or changes roles. It restores access, it does not grant it.
+- Each change is recorded in the audit log with actor `recover` (actor id 0) and
+  `"via":"recover"`. If a change applied but its audit entry could not be written, the command
+  says so; check the log.
+- Anyone who can run `docker compose exec` on the host can do this, so keep that group small.
+
+## 3. Syslog: a copy of the audit log off this host
+
+An admin sets this up in Settings → Syslog (this needs a recent password confirmation, the same
+10-minute step-up window as other sensitive changes).
+
+1. Enter the collector, for example `logs.example.com`. Choose **tls** (port 6514 by default,
+   TLS 1.2 or later, verified against the system roots and an optional PEM CA you paste in,
+   at most 64 KiB), **tcp** (514) or **udp** (514). Prefer tls: udp can lose events without
+   anyone knowing and skips events over 60 KiB.
+2. Click **Test connection**. Fix what it reports before saving.
+3. Save. Forwarding starts with the event that turns it on; export older history as NDJSON if
+   you need it on the collector.
+
+What the collector receives: RFC 5424 messages, facility 13 (log audit), the event type as the
+message ID, and as the message body the event's NDJSON export line, byte for byte. Severity is
+4 (warning) for `auth.login_failed`, `auth.locked`, `apply.failed`, `apply.rolled_back` and
+`drift.detected`, and 5 (notice) for everything else. tcp and tls use octet-counting framing;
+udp sends one datagram per event.
+
+Delivery, and what to expect:
+
+- Delivery is **at least once**. After an outage or a restart, some events can arrive twice.
+  Duplicates are harmless and verify fine.
+- tcp and tls have no application-level acknowledgement, so an event written just as the
+  collector drops the connection can still be lost. A probe before each batch narrows this
+  window but cannot close it. A lost event shows up when verifying as ids missing from the copy (exit 3, see 3.1).
+- The Audit and Settings pages show the state ("up to date", or "N events behind; last error
+  ..., retrying at ..."). Failures back off from 1 s to 60 s and never block an audited action.
+  Delivery errors go to the web log, not the audit log.
+- **Switching destination:** the settings change event is sent to the old destination first
+  (up to 5 s), then the new one starts from that event. If the old one cannot take it, the page
+  shows "missed events after #N". That notice is held in memory and clears when the service
+  restarts. The `settings.changed` event in the audit log keeps recording the switch.
+- The CA certificate is never stored in audit details, only its `sha256:<hex>`.
+
+### 3.1 Verifying a remote copy
+
+`rulewarden verify-audit` checks a copy of the log without any configuration, database or key,
+so it runs wherever the binary or image does. Give it the collector's file, or pipe it in
+(a dash also means stdin):
+
+```bash
+docker run --rm -i <image> verify-audit < /var/log/rulewarden-audit.log
+rulewarden verify-audit /var/log/rulewarden-audit.log
+```
+
+Each line is read from its first `{` to the end, so raw RFC 5424 lines and files with the
+collector's own prefix both work, and a plain NDJSON export works too. A line counts as an audit
+event only if that text parses as JSON with a non-zero `id` and a non-empty `hash` and
+`prev_hash`. Other lines are skipped, not treated as tampering. Events are checked in id order.
+Duplicates with identical content count once; the same id with different content is a conflict.
+
+| Exit | Output | Meaning |
+|---|---|---|
+| 0 | `Audit copy verified: N events (#A–#B).` | Every hash checks out and no id is missing between the lowest (A) and highest (B). A copy that starts after #1 is fine, because forwarding may have been enabled later. |
+| 1 | `Audit copy broken at event #N.` | An event's hash or chain link does not match, or the same id appears twice with different content. |
+| 3 | `Audit copy intact but incomplete: N events (#A–#B), missing #17, #40–#45.` | Every hash checks out, but ids are missing inside #A–#B (a lost event). Ranges are listed compactly: the first 20, then `… and K more`. |
+| 2 | `No audit events found.` on stderr | Usage error, unreadable file, or no audit events in the input. |
+
+When lines were skipped, a second line `Skipped K lines that are not audit events.` follows the
+result on stdout. If nothing was found but lines were skipped, the error also says: `If your
+collector wraps each line (for example in JSON), extract the message field first.` The verifier
+reads each line as is, so a collector that wraps the syslog line in JSON (a `message` field)
+needs its output unwrapped first.
+
+Verifying proves that no event in the copy was altered and that none is missing between the
+first and last event it holds. It cannot see events before the first or after the last one:
+compare the newest id in the copy with the UI's chain status when that matters.
+
+## 4. Install (Phase 3)
+
+## 5. Upgrade (Phase 3)
+
+## 6. Backup and restore (Phase 3)
+
+## 7. Health checks and logs (Phase 3)

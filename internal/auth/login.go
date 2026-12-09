@@ -116,7 +116,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, err
 	if err != nil {
 		return res, err
 	}
-	res.Next = State(res.Session.Session, u)
+	res.Next = s.SessionState(ctx, res.Session.Session, u)
 	return res, nil
 }
 
@@ -125,10 +125,10 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, err
 func (s *Service) loginFailed(ctx context.Context, res *LoginResult, username string, now time.Time) error {
 	var f store.LoginFailure
 	if res.User.ID == 0 {
-		f = s.phantoms.fail(username, now, s.cfg.Lockout)
+		f = s.phantoms.fail(username, now, s.limits(ctx).lockout)
 	} else {
 		var err error
-		if f, err = s.st.RecordLoginFailure(ctx, res.User.ID, s.cfg.Lockout); err != nil {
+		if f, err = s.st.RecordLoginFailure(ctx, res.User.ID, s.limits(ctx).lockout); err != nil {
 			return err
 		}
 	}
@@ -138,5 +138,5 @@ func (s *Service) loginFailed(ctx context.Context, res *LoginResult, username st
 
 // recordFactorFailure counts a failed second factor or step-up check like a failed login.
 func (s *Service) recordFactorFailure(ctx context.Context, userID int64) (store.LoginFailure, error) {
-	return s.st.RecordLoginFailure(ctx, userID, s.cfg.Lockout)
+	return s.st.RecordLoginFailure(ctx, userID, s.limits(ctx).lockout)
 }

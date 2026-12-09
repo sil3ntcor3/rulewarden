@@ -1,21 +1,32 @@
 {{define "content"}}
 <h1>Audit log</h1>
-<form method="get" action="/audit" class="actions">
-  <label class="inline" for="cat">Category</label>
-  <select id="cat" name="category"><option value="">all</option>{{range (list "auth" "2fa" "user" "apply" "revert" "drift" "draft" "ruleset" "template" "persist" "hook" "settings" "protection" "executor" "setup")}}<option {{if eq . $.Data.Category}}selected{{end}}>{{.}}</option>{{end}}</select>
-  <label class="inline" for="q">Search</label><input id="q" name="q" value="{{.Data.Text}}">
-  <button type="submit">Filter</button>
-  <a class="btn" href="/audit/export?category={{.Data.Category}}&amp;q={{.Data.Text}}">Export NDJSON</a>
-  <a class="btn" href="/audit?verify=1">Verify hash chain</a>
+{{if .Data.ChainErr}}<p class="notice danger" role="alert">The hash chain could not be checked.</p>
+{{else if .Data.Chain.OK}}<p class="notice ok">&#10003; Chain verified: {{.Data.Chain.Count}} event(s), newest #{{.Data.Chain.NewestID}} at {{ts .Data.Chain.NewestAt}}. Checked {{ts .Data.Chain.CheckedAt}}.</p>
+{{else}}<p class="notice danger" role="alert">&#9940; Chain broken at event #{{.Data.Chain.BrokenAt}}. The audit log may have been tampered with.</p>{{end}}
+{{with .Data.Forward}}<p class="notice {{if .Trouble}}warn{{else}}ok{{end}}" role="status">{{.Summary}}{{if .Missed}} The previous destination missed events after #{{.Missed}}.{{end}}</p>{{end}}
+<form method="get" action="/audit">
+  <fieldset>
+    <legend>Category</legend>
+    {{range .Data.AllCats}}<label class="inline"><input type="checkbox" name="category" value="{{.}}" {{if has $.Data.Categories .}}checked{{end}}> {{.}}</label> {{end}}
+  </fieldset>
+  <div class="actions">
+    <label class="inline" for="actor">Actor</label>
+    <select id="actor" name="actor"><option value="">anyone</option><option value="0" {{if eq .Data.Actor "0"}}selected{{end}}>system</option>{{range .Data.Actors}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) $.Data.Actor}}selected{{end}}>{{.Name}}</option>{{end}}</select>
+    <label class="inline" for="from">From (UTC)</label><input id="from" type="date" name="from" value="{{.Data.From}}">
+    <label class="inline" for="to">To (UTC)</label><input id="to" type="date" name="to" value="{{.Data.To}}">
+    <label class="inline" for="q">Search</label><input id="q" name="q" value="{{.Data.Text}}">
+    <button type="submit">Filter</button>
+    <a class="btn" href="{{.Data.ExportURL}}">Export NDJSON</a>
+    <a class="btn" href="{{.Data.VerifyURL}}">Verify now</a>
+  </div>
 </form>
-{{if .Data.Verified}}<p class="notice ok">✓ The hash chain is intact.</p>{{else if .Data.BrokenAt}}<p class="notice danger" role="alert">⛔ The hash chain is broken at event {{.Data.BrokenAt}}. The audit log may have been tampered with.</p>{{end}}
 <table>
   <thead><tr><th scope="col">#</th><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">IP</th><th scope="col">Event</th><th scope="col">Target</th><th scope="col">Details</th></tr></thead>
   <tbody>
   {{range .Data.Page.Records}}
-  <tr><td>{{.ID}}</td><td>{{ts .TS}}</td><td>{{if .ActorName}}{{.ActorName}}{{else}}system{{end}}</td><td class="mono">{{.ActorIP}}</td><td>{{.Type}}</td><td>{{.Target}}</td><td class="mono">{{printf "%s" .Details}}</td></tr>
+  <tr><td>{{.ID}}</td><td>{{ts .TS}}</td><td>{{if .ActorName}}{{.ActorName}}{{else}}system{{end}}</td><td class="mono">{{.ActorIP}}</td><td>{{.Type}}</td><td>{{.Target}}</td><td>{{if and .Details (ne (printf "%s" .Details) "{}")}}<details><summary>details</summary><pre class="mono">{{pretty .Details}}</pre></details>{{end}}</td></tr>
   {{else}}<tr><td colspan="7" class="muted">No events.</td></tr>{{end}}
   </tbody>
 </table>
-<p class="muted">{{.Data.Page.Total}} event(s).{{if gt .Data.Page.Total (add .Data.Offset 100)}} <a href="/audit?category={{.Data.Category}}&amp;q={{.Data.Text}}&amp;offset={{add .Data.Offset 100}}">Older</a>{{end}}</p>
+<p class="muted">{{.Data.Page.Total}} event(s).{{if .Data.OlderURL}} <a href="{{.Data.OlderURL}}">Older</a>{{end}}</p>
 {{end}}

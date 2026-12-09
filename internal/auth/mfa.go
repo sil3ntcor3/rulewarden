@@ -159,7 +159,7 @@ func (s *Service) enrollableSession(ctx context.Context, token string) (store.Se
 	if err != nil {
 		return se, u, err
 	}
-	if State(se, u) == StateNeedsTOTP {
+	if State(se, u, false) == StateNeedsTOTP {
 		return se, u, ErrSessionInvalid
 	}
 	if !s.RecentlyReauthenticated(se, StepUpWindow) {
@@ -269,7 +269,7 @@ func (s *Service) DisableTOTP(ctx context.Context, userID int64) error {
 	if err != nil {
 		return err
 	}
-	if u.Require2FA {
+	if u.Require2FA || (u.Role == string(RoleAdmin) && s.limits(ctx).adminsRequire) {
 		return ErrTwoFactorRequired
 	}
 	return s.st.DisableTOTP(ctx, userID)
@@ -289,24 +289,25 @@ func (s *Service) ResetTOTP(ctx context.Context, userID int64) error {
 // Reauthenticate is step-up authentication for sensitive actions: it checks the password
 // and, if enabled, a TOTP code, then stamps the session's re-authentication time. Failures
 // count towards the account lockout.
-func (s *Service) Reauthenticate(ctx context.Context, token, password, code string) error {
+func (s *Service) Reauthenticate(ctx context.Context, token, password, code string) (ReauthResult, error) {
+	var res ReauthResult
 	se, u, err := s.ValidateSession(ctx, token)
 	if err != nil {
-		return err
+		return res, err
 	}
-	if State(se, u) == StateNeedsTOTP {
-		return ErrSessionInvalid
+	if State(se, u, false) == StateNeedsTOTP {
+		return res, ErrSessionInvalid
 	}
 	now := s.now()
 	if u.LockedAt(now) {
-		return &ThrottledError{RetryAfter: u.LockedUntil.Sub(now), Account: true}
+		return res, &ThrottledError{RetryAfter: u.LockedUntil.Sub(now), Account: true}
 	}
 	if len(password) > maxPasswordInput {
 		password = ""
 	}
 	ok, err := s.passwords.Verify(ctx, u.PasswordHash, password)
 	if err != nil {
-		return err
+		return res, err
 	}
 	checkErr := ErrInvalidCredentials
 	if ok {
@@ -316,10 +317,18 @@ func (s *Service) Reauthenticate(ctx context.Context, token, password, code stri
 		}
 	}
 	if checkErr != nil {
-		if _, err := s.recordFactorFailure(ctx, u.ID); err != nil {
-			return err
+		f, err := s.recordFactorFailure(ctx, u.ID)
+		if err != nil {
+			return res, err
 		}
-		return checkErr
+		res.LockedNow, res.LockedUntil = f.Locked, f.LockedUntil
+		return res, checkErr
 	}
-	return s.st.SetSessionReauth(ctx, se.IDHash, now)
+	return res, s.st.SetSessionReauth(ctx, se.IDHash, now)
+}
+
+// ReauthResult reports whether a failed step-up locked the account, for auditing.
+type ReauthResult struct {
+	LockedNow   bool
+	LockedUntil time.Time
 }

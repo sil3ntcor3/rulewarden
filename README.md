@@ -33,6 +33,11 @@ timer, so a bad rule can't permanently lock you out.
   software (VPN clients, firewalld) are shown read-only.
 - Local users with Argon2id passwords, optional TOTP 2FA, admin, operator and viewer roles,
   and a tamper-evident audit log.
+- User management for admins, with adjustable session and lockout limits and one step-up
+  re-authentication window for sensitive changes.
+- A hash-chained audit log with actor and date filters, a verified-chain status and NDJSON
+  export, optional forwarding to a syslog server (udp, tcp or tls), `rulewarden verify-audit`
+  to check a remote copy, and `rulewarden recover` to get an admin back into the UI.
 
 ## Security warning
 

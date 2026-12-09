@@ -1,10 +1,13 @@
 package web
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,8 +31,17 @@ func flashDecode(s string) string {
 var funcs = template.FuncMap{
 	"abbr": abbr,
 	"ago":  ago,
+	"hhmm": hhmm,
 	"ts":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
 	"add":  func(a, b int) int { return a + b },
+	"has":  func(l []string, v string) bool { return slices.Contains(l, v) },
+	"pretty": func(b []byte) string {
+		var buf bytes.Buffer
+		if json.Indent(&buf, b, "", "  ") != nil {
+			return string(b)
+		}
+		return buf.String()
+	},
 	"join": strings.Join,
 	"svcLabel": func(s string) string {
 		return map[string]string{"ssh": "SSH (22/tcp)", "http": "HTTP (80/tcp)", "https": "HTTPS (443/tcp)",

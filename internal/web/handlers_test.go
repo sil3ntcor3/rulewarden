@@ -177,6 +177,27 @@ type harness struct {
 	exec *fakeExec
 	st   *store.Store
 	auth *auth.Service
+	clk  *testClock
+}
+
+// testClock is a settable clock shared by auth and audit in the harness.
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newTestClock() *testClock { return &testClock{t: time.Now().UTC()} }
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
 }
 
 var cheap = auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
@@ -195,13 +216,14 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	as, err := auth.New(st, box, auth.Config{PasswordParams: cheap, RecoveryParams: cheap})
+	clk := newTestClock()
+	as, err := auth.New(st, box, auth.Config{PasswordParams: cheap, RecoveryParams: cheap, Clock: clk})
 	if err != nil {
 		t.Fatal(err)
 	}
 	fe := &fakeExec{text: fixture}
 	cfg := Config{Listen: "127.0.0.1:9473", DataDir: dir, SSHPorts: []uint16{22}, HostLabel: "test", Version: "test"}
-	srv, err := New(Deps{Cfg: cfg, Store: st, Auth: as, Audit: audit.New(st, store.SystemClock{}), Exec: fe,
+	srv, err := New(Deps{Cfg: cfg, Store: st, Auth: as, Audit: audit.New(st, clk), Exec: fe,
 		Log: slog.New(slog.NewTextHandler(tWriter{t}, &slog.HandlerOptions{Level: slog.LevelWarn}))})
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +233,7 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(ts.Close)
 	c := ts.Client()
 	c.Jar, _ = cookiejar.New(nil)
-	return &harness{t: t, srv: srv, ts: ts, c: c, exec: fe, st: st, auth: as}
+	return &harness{t: t, srv: srv, ts: ts, c: c, exec: fe, st: st, auth: as, clk: clk}
 }
 
 var templateErr = regexp.MustCompile(`template: |html/template|<no value>|%!`)
@@ -376,7 +398,7 @@ func TestPagesRenderAndApplyFlow(t *testing.T) {
 	if !strings.Contains(string(b), `"apply.confirmed"`) {
 		t.Fatalf("export lacks apply.confirmed:\n%s", b)
 	}
-	if body := h.get("/audit?verify=1", http.StatusOK); !strings.Contains(body, "intact") {
+	if body := h.get("/audit?verify=1", http.StatusOK); !strings.Contains(body, "Chain verified:") {
 		t.Fatal("audit chain should verify")
 	}
 }

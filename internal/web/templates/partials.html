@@ -31,3 +31,13 @@
   {{end}}
 </div>
 {{end}}
+
+{{define "stepup"}}{{if .Done}}<p class="muted">Confirmed until {{hhmm .Until}}.</p>{{else}}
+<form method="post" action="/admin/reauth" class="caution-box">
+  <p><strong>Confirm your password</strong> to make protected changes (valid for 10 minutes).</p>
+  <input type="hidden" name="next" value="{{.Next}}">
+  <label for="su-pw">Password</label><input id="su-pw" type="password" name="password" required autocomplete="current-password">
+  {{if .HasTOTP}}<label for="su-code">6-digit code</label><input id="su-code" name="code" inputmode="numeric" autocomplete="one-time-code" required>{{end}}
+  <div class="actions"><button type="submit">Confirm</button></div>
+</form>
+{{end}}{{end}}

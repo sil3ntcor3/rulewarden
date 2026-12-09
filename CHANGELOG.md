@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Users and audit: Security settings (idle timeout 5–240 min, session lifetime 1–72 h,
+  lockout threshold 5–50, first lock 1–240 min, maximum lock 1–72 h, require 2FA for all
+  admins) that apply without a restart; one 10-minute step-up window for creating users,
+  every user action except Unlock, the Security and Syslog settings and unlocking a tool
+  owner; ending a user's sessions; audit filters by actor and date, a chain status on open
+  and an export event.
+- Syslog forwarding of audit events (RFC 5424, facility 13, udp, tcp or tls, at-least-once)
+  with a Test connection button and a delivery status. `rulewarden verify-audit [file]`
+  checks a remote copy offline.
+- `rulewarden recover` (unlock, reset-2fa, reset-password, security-defaults, list-admins) for
+  admins locked out of the UI, run on the host with `docker compose exec web`.
 - Drift detection: every 30 s (admin setting, 10–600 s) and before every apply, the live
   ruleset is compared with the last confirmed version and each difference is classified as
   rulewarden/unowned, hook, or tool-owned. Rulewarden and unowned drift and hook changes raise

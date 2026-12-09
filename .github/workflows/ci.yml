@@ -40,8 +40,8 @@ jobs:
           go-version-file: go.mod
       - name: Unit tests
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
-      - name: Coverage gate (parsing, validation, diff, lockout)
-        run: sh scripts/coverage-gate.sh coverage.out 80 internal/rules internal/diff internal/lockout internal/drift internal/persist
+      - name: Coverage gate (parsing, validation, diff, lockout, syslog)
+        run: sh scripts/coverage-gate.sh coverage.out 80 internal/rules internal/diff internal/lockout internal/drift internal/persist internal/syslog
       - name: Fuzz (short)
         run: |
           go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 20s ./internal/rules

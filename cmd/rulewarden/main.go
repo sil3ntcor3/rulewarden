@@ -5,6 +5,11 @@
 //
 //	rulewarden [serve]     run the HTTPS UI (default)
 //	rulewarden healthcheck probe /healthz on the local listener (for the container HEALTHCHECK)
+//	rulewarden recover     unlock, reset-2fa, reset-password, security-defaults or list-admins
+//	                       for an admin locked out of the UI (run on the host; see the runbook)
+//	rulewarden verify-audit [file]
+//	                       check a remote copy of the audit log (syslog lines or NDJSON; stdin
+//	                       when the file is omitted or "-"); needs no configuration
 package main
 
 import (
@@ -15,6 +20,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,12 +28,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/executor"
+	"github.com/sil3ntcor3/rulewarden/internal/recovery"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 	"github.com/sil3ntcor3/rulewarden/internal/web"
 )
@@ -50,12 +58,119 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "recover":
+		os.Exit(recoverCmd(os.Args[2:]))
+	case "verify-audit":
+		os.Exit(verifyAuditCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "version":
 		fmt.Println(version)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, healthcheck or version)\n", cmd)
+		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, healthcheck, recover, verify-audit or version)\n", cmd)
 		os.Exit(2)
 	}
+}
+
+// verifyAuditCmd checks a remote copy of the audit log, read from the named file or from
+// stdin. It needs no configuration or database. Exit codes: 0 verified, 1 broken (hash or
+// chain mismatch, or conflicting duplicate), 2 usage, read error or no audit events,
+// 3 every hash checks out but events are missing inside the copied range.
+func verifyAuditCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 1 {
+		fmt.Fprintln(stderr, "usage: rulewarden verify-audit [file]")
+		return 2
+	}
+	in := stdin
+	if len(args) == 1 && args[0] != "-" {
+		f, err := os.Open(args[0]) //nolint:gosec // the operator names the file to check
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		defer f.Close()
+		in = f
+	}
+	res, err := audit.VerifyCopy(in)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if res.Events == 0 {
+		msg := "No audit events found."
+		if res.Skipped > 0 {
+			msg += " If your collector wraps each line (for example in JSON), extract the message field first."
+		}
+		fmt.Fprintln(stderr, msg)
+		return 2
+	}
+	code := 0
+	switch {
+	case res.BrokenAt != 0:
+		fmt.Fprintf(stdout, "Audit copy broken at event #%d.\n", res.BrokenAt)
+		code = 1
+	case len(res.Missing) > 0:
+		fmt.Fprintf(stdout, "Audit copy intact but incomplete: %d events (#%d–#%d), %s.\n",
+			res.Events, res.First, res.Last, formatMissing(res.Missing))
+		code = 3
+	default:
+		fmt.Fprintf(stdout, "Audit copy verified: %d events (#%d–#%d).\n", res.Events, res.First, res.Last)
+	}
+	if res.Skipped > 0 {
+		fmt.Fprintf(stdout, "Skipped %d lines that are not audit events.\n", res.Skipped)
+	}
+	return code
+}
+
+// maxMissingRanges is how many missing ranges verify-audit lists before summarising.
+const maxMissingRanges = 20
+
+// formatMissing renders missing id ranges compactly: "missing #17, #40–#45".
+func formatMissing(m []audit.IDRange) string {
+	var parts []string
+	for i, r := range m {
+		if i == maxMissingRanges {
+			parts = append(parts, fmt.Sprintf("… and %d more", len(m)-maxMissingRanges))
+			break
+		}
+		if r.From == r.To {
+			parts = append(parts, fmt.Sprintf("#%d", r.From))
+		} else {
+			parts = append(parts, fmt.Sprintf("#%d–#%d", r.From, r.To))
+		}
+	}
+	return "missing " + strings.Join(parts, ", ")
+}
+
+// recoverCmd opens the database the way serve does, without starting HTTP or touching the
+// executor, and runs one recovery command. It returns the exit code.
+func recoverCmd(args []string) int {
+	cfg, err := web.LoadConfig(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	key, err := auth.LoadSecretKey(os.Getenv, os.ReadFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "secret key:", err)
+		return 1
+	}
+	box, err := auth.NewSecretBox(key, rand.Reader)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "secret key:", err)
+		return 1
+	}
+	st, err := store.Open(cfg.DBPath())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "database:", err)
+		return 1
+	}
+	defer st.Close()
+	authSvc, err := auth.New(st, box, auth.Config{})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return recovery.Run(context.Background(), recovery.Deps{Store: st, Auth: authSvc, Audit: audit.New(st, store.SystemClock{})},
+		args, os.Stdout, os.Stderr)
 }
 
 // healthcheck connects to the local listener and accepts exactly the certificate this

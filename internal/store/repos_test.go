@@ -524,11 +524,15 @@ func TestSetupTokens(t *testing.T) {
 
 func appendRow(t *testing.T, s *Store, typ, target string, actor int64) AuditRow {
 	t.Helper()
+	name := map[int64]string{1: "alice", 2: "bob"}[actor]
+	if typ == "user.created" {
+		name = "alice-renamed" // actor 1 changes name on its newest event
+	}
 	row, err := s.AppendAudit(context.Background(), func(h AuditHead) (AuditRow, error) {
 		if h.ID == 0 {
 			h.Hash = make([]byte, 32)
 		}
-		return AuditRow{ID: h.ID + 1, TS: s.Now(), ActorID: actor, ActorName: "alice", ActorIP: "192.0.2.7",
+		return AuditRow{ID: h.ID + 1, TS: s.Now(), ActorID: actor, ActorName: name, ActorIP: "192.0.2.7",
 			Type: typ, Target: target, Details: json.RawMessage(`{"k":"v"}`),
 			PrevHash: append([]byte(nil), h.Hash...), Hash: []byte(typ + target)}, nil
 	})
@@ -587,6 +591,8 @@ func TestAuditRows(t *testing.T) {
 		{"all", AuditFilter{}, []int64{1, 2, 3, 4}, 4},
 		{"newest", AuditFilter{Newest: true, Limit: 2}, []int64{4, 3}, 4},
 		{"actor", AuditFilter{ActorID: 1}, []int64{1, 3}, 2},
+		{"system only", AuditFilter{SystemOnly: true}, []int64{2}, 1},
+		{"actor wins over system only", AuditFilter{ActorID: 1, SystemOnly: true}, []int64{1, 3}, 2},
 		{"types exact", AuditFilter{Types: []string{"user.created", "apply.applied"}}, []int64{3, 4}, 2},
 		{"types prefix", AuditFilter{Types: []string{"auth.*"}}, []int64{1, 2}, 2},
 		{"since/until", AuditFilter{Since: t0.Add(time.Minute), Until: t0.Add(3 * time.Minute)}, []int64{2, 3}, 2},
@@ -614,6 +620,10 @@ func TestAuditRows(t *testing.T) {
 		})
 	}
 
+	actors, err := s.ListAuditActors(ctx)
+	if err != nil || len(actors) != 2 || actors[0].ID != 1 || actors[0].Name != "alice-renamed" || actors[1].ID != 2 || actors[1].Name != "bob" {
+		t.Fatalf("ListAuditActors = %+v, %v", actors, err)
+	}
 	var seen []int64
 	err = s.EachAudit(ctx, AuditFilter{Newest: true, Offset: 1}, func(r AuditRow) error {
 		seen = append(seen, r.ID)

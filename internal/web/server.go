@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,13 @@ type Server struct {
 	Deps
 	pages     map[string]*template.Template
 	reconcile sync.Mutex // serialises apply bookkeeping
+
+	chainMu   sync.Mutex // guards chain and chainSeen
+	chain     chainStatus
+	chainSeen bool
+
+	fwd      *forwarder // syslog sender; nil without a store
+	syslogMu sync.Mutex // serialises syslog setting changes
 }
 
 // New parses the templates and returns the server.
@@ -89,6 +97,14 @@ func New(d Deps) (*Server, error) {
 	if d.Store != nil {
 		if err := s.seedTemplates(context.Background()); err != nil {
 			s.Log.Warn("cannot store the built-in templates", "err", err)
+		}
+		host := d.Cfg.HostLabel
+		if host == "" {
+			host, _ = os.Hostname()
+		}
+		s.fwd = newForwarder(context.Background(), d.Store, s.Log, host)
+		if d.Audit != nil {
+			d.Audit.OnAppend(s.fwd.notify)
 		}
 	}
 	return s, nil
@@ -219,6 +235,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/settings", s.minRole(a, s.settingsView))
 	mux.HandleFunc("POST /admin/settings/protection", s.minRole(a, s.protectionSet))
 	mux.HandleFunc("POST /admin/settings/drift", s.minRole(a, s.driftSettingSet))
+	mux.HandleFunc("POST /admin/settings/security", s.minRole(a, s.securitySet))
+	mux.HandleFunc("POST /admin/settings/syslog", s.minRole(a, s.syslogSet))
+	mux.HandleFunc("POST /admin/settings/syslog/test", s.minRole(a, s.syslogTest))
 	mux.HandleFunc("POST /admin/persist/rewrite", s.minRole(a, s.persistRewrite))
 	mux.HandleFunc("POST /admin/reauth", s.minRole(a, s.reauth))
 
@@ -293,7 +312,7 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		sc := &sessionCtx{Token: tok, Session: se, User: u, Role: role, State: auth.State(se, u)}
+		sc := &sessionCtx{Token: tok, Session: se, User: u, Role: role, State: s.Auth.SessionState(r.Context(), se, u)}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxSession, sc)))
 	})
 }
@@ -301,11 +320,16 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 // ---- audit ----
 
 func (s *Server) audit(r *http.Request, t audit.Type, target string, details map[string]any) {
+	s.auditEvent(r.Context(), requestEvent(r, t, target, details))
+}
+
+// requestEvent is an audit event acted by the request's session, from its client address.
+func requestEvent(r *http.Request, t audit.Type, target string, details map[string]any) audit.Event {
 	ev := audit.Event{Type: t, Target: target, Details: details, ActorIP: clientIP(r).String()}
 	if sc := sess(r); sc != nil {
 		ev.ActorID, ev.ActorName, ev.Session = sc.User.ID, sc.User.Username, auth.SessionRef(sc.Session.IDHash)
 	}
-	s.auditEvent(r.Context(), ev)
+	return ev
 }
 
 func (s *Server) auditEvent(ctx context.Context, ev audit.Event) {

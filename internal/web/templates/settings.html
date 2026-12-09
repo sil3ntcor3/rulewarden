@@ -1,5 +1,39 @@
 {{define "content"}}
 <h1>Settings</h1>
+<p class="muted">Changes to security and syslog settings and unlocking other tools' rules need a recent password confirmation.</p>
+{{template "stepup" .Data.StepUp}}
+<h2 id="security">Security</h2>
+{{if .Data.SecurityErrs}}<div class="errors" role="alert"><ul>{{range .Data.SecurityErrs}}<li>{{.Msg}}</li>{{end}}</ul></div>{{end}}
+{{with .Data.Security}}
+<form method="post" action="/admin/settings/security" class="stack">
+  <p><label for="sec-idle">Idle timeout (minutes)</label> <input id="sec-idle" type="number" name="idle_minutes" min="5" max="240" value="{{.IdleMinutes}}" required><br><span class="muted">5–240 minutes. Sessions end after this long without activity.</span></p>
+  <p><label for="sec-life">Session lifetime (hours)</label> <input id="sec-life" type="number" name="lifetime_hours" min="1" max="72" value="{{.LifetimeHours}}" required><br><span class="muted">1–72 hours. Sessions end this long after sign-in, whatever the activity.</span></p>
+  <p><label for="sec-thr">Failed sign-ins before lockout</label> <input id="sec-thr" type="number" name="lockout_threshold" min="5" max="50" value="{{.LockoutThreshold}}" required><br><span class="muted">5–50 attempts.</span></p>
+  <p><label for="sec-first">First lockout (minutes)</label> <input id="sec-first" type="number" name="lockout_first_minutes" min="1" max="240" value="{{.LockoutFirstMinutes}}" required><br><span class="muted">1–240 minutes. Each further lockout doubles it.</span></p>
+  <p><label for="sec-max">Maximum lockout (hours)</label> <input id="sec-max" type="number" name="lockout_max_hours" min="1" max="72" value="{{.LockoutMaxHours}}" required><br><span class="muted">1–72 hours, at least the first lockout.</span></p>
+  <p><label class="inline"><input type="checkbox" name="admins_require_2fa" {{if .AdminsRequire2FA}}checked{{end}}> Require two-factor authentication for all admins</label><br><span class="muted">Admins without it are asked to set it up at their next request.</span></p>
+  <button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}}>Save security settings</button>
+</form>
+{{end}}
+<h2 id="syslog">Syslog</h2>
+<p>Send every audit event to a syslog server (RFC 5424, facility 13), so a copy exists off this host. Each message is the event's NDJSON export line: extract the messages and verify them like an export. Forwarding starts with the event that turns it on; export older history as NDJSON if you need it.</p>
+{{with .Data.Forward}}<p class="notice {{if .Trouble}}warn{{else}}ok{{end}}" role="status">{{.Summary}}</p>
+{{if .Missed}}<p class="notice warn">The previous destination missed events after #{{.Missed}}. Export them as NDJSON if it needs them.</p>{{end}}{{end}}
+{{if .Data.SyslogErrs}}<div class="errors" role="alert"><ul>{{range .Data.SyslogErrs}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+{{with .Data.SyslogMsg}}<p class="notice {{if $.Data.SyslogFail}}danger{{else}}ok{{end}}" role="status">{{.}}</p>{{end}}
+{{with .Data.Syslog}}
+<form method="post" action="/admin/settings/syslog" class="stack">
+  <p><label class="inline"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}> Forward audit events to syslog</label></p>
+  <p><label for="sl-transport">Transport</label> <select id="sl-transport" name="transport">
+    {{range $t := list "tls" "tcp" "udp"}}<option value="{{$t}}" {{if eq $t $.Data.Syslog.Transport}}selected{{end}}>{{$t}}</option>{{end}}
+  </select><br><span class="muted">tls is encrypted and verifies the server. udp can lose events without anyone knowing, and skips events over 60 KiB.</span></p>
+  <p><label for="sl-host">Host</label> <input id="sl-host" name="host" value="{{.Host}}" placeholder="logs.example.com"><br><span class="muted">DNS name or IPv4 address.</span></p>
+  <p><label for="sl-port">Port</label> <input id="sl-port" type="number" name="port" min="1" max="65535" value="{{if .Port}}{{.Port}}{{end}}"><br><span class="muted">Empty: 514 for udp and tcp, 6514 for tls.</span></p>
+  <p><label for="sl-ca">CA certificate (PEM, optional, tls only)</label><br><textarea id="sl-ca" name="ca_pem" rows="4" class="mono">{{.CAPEM}}</textarea><br><span class="muted">Trusted in addition to the system roots. At most 64 KiB.</span></p>
+  <button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}}>Save syslog settings</button>
+  <button type="submit" formaction="/admin/settings/syslog/test" {{if not $.Data.StepUp.Done}}disabled{{end}}>Test connection</button>
+</form>
+{{end}}
 <h2>Drift</h2>
 <form method="post" action="/admin/settings/drift" class="inline-form">
   <label for="di">Compare the live ruleset with the last confirmed version every</label>
@@ -36,15 +70,6 @@ sudo apt-get install -y iptables-persistent</code></pre>
 <h2>Protection: other tools' rules</h2>
 <p>Rules owned by other tools are locked by default. Unlocking lets operators edit them, with an acknowledgement on every apply. Such edits are runtime only.</p>
 {{if not .Data.ForeignEdits}}<p class="notice danger">This host sets <code>RULEWARDEN_FOREIGN_EDITS=deny</code>. The executor refuses edits to other tools' rules even when unlocked here.</p>{{end}}
-{{if not .Data.SteppedUp}}
-<form method="post" action="/admin/reauth" class="caution-box">
-  <p><strong>Confirm it's you</strong> to unlock an owner (valid for 5 minutes).</p>
-  <input type="hidden" name="next" value="/admin/settings">
-  <label for="sp">Password</label><input id="sp" type="password" name="password" required autocomplete="current-password">
-  {{if .S.User.TOTPEnabled}}<label for="sc">6-digit code</label><input id="sc" name="code" inputmode="numeric" autocomplete="one-time-code" required>{{end}}
-  <div class="actions"><button type="submit">Confirm</button></div>
-</form>
-{{end}}
 <table>
   <thead><tr><th scope="col">Owner</th><th scope="col">On this host</th><th scope="col">State</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
   <tbody>
@@ -53,7 +78,7 @@ sudo apt-get install -y iptables-persistent</code></pre>
     <td><form method="post" action="/admin/settings/protection">
       <input type="hidden" name="owner" value="{{.Name}}">
       {{if .Unlocked}}<input type="hidden" name="unlock" value="0"><button type="submit">Lock</button>
-      {{else}}<input type="hidden" name="unlock" value="1"><button type="submit" {{if not $.Data.SteppedUp}}disabled{{end}} data-confirm="Unlock {{.Name}}'s rules? Edits are runtime only and {{.Name}} may overwrite them.">Unlock</button>{{end}}
+      {{else}}<input type="hidden" name="unlock" value="1"><button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}} data-confirm="Unlock {{.Name}}'s rules? Edits are runtime only and {{.Name}} may overwrite them.">Unlock</button>{{end}}
     </form></td></tr>
   {{end}}
   </tbody>

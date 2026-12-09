@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
@@ -318,7 +317,8 @@ func (s *Server) passwordSubmit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) twoFADisable(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
-	if err := s.Auth.Reauthenticate(r.Context(), sc.Token, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
+	if res, err := s.Auth.Reauthenticate(r.Context(), sc.Token, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
+		s.auditReauthLock(r, sc.User.Username, res)
 		redirectFlash(w, r, "/account", "Re-authentication failed; two-factor authentication is still enabled.")
 		return
 	}
@@ -336,7 +336,8 @@ func (s *Server) twoFADisable(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) recoveryRegenerate(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
-	if err := s.Auth.Reauthenticate(r.Context(), sc.Token, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
+	if res, err := s.Auth.Reauthenticate(r.Context(), sc.Token, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
+		s.auditReauthLock(r, sc.User.Username, res)
 		redirectFlash(w, r, "/account", "Re-authentication failed.")
 		return
 	}
@@ -364,19 +365,36 @@ func (s *Server) sessionsRevoke(w http.ResponseWriter, r *http.Request) {
 	redirectFlash(w, r, "/account", "Signed out "+strconv.FormatInt(int64(n), 10)+" other session(s).")
 }
 
-// reauth is the admin step-up used before unlocking tool-owned chains.
+// auditReauthFailure records a failed step-up and, when it locked the account, the lock.
+func (s *Server) auditReauthFailure(r *http.Request, username string, res auth.ReauthResult) {
+	s.audit(r, audit.AuthLoginFailed, username, map[string]any{"step": "reauth"})
+	s.auditReauthLock(r, username, res)
+}
+
+// auditReauthLock records auth.locked when a failed step-up locked the account.
+func (s *Server) auditReauthLock(r *http.Request, username string, res auth.ReauthResult) {
+	if res.LockedNow {
+		s.audit(r, audit.AuthLocked, username, map[string]any{"until": res.LockedUntil})
+	}
+}
+
+// reauth is the admin step-up used before protected admin changes.
 func (s *Server) reauth(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
 	next := r.PostFormValue("next")
 	if !strings.HasPrefix(next, "/admin/") || strings.HasPrefix(next, "//") {
 		next = "/admin/settings"
 	}
-	if err := s.Auth.Reauthenticate(r.Context(), sc.Token, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
-		s.audit(r, audit.AuthLoginFailed, sc.User.Username, map[string]any{"step": "reauth"})
+	if res, err := s.Auth.Reauthenticate(r.Context(), sc.Token, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
+		s.auditReauthFailure(r, sc.User.Username, res)
 		redirectFlash(w, r, next, "Re-authentication failed.")
 		return
 	}
-	redirectFlash(w, r, next, "Confirmed. You can change protected settings for the next 5 minutes.")
+	msg := "Confirmed."
+	if se, _, err := s.Auth.ValidateSession(r.Context(), sc.Token); err == nil {
+		msg = "Confirmed. You can make protected changes until " + hhmm(se.ReauthAt.Add(auth.StepUpWindow)) + "."
+	}
+	redirectFlash(w, r, next, msg)
 }
 
 // accountReauth refreshes the step-up before 2FA enrolment. It also serves sessions that
@@ -387,13 +405,11 @@ func (s *Server) accountReauth(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	if err := s.Auth.Reauthenticate(r.Context(), sc.Token, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
-		s.audit(r, audit.AuthLoginFailed, sc.User.Username, map[string]any{"step": "reauth"})
+	if res, err := s.Auth.Reauthenticate(r.Context(), sc.Token, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
+		s.auditReauthFailure(r, sc.User.Username, res)
 		s.render(w, r, http.StatusUnprocessableEntity, "enroll", "Set up two-factor authentication",
 			enrollView{NeedReauth: true, Forced: sc.State == auth.StateNeedsEnrollment, HasTOTP: sc.User.TOTPEnabled, Error: "Re-authentication failed."})
 		return
 	}
 	http.Redirect(w, r, "/account/2fa/enroll", http.StatusSeeOther)
 }
-
-const stepUpWindow = 5 * time.Minute

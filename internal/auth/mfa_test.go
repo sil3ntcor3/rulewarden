@@ -41,8 +41,8 @@ func TestTOTPEnrollmentFlow(t *testing.T) {
 		t.Fatal("session not rotated on enrolment")
 	}
 	se, u, err := e.svc.ValidateSession(e.ctx, out.Session.Token)
-	if err != nil || State(se, u) != StateAuthenticated {
-		t.Fatalf("post-enrolment state = %v, %v", State(se, u), err)
+	if err != nil || State(se, u, false) != StateAuthenticated {
+		t.Fatalf("post-enrolment state = %v, %v", State(se, u, false), err)
 	}
 	stored, _ := e.st.UnusedRecoveryCodes(e.ctx, alice.ID)
 	if len(stored) != RecoveryCodeCount {
@@ -171,7 +171,7 @@ func TestMFAEdgeCases(t *testing.T) {
 	if _, err := e.svc.BeginTOTPEnrollment(e.ctx, pending); !errors.Is(err, ErrSessionInvalid) {
 		t.Errorf("enrol from pre-MFA session = %v", err)
 	}
-	if err := e.svc.Reauthenticate(e.ctx, pending, alicePassword, ""); !errors.Is(err, ErrSessionInvalid) {
+	if _, err := e.svc.Reauthenticate(e.ctx, pending, alicePassword, ""); !errors.Is(err, ErrSessionInvalid) {
 		t.Errorf("reauth from pre-MFA session = %v", err)
 	}
 	if err := e.svc.ChangePassword(e.ctx, pending, alicePassword, "a brand new passphrase"); !errors.Is(err, ErrSessionInvalid) {
@@ -288,13 +288,13 @@ func TestReauthenticate(t *testing.T) {
 	if e.svc.RecentlyReauthenticated(se, StepUpWindow) {
 		t.Fatal("login 11 minutes ago counts as recent")
 	}
-	if err := e.svc.Reauthenticate(e.ctx, btok, "wrong password", ""); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := e.svc.Reauthenticate(e.ctx, btok, "wrong password", ""); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("wrong password = %v", err)
 	}
-	if err := e.svc.Reauthenticate(e.ctx, btok, strings.Repeat("x", 5000), ""); !errors.Is(err, ErrInvalidCredentials) {
+	if _, err := e.svc.Reauthenticate(e.ctx, btok, strings.Repeat("x", 5000), ""); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("oversized password = %v", err)
 	}
-	if err := e.svc.Reauthenticate(e.ctx, btok, bobPassword, ""); err != nil {
+	if _, err := e.svc.Reauthenticate(e.ctx, btok, bobPassword, ""); err != nil {
 		t.Fatal(err)
 	}
 	se, _, _ = e.svc.ValidateSession(e.ctx, btok)
@@ -309,24 +309,24 @@ func TestReauthenticate(t *testing.T) {
 	secret, _, tok := e.enroll(t, "alice", alicePassword)
 	e.clock.Advance(30 * time.Second)
 	code, _ := totpCodeAt(secret, e.clock.Now())
-	if err := e.svc.Reauthenticate(e.ctx, tok, alicePassword, ""); !errors.Is(err, ErrInvalidCode) {
+	if _, err := e.svc.Reauthenticate(e.ctx, tok, alicePassword, ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("missing code = %v", err)
 	}
-	if err := e.svc.Reauthenticate(e.ctx, tok, alicePassword, code); err != nil {
+	if _, err := e.svc.Reauthenticate(e.ctx, tok, alicePassword, code); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Reauthenticate(e.ctx, tok, alicePassword, code); !errors.Is(err, ErrCodeReplayed) {
+	if _, err := e.svc.Reauthenticate(e.ctx, tok, alicePassword, code); !errors.Is(err, ErrCodeReplayed) {
 		t.Fatalf("replayed step-up code = %v", err)
 	}
-	if err := e.svc.Reauthenticate(e.ctx, "bogus", alicePassword, code); !errors.Is(err, ErrSessionInvalid) {
+	if _, err := e.svc.Reauthenticate(e.ctx, "bogus", alicePassword, code); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("bad token = %v", err)
 	}
 
 	// Locked accounts cannot step up.
 	for i := 0; i < 10; i++ {
-		_ = e.svc.Reauthenticate(e.ctx, btok, "wrong password", "")
+		_, _ = e.svc.Reauthenticate(e.ctx, btok, "wrong password", "")
 	}
-	if err := e.svc.Reauthenticate(e.ctx, btok, bobPassword, ""); !errors.Is(err, ErrTooManyAttempts) {
+	if _, err := e.svc.Reauthenticate(e.ctx, btok, bobPassword, ""); !errors.Is(err, ErrTooManyAttempts) {
 		t.Fatalf("step-up while locked = %v", err)
 	}
 	if err := e.svc.ChangePassword(e.ctx, btok, bobPassword, "another fine passphrase"); !errors.Is(err, ErrTooManyAttempts) {

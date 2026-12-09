@@ -156,7 +156,7 @@ func TestStateAndReauth(t *testing.T) {
 		{"required and enrolled", store.Session{MFAPassed: true}, store.User{Require2FA: true, TOTPEnabled: true}, StateAuthenticated},
 	}
 	for _, tc := range states {
-		if got := State(tc.se, tc.u); got != tc.want {
+		if got := State(tc.se, tc.u, false); got != tc.want {
 			t.Errorf("%s: State = %v, want %v", tc.name, got, tc.want)
 		}
 	}
