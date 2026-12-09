@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -98,26 +99,40 @@ func TestAuditFiltersLenient(t *testing.T) {
 	h.setup()
 	alice := h.userID("alice")
 	h.appendEvent(audit.Event{Type: audit.ExecutorEvent, Target: "sys-exec"})
-	body := h.get("/audit?from=yesterday&actor=abc&category=nope", 200)
-	if !strings.Contains(body, "sys-exec") {
-		t.Fatalf("malformed filters hid events\n%s", excerpt(body))
-	}
-	m := regexp.MustCompile(`href="(/audit/export[^"]*)"`).FindStringSubmatch(body)
-	if m == nil {
-		t.Fatalf("no export link\n%s", excerpt(body))
-	}
-	link := html.UnescapeString(m[1])
-	for _, want := range []string{"from=yesterday", "actor=abc"} {
-		if !strings.Contains(link, want) {
-			t.Fatalf("export link %q lacks %q", link, want)
+	for _, q := range []string{"from=yesterday&actor=abc&category=nope", "actor=999999&to=2026-13-45"} {
+		body := h.get("/audit?"+q, 200)
+		if !strings.Contains(body, "sys-exec") || !strings.Contains(body, "alice") {
+			t.Fatalf("%s: malformed filters hid events\n%s", q, excerpt(body))
 		}
-	}
-	if strings.Contains(link, "offset") {
-		t.Fatalf("export link carries offset: %q", link)
+		m := regexp.MustCompile(`href="(/audit/export[^"]*)"`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("no export link\n%s", excerpt(body))
+		}
+		link := html.UnescapeString(m[1])
+		for _, bad := range []string{"yesterday", "abc", "999999", "2026-13-45", "nope", "offset"} {
+			if strings.Contains(link, bad) {
+				t.Fatalf("export link %q carries ignored value %q", link, bad)
+			}
+		}
+		out := h.get(link, 200)
+		var exported, listed []string
+		for _, m := range regexp.MustCompile(`"id":(\d+),`).FindAllStringSubmatch(out, -1) {
+			exported = append(exported, m[1])
+		}
+		for _, m := range regexp.MustCompile(`<tr><td>(\d+)</td>`).FindAllStringSubmatch(body, -1) {
+			listed = append(listed, m[1])
+		}
+		slices.Reverse(listed) // the page is newest first, the export oldest first
+		if len(exported) == 0 || !slices.Equal(exported, listed) {
+			t.Fatalf("%s: export ids %v, page ids %v", q, exported, listed)
+		}
 	}
 	out := h.get("/audit/export?actor="+strconv.FormatInt(alice, 10), 200)
 	if !strings.Contains(out, `"actor_name":"alice"`) || strings.Contains(out, "sys-exec") {
 		t.Fatalf("export not filtered by actor\n%s", out)
+	}
+	if body := h.get("/audit", 200); !strings.Contains(body, "Verify now") {
+		t.Fatalf("verify link label\n%s", excerpt(body))
 	}
 }
 

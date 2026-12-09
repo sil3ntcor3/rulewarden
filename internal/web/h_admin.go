@@ -357,8 +357,8 @@ type auditPage struct {
 // auditCategories are the filter checkboxes, in display order.
 var auditCategories = []string{"auth", "2fa", "user", "apply", "revert", "drift", "draft", "ruleset", "template", "persist", "hook", "settings", "protection", "executor", "setup", "audit"}
 
-// auditParams is the audit filter as submitted. Malformed values are ignored when the
-// filter is built but kept verbatim for the page's links and the export record.
+// auditParams is the effective audit filter: malformed dates, unknown categories and
+// unknown actors are dropped, so links and the export record carry what was applied.
 type auditParams struct {
 	Categories []string // known categories only
 	Actor      string
@@ -370,6 +370,11 @@ func auditParamsFrom(r *http.Request) auditParams {
 	q := r.URL.Query()
 	p := auditParams{Actor: strings.TrimSpace(q.Get("actor")), From: strings.TrimSpace(q.Get("from")),
 		To: strings.TrimSpace(q.Get("to")), Text: strings.TrimSpace(q.Get("q"))}
+	for _, d := range []*string{&p.From, &p.To} {
+		if _, err := time.Parse("2006-01-02", *d); err != nil {
+			*d = ""
+		}
+	}
 	for _, c := range q["category"] {
 		if slices.Contains(auditCategories, c) && !slices.Contains(p.Categories, c) {
 			p.Categories = append(p.Categories, c)
@@ -415,7 +420,7 @@ func (p auditParams) filter() audit.Filter {
 	if id, err := strconv.ParseInt(p.Actor, 10, 64); err == nil {
 		if id == 0 {
 			f.SystemOnly = true
-		} else if id > 0 {
+		} else {
 			f.ActorID = id
 		}
 	}
@@ -428,10 +433,21 @@ func (p auditParams) filter() audit.Filter {
 	return f
 }
 
-func (s *Server) auditFilterFrom(r *http.Request) audit.Filter {
-	f := auditParamsFrom(r).filter()
+// auditQuery reads the filter from the request. An actor that is not a known audit actor
+// (0 means system) is ignored. It also returns the actors for the page's select.
+func (s *Server) auditQuery(r *http.Request) (auditParams, audit.Filter, []store.AuditActor, error) {
+	prm := auditParamsFrom(r)
+	actors, err := s.Store.ListAuditActors(r.Context())
+	if err != nil {
+		return prm, audit.Filter{}, nil, err
+	}
+	if id, perr := strconv.ParseInt(prm.Actor, 10, 64); perr != nil || id < 0 ||
+		id > 0 && !slices.ContainsFunc(actors, func(a store.AuditActor) bool { return a.ID == id }) {
+		prm.Actor = ""
+	}
+	f := prm.filter()
 	f.Offset = max(formInt(r, "offset", 0), 0)
-	return f
+	return prm, f, actors, nil
 }
 
 // chainStatus is the result of the last hash-chain verification.
@@ -473,14 +489,12 @@ func (s *Server) chainStatus(ctx context.Context, force bool) (chainStatus, erro
 }
 
 func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
-	prm := auditParamsFrom(r)
-	f := s.auditFilterFrom(r)
-	page, err := s.Audit.List(r.Context(), f)
+	prm, f, actors, err := s.auditQuery(r)
 	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
-	actors, err := s.Store.ListAuditActors(r.Context())
+	page, err := s.Audit.List(r.Context(), f)
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -499,8 +513,11 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) auditExport(w http.ResponseWriter, r *http.Request) {
-	prm := auditParamsFrom(r)
-	f := s.auditFilterFrom(r)
+	prm, f, _, err := s.auditQuery(r)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
 	f.Limit, f.Offset, f.Newest = 0, 0, false
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Content-Disposition", `attachment; filename="rulewarden-audit-`+time.Now().UTC().Format("20060102-150405")+`.ndjson"`)
