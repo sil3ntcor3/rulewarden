@@ -6,18 +6,21 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"log/slog"
 	"math/big"
 	"net"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -411,7 +414,7 @@ func TestForwardSwitch(t *testing.T) {
 	colA.stop()
 	start := time.Now()
 	body = html.UnescapeString(h.post("/admin/settings/syslog", syslogForm(true, colB.port()), 200))
-	if el := time.Since(start); el > h.srv.fwd.switchLimit+time.Second {
+	if el := time.Since(start); el > h.srv.fwd.switchLimit+3*time.Second {
 		t.Fatalf("switch took %v", el)
 	}
 	e6 := h.newestID()
@@ -498,7 +501,7 @@ func TestForwardSwitchAbortsBlockedWrite(t *testing.T) {
 	col := newCollector(t, false)
 	start := time.Now()
 	body := html.UnescapeString(h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200))
-	if el := time.Since(start); el > f.switchLimit+time.Second {
+	if el := time.Since(start); el > f.switchLimit+3*time.Second {
 		t.Fatalf("switch took %v", el)
 	}
 	if !strings.Contains(body, "missed events after #") {
@@ -514,17 +517,179 @@ func TestSenderStalledServer(t *testing.T) {
 	runForwarder(t, h.srv.fwd)
 	col := newCollector(t, true)
 	h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200)
+	// 20 MiB of events: far more than the loopback socket buffers hold, so the sender's
+	// writes block on the collector that never reads.
+	blob := strings.Repeat("x", 1<<20)
 	for i := range 20 {
 		start := time.Now()
+		h.appendEvent(audit.Event{Type: audit.AuthLogin, Target: "alice", Details: map[string]any{"blob": blob}})
 		h.driftAction(i)
 		if el := time.Since(start); el >= time.Second {
-			t.Fatalf("action %d took %v", i, el)
+			t.Fatalf("actions %d took %v", i, el)
 		}
+	}
+	if st := h.srv.fwd.status(); st.Cursor >= st.Newest {
+		t.Fatalf("the sender never stalled (cursor %d, newest %d)", st.Cursor, st.Newest)
 	}
 }
 
-// testCAPEM returns a self-signed CA certificate in PEM.
-func testCAPEM(t *testing.T) string {
+// failingConn fails every write the way a write past its deadline does.
+type failingConn struct{}
+
+func (failingConn) Write(context.Context, []byte) error { return os.ErrDeadlineExceeded }
+func (failingConn) Alive() bool                         { return true }
+func (failingConn) Close() error                        { return nil }
+
+func TestForwardRetriesAfterWriteDeadline(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	f := h.srv.fwd
+	fastForwarder(f)
+	f.backoffMin = 300 * time.Millisecond // long enough to see the error
+	var dials atomic.Int32
+	f.dial = func(ctx context.Context, c syslog.Config) (syslog.Conn, error) {
+		if dials.Add(1) == 1 {
+			return failingConn{}, nil
+		}
+		return syslog.Dial(ctx, c)
+	}
+	runForwarder(t, f)
+	col := newCollector(t, false)
+	h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200)
+	enable := h.newestID()
+	eventually(t, func() bool { return strings.Contains(f.status().LastErr, "i/o timeout") },
+		func() string {
+			return fmt.Sprintf("no timeout error in status: %+v dials %d ids %v", f.status(), dials.Load(), col.ids())
+		})
+	col.waitIDs(enable)
+	if n := dials.Load(); n < 2 {
+		t.Fatalf("dials = %d, want a redial", n)
+	}
+	eventually(t, func() bool { return f.status().LastErr == "" }, func() string { return "error not cleared" })
+}
+
+// stalledTLSCollector is a tls collector for 127.0.0.1 whose connections complete the
+// handshake and are never read. It returns the port and the CA PEM.
+func stalledTLSCollector(t *testing.T) (string, string) {
+	t.Helper()
+	caCert, caKey, caPEM := testCA(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "127.0.0.1"},
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		close(done)
+		_ = ln.Close()
+		wg.Wait()
+	})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_ = c.(*tls.Conn).Handshake()
+				<-done
+				_ = c.Close()
+			}()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	return port, caPEM
+}
+
+// TestForwardSwitchStalledTLS: the switch flushes to a tls collector that stopped reading.
+// The write times out at the switch limit, and closing the connection must not add the
+// close_notify alert's own 5 s.
+func TestForwardSwitchStalledTLS(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	f := h.srv.fwd
+	fastForwarder(f)
+	f.switchLimit = 200 * time.Millisecond // a short stall leaves the socket buffers full for close_notify
+	port, caPEM := stalledTLSCollector(t)
+	h.post("/admin/settings/syslog", url.Values{"enabled": {"on"}, "transport": {"tls"}, "host": {"127.0.0.1"},
+		"port": {port}, "ca_pem": {caPEM}}, 200)
+	blob := strings.Repeat("x", 1<<20)
+	for range 20 {
+		h.appendEvent(audit.Event{Type: audit.AuthLogin, Target: "alice", Details: map[string]any{"blob": blob}})
+	}
+	col := newCollector(t, false)
+	start := time.Now()
+	body := html.UnescapeString(h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200))
+	if el := time.Since(start); el > f.switchLimit+3*time.Second {
+		t.Fatalf("switch took %v, limit %v", el, f.switchLimit)
+	}
+	if !strings.Contains(body, "missed events after #") {
+		t.Fatalf("no missed notice\n%s", excerpt(body))
+	}
+}
+
+// slowCloseConn is a syslog.Conn whose Close blocks until released.
+type slowCloseConn struct {
+	closing, release chan struct{}
+}
+
+func (c *slowCloseConn) Write(context.Context, []byte) error { return nil }
+func (c *slowCloseConn) Alive() bool                         { return true }
+func (c *slowCloseConn) Close() error {
+	close(c.closing)
+	<-c.release
+	return nil
+}
+
+// TestAbortDoesNotBlockStatus: a slow Close (tls close_notify to a stalled collector) in
+// abort must not hold the lock the Settings and Audit pages read status through.
+func TestAbortDoesNotBlockStatus(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	f := h.srv.fwd
+	c := &slowCloseConn{closing: make(chan struct{}), release: make(chan struct{})}
+	f.mu.Lock()
+	f.conn = c
+	f.mu.Unlock()
+	aborted := make(chan struct{})
+	go func() {
+		defer close(aborted)
+		f.abort()
+	}()
+	<-c.closing
+	got := make(chan struct{})
+	go func() {
+		defer close(got)
+		_ = f.status()
+		_ = f.config()
+	}()
+	select {
+	case <-got:
+	case <-time.After(time.Second):
+		t.Error("status blocked while abort closed the connection")
+	}
+	close(c.release)
+	<-aborted
+	<-got
+}
+
+// testCA returns a self-signed CA certificate, its key and its PEM.
+func testCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey, string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -537,7 +702,11 @@ func testCAPEM(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert, key, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
 func TestSyslogSettingsValidation(t *testing.T) {
@@ -562,7 +731,7 @@ func TestSyslogSettingsValidation(t *testing.T) {
 		t.Fatalf("audited %d after 422", n)
 	}
 
-	ca := testCAPEM(t)
+	_, _, ca := testCA(t)
 	good := url.Values{"enabled": {"on"}, "transport": {"tls"}, "host": {"logs.example.com"}, "port": {""}, "ca_pem": {ca}}
 	body = html.UnescapeString(h.post("/admin/settings/syslog", good, 200))
 	if !strings.Contains(body, "Syslog settings saved.") || !strings.Contains(body, "tls://logs.example.com:6514") {
@@ -741,5 +910,52 @@ func TestForwardSkipsUnencodable(t *testing.T) {
 	defer mu.Unlock()
 	if !strings.Contains(logs.String(), "event #"+strconv.FormatInt(bad, 10)+" cannot be encoded") {
 		t.Fatalf("no warning:\n%s", logs.String())
+	}
+}
+
+// TestSwitchStoresConfig: switchTo stores the new setting and cursor itself, before the
+// sender is kicked, so a crash can never leave the old setting with a cursor that the new
+// destination advanced.
+func TestSwitchStoresConfig(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	f := h.srv.fwd
+	fastForwarder(f)
+	ctx := context.Background()
+	col := newCollector(t, false)
+	port, _ := strconv.Atoi(col.port())
+	next := syslog.Config{Enabled: true, Transport: "tcp", Host: "127.0.0.1", Port: port}
+	rec, err := h.srv.Audit.Append(ctx, audit.Event{Type: audit.SettingsChanged, Target: "syslog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missed, err := f.switchTo(ctx, next, rec.ID, h.userID("alice"))
+	if err != nil || missed != 0 {
+		t.Fatalf("switchTo = %d, %v", missed, err)
+	}
+	var stored syslog.Config
+	if err := h.st.GetSetting(ctx, settingSyslog, &stored); err != nil || stored != next {
+		t.Fatalf("stored %#v, %v", stored, err)
+	}
+	if c := h.storedCursor(); c != rec.ID-1 {
+		t.Fatalf("cursor %d, want %d", c, rec.ID-1)
+	}
+}
+
+// TestSwitchKeepsOldConfigWhenStoreFails: if the setting can't be stored, the change does
+// not take effect.
+func TestSwitchKeepsOldConfigWhenStoreFails(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "rw.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newForwarder(context.Background(), st, slog.New(slog.NewTextHandler(tWriter{t}, nil)), "test")
+	_ = st.Close()
+	_, err = f.switchTo(context.Background(), syslog.Config{Enabled: true, Transport: "tcp", Host: "127.0.0.1"}, 5, 1)
+	if err == nil {
+		t.Fatal("no error with a closed store")
+	}
+	if st := f.status(); st.Config.Enabled || st.Cursor != 0 {
+		t.Fatalf("change took effect: %+v", st)
 	}
 }

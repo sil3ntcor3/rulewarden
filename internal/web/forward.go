@@ -191,6 +191,12 @@ func (f *forwarder) pass(ctx context.Context) time.Duration {
 		return 0
 	}
 	defer func() { <-f.sem }()
+	// This pass sees the newest configuration; a kick sent before it must not cut short
+	// the backoff after it.
+	select {
+	case <-f.kick:
+	default:
+	}
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	f.mu.Lock()
@@ -223,12 +229,14 @@ func (f *forwarder) pass(ctx context.Context) time.Duration {
 // which also ends a write blocked on a stalled collector.
 func (f *forwarder) abort() {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.cancelPass != nil {
 		f.cancelPass()
 	}
-	if f.conn != nil {
-		_ = f.conn.Close()
+	c := f.conn
+	f.mu.Unlock()
+	// Close outside mu: it may take a moment (tls close_notify), and status must not wait.
+	if c != nil {
+		_ = c.Close()
 	}
 }
 
@@ -344,12 +352,17 @@ func (f *forwarder) storeCursor(ctx context.Context, id int64) {
 }
 
 // switchTo makes next the configuration in force. eventID is the settings.changed event
-// that records the change, already appended. When the destination changes or forwarding
-// is turned off, the old destination first gets everything up to and including eventID,
-// within switchLimit; if it can't, the switch still happens and missedAfter is the last
-// event it got. A new destination starts at eventID. Re-saving the same destination keeps
-// the cursor.
-func (f *forwarder) switchTo(ctx context.Context, next syslog.Config, eventID int64) (missedAfter int64) {
+// that records the change, already appended; by is the acting user. When the destination
+// changes or forwarding is turned off, the old destination first gets everything up to and
+// including eventID, within switchLimit; if it can't, the switch still happens and
+// missedAfter is the last event it got. A new destination starts at eventID. Re-saving the
+// same destination keeps the cursor.
+//
+// The setting, then the cursor, are stored before the change takes effect and before the
+// sender may run again, so the stored pair never has the old destination with a cursor the
+// new one advanced. If the setting can't be stored the change does not take effect and the
+// error is returned.
+func (f *forwarder) switchTo(ctx context.Context, next syslog.Config, eventID, by int64) (missedAfter int64, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.switchLimit)
 	defer cancel()
 	select {
@@ -359,6 +372,12 @@ func (f *forwarder) switchTo(ctx context.Context, next syslog.Config, eventID in
 		f.sem <- struct{}{}
 	}
 	defer func() { <-f.sem }()
+	defer func() {
+		select {
+		case f.kick <- struct{}{}:
+		default:
+		}
+	}()
 
 	f.mu.Lock()
 	old := f.cfg
@@ -366,9 +385,20 @@ func (f *forwarder) switchTo(ctx context.Context, next syslog.Config, eventID in
 	same := old.Enabled && next.Enabled && old.String() == next.String()
 	if old.Enabled && !same {
 		missedAfter = f.flush(ctx, eventID)
-		if missedAfter > 0 {
-			f.warn("syslog: the previous destination missed events", "destination", old.String(), "after", missedAfter)
-		}
+	}
+	// Stored without the switch deadline: the flush may have used it up.
+	sctx := context.WithoutCancel(ctx)
+	if err := f.st.SetSetting(sctx, settingSyslog, next, by); err != nil {
+		return 0, err
+	}
+	if missedAfter > 0 {
+		f.warn("syslog: the previous destination missed events", "destination", old.String(), "after", missedAfter)
+	}
+	newDest := next.Enabled && !same
+	if newDest {
+		// A crash before this write leaves the new setting with the old cursor: the new
+		// destination then gets a few earlier events too, but none is lost.
+		f.storeCursor(sctx, eventID-1)
 	}
 	f.closeConn()
 	f.backoff = 0
@@ -378,18 +408,11 @@ func (f *forwarder) switchTo(ctx context.Context, next syslog.Config, eventID in
 	if !same {
 		f.missed = missedAfter
 	}
-	if next.Enabled && !same {
+	if newDest {
 		f.cursor = eventID - 1
 	}
 	f.mu.Unlock()
-	if next.Enabled && !same {
-		f.storeCursor(ctx, eventID-1)
-	}
-	select {
-	case f.kick <- struct{}{}:
-	default:
-	}
-	return missedAfter
+	return missedAfter, nil
 }
 
 // flush delivers up to and including upTo, retrying until ctx ends. It returns 0 on

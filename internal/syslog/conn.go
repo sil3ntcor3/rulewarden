@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,6 +18,9 @@ var ErrTooLarge = errors.New("syslog: message too large for udp")
 var (
 	writeTimeout = 10 * time.Second
 	dialTimeout  = 10 * time.Second
+	// closeNotifyWait bounds Close of a healthy tls connection: crypto/tls gives its
+	// close_notify alert a fixed 5 s, which a collector that stopped reading would use up.
+	closeNotifyWait = 250 * time.Millisecond
 )
 
 // Conn sends already-formatted syslog messages to a collector.
@@ -27,6 +31,9 @@ type Conn interface {
 	// message is lost, so the caller should redial. udp connections are always alive. Not
 	// safe for concurrent use with Write.
 	Alive() bool
+	// Close closes the connection without blocking for long: a tls connection sends its
+	// close_notify alert only if no write failed, and waits at most closeNotifyWait for
+	// it. Close may be called while a Write is blocked, to end it.
 	Close() error
 }
 
@@ -69,8 +76,9 @@ func Dial(ctx context.Context, c Config) (Conn, error) {
 }
 
 type conn struct {
-	nc  net.Conn
-	udp bool
+	nc     net.Conn
+	udp    bool
+	failed atomic.Bool // a write failed: the stream may hold a partial frame or record
 }
 
 func (c *conn) Write(ctx context.Context, msg []byte) error {
@@ -93,6 +101,9 @@ func (c *conn) Write(ctx context.Context, msg []byte) error {
 	}
 	frame := append([]byte(strconv.Itoa(len(msg))+" "), msg...)
 	_, err := c.nc.Write(frame)
+	if err != nil {
+		c.failed.Store(true)
+	}
 	return err
 }
 
@@ -110,9 +121,34 @@ func (c *conn) Alive() bool {
 		return false
 	}
 	var b [1]byte
-	_, err := c.nc.Read(b[:])
+	n, err := c.nc.Read(b[:])
+	if n > 0 {
+		return true // unexpected data from the collector, but the connection is open
+	}
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
 }
 
-func (c *conn) Close() error { return c.nc.Close() }
+func (c *conn) Close() error {
+	tc, ok := c.nc.(*tls.Conn)
+	if !ok {
+		return c.nc.Close()
+	}
+	if c.failed.Load() {
+		// No close_notify after a failed write: crypto/tls would still try to send it and
+		// block for up to 5 s on a collector that stopped reading.
+		return tc.NetConn().Close()
+	}
+	done := make(chan error, 1)
+	go func() { done <- tc.Close() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(closeNotifyWait):
+		err := tc.NetConn().Close() // ends the blocked close_notify write
+		if cerr := <-done; err == nil {
+			err = cerr // reports the abandoned alert
+		}
+		return err
+	}
+}

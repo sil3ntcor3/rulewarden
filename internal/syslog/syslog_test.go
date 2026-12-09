@@ -243,6 +243,7 @@ func TestAlive(t *testing.T) {
 				if tc, ok := c.(*tls.Conn); ok {
 					_ = tc.Handshake()
 				}
+				_, _ = c.Write([]byte("unexpected data from the collector"))
 				close(accepted)
 				<-closeIt
 				_ = c.Close()
@@ -254,8 +255,11 @@ func TestAlive(t *testing.T) {
 			}
 			defer c.Close()
 			<-accepted
-			if !c.Alive() {
-				t.Fatal("open connection reported dead")
+			for i := range 3 { // the collector sent data: still alive, not a close
+				if !c.Alive() {
+					t.Fatalf("open connection reported dead (probe %d)", i)
+				}
+				time.Sleep(5 * time.Millisecond)
 			}
 			if err := c.Write(context.Background(), []byte("hello")); err != nil {
 				t.Fatalf("write after Alive: %v", err)
@@ -414,6 +418,86 @@ func TestWriteDeadline(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("write took %v", d)
 	}
+}
+
+// stalledTLS returns a tls listener port whose connections complete the handshake and are
+// then never read.
+func stalledTLS(t *testing.T) (port int, caPEM string) {
+	t.Helper()
+	ca, caPEM := newCA(t)
+	cert := newServerCert(t, ca)
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		close(done)
+		_ = ln.Close()
+	})
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.(*tls.Conn).Handshake()
+			go func() {
+				<-done
+				_ = c.Close()
+			}()
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port, caPEM
+}
+
+// TestTLSCloseBounded: closing a tls connection to a collector that stopped reading never
+// blocks on the close_notify alert for long, whether or not a write failed first.
+func TestTLSCloseBounded(t *testing.T) {
+	old := writeTimeout
+	writeTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { writeTimeout = old })
+	port, caPEM := stalledTLS(t)
+	cfg := Config{Enabled: true, Transport: "tls", Host: "localhost", Port: port, CAPEM: caPEM}
+
+	t.Run("after a failed write", func(t *testing.T) {
+		c, err := Dial(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for {
+			if err := c.Write(context.Background(), make([]byte, 1<<20)); err != nil {
+				break
+			}
+		}
+		start := time.Now()
+		_ = c.Close()
+		if d := time.Since(start); d > time.Second {
+			t.Fatalf("Close took %v", d)
+		}
+	})
+	t.Run("idle with full buffers", func(t *testing.T) {
+		c, err := Dial(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Fill the socket buffers behind the tls layer, so no Write of ours failed.
+		raw := c.(*conn).nc.(*tls.Conn).NetConn()
+		for timeouts := 0; timeouts < 3; {
+			_ = raw.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+			if n, err := raw.Write(make([]byte, 4096)); err != nil && n == 0 {
+				timeouts++
+			} else {
+				timeouts = 0
+			}
+		}
+		_ = raw.SetWriteDeadline(time.Time{})
+		start := time.Now()
+		_ = c.Close()
+		if d := time.Since(start); d > time.Second {
+			t.Fatalf("Close took %v", d)
+		}
+	})
 }
 
 func newCA(t *testing.T) (*x509.Certificate, string) {

@@ -250,8 +250,9 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, status i
 	if form.sec != nil {
 		p.Security = *form.sec
 	}
-	p.Forward = s.fwd.status()
-	p.Syslog = s.fwd.config()
+	if s.fwd != nil {
+		p.Forward, p.Syslog = s.fwd.status(), s.fwd.config()
+	}
 	if form.syslog != nil {
 		p.Syslog = *form.syslog
 	}
@@ -334,10 +335,14 @@ func syslogFromForm(r *http.Request) syslog.Config {
 	return c
 }
 
-// syslogSet changes forwarding: the change is audited first, delivered to the old
-// destination (switchTo), then stored.
+// syslogSet changes forwarding: the change is audited first, then switchTo delivers it to
+// the old destination and stores the new setting.
 func (s *Server) syslogSet(w http.ResponseWriter, r *http.Request) {
 	if !s.steppedUp(w, r, "/admin/settings") {
+		return
+	}
+	if s.fwd == nil {
+		s.fail(w, r, http.StatusServiceUnavailable, "Syslog forwarding is not available.")
 		return
 	}
 	cfg := syslogFromForm(r)
@@ -356,8 +361,8 @@ func (s *Server) syslogSet(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	missed := s.fwd.switchTo(ctx, cfg, rec.ID)
-	if err := s.Store.SetSetting(ctx, settingSyslog, cfg, sess(r).User.ID); err != nil {
+	missed, err := s.fwd.switchTo(ctx, cfg, rec.ID, sess(r).User.ID)
+	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
@@ -371,6 +376,10 @@ func (s *Server) syslogSet(w http.ResponseWriter, r *http.Request) {
 // syslogTest sends one test message with the form's values. Nothing is saved or audited.
 func (s *Server) syslogTest(w http.ResponseWriter, r *http.Request) {
 	if !s.steppedUp(w, r, "/admin/settings") {
+		return
+	}
+	if s.fwd == nil {
+		s.fail(w, r, http.StatusServiceUnavailable, "Syslog forwarding is not available.")
 		return
 	}
 	cfg := syslogFromForm(r)
@@ -602,8 +611,10 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 		s.Log.Error("audit chain verification", "err", err)
 		p.ChainErr = true
 	}
-	if st := s.fwd.status(); st.Config.Enabled || st.Missed > 0 {
-		p.Forward = &st
+	if s.fwd != nil {
+		if st := s.fwd.status(); st.Config.Enabled || st.Missed > 0 {
+			p.Forward = &st
+		}
 	}
 	s.render(w, r, http.StatusOK, "audit", "Audit log", p)
 }
