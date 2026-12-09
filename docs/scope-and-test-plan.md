@@ -114,7 +114,7 @@ Following the host safety rules, on the shared dev host:
 5. Teardown: `docker compose down`; remove the `RW-*` chains and hooks through the app's "remove
    all rulewarden state" path, or with an atomic restore of the hooks-removed state; then diff
    `iptables-save` against the baseline, ignoring counters. **Expected: no differences other than
-   Docker's own churn**, shown to Matt.
+   Docker's own churn**, shown to the maintainer.
 
 ### 2.4 Acceptance criteria traceability
 

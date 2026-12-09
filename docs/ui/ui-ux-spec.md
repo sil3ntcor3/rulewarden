@@ -391,6 +391,13 @@ One card per detected component, each with status, what rulewarden does about it
 - **Guards:** you can't demote, disable or delete the last active admin, or yourself, and the
   disabled control explains why.
 
+As built: creating a user and every action here except Unlock needs step-up (password and
+TOTP, one 10-minute window shared with the Security and Syslog settings and unlocking a tool
+owner); a banner on the page shows whether the window is open. Unlock is exempt so an admin
+locked out of one browser can lift a lockout from another. "End sessions" ends all of a user's
+sessions; ending your own keeps the current one. If an admin requires 2FA for all admins, admins
+without it are asked to enrol at their next request.
+
 ### 3.11 Account
 
 - Change password (current password required).
@@ -416,6 +423,15 @@ One card per detected component, each with status, what rulewarden does about it
 - **Export JSON** (admin): the current filter, NDJSON, including hashes so the chain can be
   verified offline.
 
+As built: the chain status is cached for 60 s; [Verify now] always re-runs. The type filter is
+a set of category checkboxes; filters add an actor (anyone, system or a named user) and a
+from/to date in UTC, and the filtered list can be exported. An export writes an audit event.
+When syslog forwarding is configured, a status line shows "Forwarding to tls://logs.example.com:6514:
+up to date (#1234 at 14:31 UTC)" or how far behind it is with the last error and the next retry,
+plus "The previous destination missed events after #N" after a switch that could not flush
+(held in memory, cleared on restart). A remote copy is checked with `rulewarden verify-audit`
+(runbook §3.1).
+
 ### 3.13 Settings (admin)
 
 Settings are grouped into cards, and each change asks for a confirm and creates an audit entry:
@@ -438,6 +454,17 @@ Settings are grouped into cards, and each change asks for a confirm and creates 
   2FA for all admins.
 - **Syslog output:** off / host:port / protocol. Optional.
 - **Backup:** download database backup (admin password re-entry).
+
+As built: the Security card holds idle timeout 5–240 min (default 30), session lifetime 1–72 h
+(12), failed sign-ins before lockout 5–50 (10), first lockout 1–240 min (15, doubling on each
+further lockout), maximum lockout 1–72 h and at least the first lockout (24), and "require 2FA
+for all admins" (off). Changes apply without a restart and need step-up. The Syslog card has an
+enable checkbox, transport (tls, tcp, udp), host (DNS name or IPv4), port (empty: 514 for udp
+and tcp, 6514 for tls), an optional PEM CA (tls only, at most 64 KiB), [Save] and [Test
+connection] (both need step-up). The CA is never written to audit details, only its
+`sha256:<hex>`. Delivery is at least once, so a collector can see an event twice. Switching the
+destination sends the change event to the old one first (up to 5 s), then starts the new one
+from that event.
 
 ### 3.14 Login, 2FA and first-run setup
 
