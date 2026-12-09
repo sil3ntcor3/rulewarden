@@ -583,3 +583,25 @@ func TestOnAppend(t *testing.T) {
 		t.Fatalf("hook called %d times, want 3", calls)
 	}
 }
+
+// A second process (rulewarden recover) appends to the same database. The first process's
+// tail-truncation check must not take that for a break.
+func TestVerifyAfterForeignAppend(t *testing.T) {
+	e := newEnv(t)
+	other, err := store.OpenWithOptions(e.path, store.Options{Clock: e.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	b := New(other, e.clock)
+	ev := Event{Type: UserUnlocked, Target: "alice"}
+	if _, err := e.log.Append(e.ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Append(e.ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	if ok, at, err := e.log.Verify(e.ctx); err != nil || !ok {
+		t.Fatalf("verify: ok=%v at=%d err=%v", ok, at, err)
+	}
+}

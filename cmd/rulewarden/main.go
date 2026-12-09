@@ -5,6 +5,8 @@
 //
 //	rulewarden [serve]     run the HTTPS UI (default)
 //	rulewarden healthcheck probe /healthz on the local listener (for the container HEALTHCHECK)
+//	rulewarden recover     unlock, reset-2fa, reset-password, security-defaults or list-admins
+//	                       for an admin locked out of the UI (run on the host; see the runbook)
 package main
 
 import (
@@ -28,6 +30,7 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/executor"
+	"github.com/sil3ntcor3/rulewarden/internal/recovery"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 	"github.com/sil3ntcor3/rulewarden/internal/web"
 )
@@ -50,12 +53,47 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "recover":
+		os.Exit(recoverCmd(os.Args[2:]))
 	case "version":
 		fmt.Println(version)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, healthcheck or version)\n", cmd)
+		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, healthcheck, recover or version)\n", cmd)
 		os.Exit(2)
 	}
+}
+
+// recoverCmd opens the database the way serve does, without starting HTTP or touching the
+// executor, and runs one recovery command. It returns the exit code.
+func recoverCmd(args []string) int {
+	cfg, err := web.LoadConfig(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	key, err := auth.LoadSecretKey(os.Getenv, os.ReadFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "secret key:", err)
+		return 1
+	}
+	box, err := auth.NewSecretBox(key, rand.Reader)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "secret key:", err)
+		return 1
+	}
+	st, err := store.Open(cfg.DBPath())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "database:", err)
+		return 1
+	}
+	defer st.Close()
+	authSvc, err := auth.New(st, box, auth.Config{})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return recovery.Run(context.Background(), recovery.Deps{Store: st, Auth: authSvc, Audit: audit.New(st, store.SystemClock{})},
+		args, os.Stdout, os.Stderr)
 }
 
 // healthcheck connects to the local listener and accepts exactly the certificate this
