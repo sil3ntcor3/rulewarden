@@ -59,8 +59,18 @@ type Log struct {
 	st    *store.Store
 	clock store.Clock
 
-	mu   sync.Mutex
-	head store.AuditHead // newest event appended by this process (tail-truncation check)
+	mu       sync.Mutex
+	head     store.AuditHead // newest event appended by this process (tail-truncation check)
+	onAppend func()
+}
+
+// OnAppend registers f to be called after every successful Append, once the event is
+// committed. There is one registered function; a later call replaces it. Append calls f
+// synchronously, so f must not block (the syslog sender does a non-blocking send).
+func (l *Log) OnAppend(f func()) {
+	l.mu.Lock()
+	l.onAppend = f
+	l.mu.Unlock()
 }
 
 // New returns a Log backed by st. clock stamps events (nil means the system clock).
@@ -108,7 +118,11 @@ func (l *Log) Append(ctx context.Context, ev Event) (Record, error) {
 	if row.ID > l.head.ID {
 		l.head = store.AuditHead{ID: row.ID, Hash: row.Hash}
 	}
+	hook := l.onAppend
 	l.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	rec.Redacted = redactedKeys
 	return rec, nil
 }

@@ -513,3 +513,73 @@ func TestCanonicalHelpers(t *testing.T) {
 		t.Errorf("canonicalDetails(nil) = %s, %v, %v", d, red, err)
 	}
 }
+
+func TestExportLineMatchesExport(t *testing.T) {
+	e := newEnv(t)
+	for _, ev := range []Event{
+		{ActorID: 1, ActorName: "alice", ActorIP: "192.0.2.10", Type: AuthLogin, Target: "alice"},
+		{Type: SettingsChanged, Target: "syslog", Details: map[string]any{"html": "<a&b>", "host": "logs.example.com"}},
+	} {
+		if _, err := e.log.Append(e.ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var buf bytes.Buffer
+	if err := e.log.Export(e.ctx, &buf, Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	err := e.st.EachAudit(e.ctx, store.AuditFilter{}, func(r store.AuditRow) error {
+		line, err := ExportLine(recordFromRow(r))
+		if err != nil {
+			return err
+		}
+		if bytes.HasSuffix(line, []byte("\n")) {
+			t.Errorf("line %d ends in a newline", r.ID)
+		}
+		want = append(want, string(line)+"\n")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != strings.Join(want, "") {
+		t.Fatalf("Export:\n%s\nExportLine:\n%s", got, strings.Join(want, ""))
+	}
+	if !strings.Contains(buf.String(), `"<a&b>"`) {
+		t.Errorf("HTML escaped: %s", buf.String())
+	}
+	// A record without details exports {} like Export does.
+	line, err := ExportLine(Record{ID: 9, TS: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC), Type: AuthLogin})
+	if err != nil || !strings.Contains(string(line), `"details":{}`) {
+		t.Fatalf("empty details: %s %v", line, err)
+	}
+}
+
+func TestOnAppend(t *testing.T) {
+	e := newEnv(t)
+	var calls int
+	var mu sync.Mutex
+	e.log.OnAppend(func() {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		// The event is committed before the hook runs.
+		if h, err := e.st.GetAuditHead(e.ctx); err != nil || h.ID != int64(calls) {
+			t.Errorf("hook ran before commit: head %d calls %d err %v", h.ID, calls, err)
+		}
+	})
+	for range 3 {
+		if _, err := e.log.Append(e.ctx, Event{Type: AuthLogin, Target: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.log.Append(e.ctx, Event{Type: "nope"}); err == nil {
+		t.Fatal("unknown type accepted")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 3 {
+		t.Fatalf("hook called %d times, want 3", calls)
+	}
+}

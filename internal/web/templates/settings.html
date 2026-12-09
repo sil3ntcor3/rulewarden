@@ -1,6 +1,6 @@
 {{define "content"}}
 <h1>Settings</h1>
-<p class="muted">Changes to security settings and unlocking other tools' rules need a recent password confirmation.</p>
+<p class="muted">Changes to security and syslog settings and unlocking other tools' rules need a recent password confirmation.</p>
 {{template "stepup" .Data.StepUp}}
 <h2 id="security">Security</h2>
 {{if .Data.SecurityErrs}}<div class="errors" role="alert"><ul>{{range .Data.SecurityErrs}}<li>{{.Msg}}</li>{{end}}</ul></div>{{end}}
@@ -13,6 +13,25 @@
   <p><label for="sec-max">Maximum lockout (hours)</label> <input id="sec-max" type="number" name="lockout_max_hours" min="1" max="72" value="{{.LockoutMaxHours}}" required><br><span class="muted">1–72 hours, at least the first lockout.</span></p>
   <p><label class="inline"><input type="checkbox" name="admins_require_2fa" {{if .AdminsRequire2FA}}checked{{end}}> Require two-factor authentication for all admins</label><br><span class="muted">Admins without it are asked to set it up at their next request.</span></p>
   <button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}}>Save security settings</button>
+</form>
+{{end}}
+<h2 id="syslog">Syslog</h2>
+<p>Send every audit event to a syslog server (RFC 5424, facility 13), so a copy exists off this host. Each message is the event's NDJSON export line: extract the messages and verify them like an export. Forwarding starts with the event that turns it on; export older history as NDJSON if you need it.</p>
+{{with .Data.Forward}}<p class="notice {{if .Trouble}}warn{{else}}ok{{end}}" role="status">{{.Summary}}</p>
+{{if .Missed}}<p class="notice warn">The previous destination missed events after #{{.Missed}}. Export them as NDJSON if it needs them.</p>{{end}}{{end}}
+{{if .Data.SyslogErrs}}<div class="errors" role="alert"><ul>{{range .Data.SyslogErrs}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+{{with .Data.SyslogMsg}}<p class="notice {{if $.Data.SyslogFail}}danger{{else}}ok{{end}}" role="status">{{.}}</p>{{end}}
+{{with .Data.Syslog}}
+<form method="post" action="/admin/settings/syslog" class="stack">
+  <p><label class="inline"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}> Forward audit events to syslog</label></p>
+  <p><label for="sl-transport">Transport</label> <select id="sl-transport" name="transport">
+    {{range $t := list "tls" "tcp" "udp"}}<option value="{{$t}}" {{if eq $t $.Data.Syslog.Transport}}selected{{end}}>{{$t}}</option>{{end}}
+  </select><br><span class="muted">tls is encrypted and verifies the server. udp can lose events without anyone knowing, and skips events over 60 KiB.</span></p>
+  <p><label for="sl-host">Host</label> <input id="sl-host" name="host" value="{{.Host}}" placeholder="logs.example.com"><br><span class="muted">DNS name or IPv4 address.</span></p>
+  <p><label for="sl-port">Port</label> <input id="sl-port" type="number" name="port" min="1" max="65535" value="{{if .Port}}{{.Port}}{{end}}"><br><span class="muted">Empty: 514 for udp and tcp, 6514 for tls.</span></p>
+  <p><label for="sl-ca">CA certificate (PEM, optional, tls only)</label><br><textarea id="sl-ca" name="ca_pem" rows="4" class="mono">{{.CAPEM}}</textarea><br><span class="muted">Trusted in addition to the system roots. At most 64 KiB.</span></p>
+  <button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}}>Save syslog settings</button>
+  <button type="submit" formaction="/admin/settings/syslog/test" {{if not $.Data.StepUp.Done}}disabled{{end}}>Test connection</button>
 </form>
 {{end}}
 <h2>Drift</h2>

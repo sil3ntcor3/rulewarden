@@ -17,6 +17,7 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/lockout"
 	"github.com/sil3ntcor3/rulewarden/internal/owners"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
+	"github.com/sil3ntcor3/rulewarden/internal/syslog"
 )
 
 // ---- users ----
@@ -218,20 +219,41 @@ type settingsPage struct {
 	DriftInterval int
 	Security      auth.Security
 	SecurityErrs  []auth.FieldError
+	Syslog        syslog.Config // the Syslog card's form values
+	SyslogErrs    []string
+	SyslogMsg     string // Test connection result
+	SyslogFail    bool
+	Forward       forwardStatus
+}
+
+// settingsForm carries submitted values back to the Settings page. A nil card value shows
+// the setting in force.
+type settingsForm struct {
+	sec        *auth.Security
+	secErrs    []auth.FieldError
+	syslog     *syslog.Config
+	syslogErrs []string
+	syslogMsg  string
+	syslogFail bool
 }
 
 func (s *Server) settingsView(w http.ResponseWriter, r *http.Request) {
-	s.renderSettings(w, r, http.StatusOK, nil, nil)
+	s.renderSettings(w, r, http.StatusOK, settingsForm{})
 }
 
-// renderSettings renders the Settings page. sec and errs carry rejected Security form
-// values back to the card; with sec nil the card shows the policy in force.
-func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, status int, sec *auth.Security, errs []auth.FieldError) {
+// renderSettings renders the Settings page with form's values and messages.
+func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, status int, form settingsForm) {
 	sc := sess(r)
 	p := settingsPage{StepUp: s.stepUpFor(sc, "/admin/settings"), DriftInterval: s.driftIntervalSeconds(r.Context()),
-		Security: s.Auth.Security(r.Context()), SecurityErrs: errs}
-	if sec != nil {
-		p.Security = *sec
+		Security: s.Auth.Security(r.Context()), SecurityErrs: form.secErrs, SyslogErrs: form.syslogErrs,
+		SyslogMsg: form.syslogMsg, SyslogFail: form.syslogFail}
+	if form.sec != nil {
+		p.Security = *form.sec
+	}
+	p.Forward = s.fwd.status()
+	p.Syslog = s.fwd.config()
+	if form.syslog != nil {
+		p.Syslog = *form.syslog
 	}
 	unl := s.unlockedOwners(r.Context())
 	present := map[string]bool{}
@@ -280,7 +302,7 @@ func (s *Server) securitySet(w http.ResponseWriter, r *http.Request) {
 		LockoutMaxHours: atoi("lockout_max_hours"), AdminsRequire2FA: r.PostFormValue("admins_require_2fa") != "",
 	}
 	if errs := sec.Validate(); len(errs) > 0 {
-		s.renderSettings(w, r, http.StatusUnprocessableEntity, &sec, errs)
+		s.renderSettings(w, r, http.StatusUnprocessableEntity, settingsForm{sec: &sec, secErrs: errs})
 		return
 	}
 	sc := sess(r)
@@ -295,6 +317,76 @@ func (s *Server) securitySet(w http.ResponseWriter, r *http.Request) {
 		msg += " Set up two-factor authentication now: you'll be asked before anything else."
 	}
 	redirectFlash(w, r, "/admin/settings", msg)
+}
+
+// syslogFromForm reads the Syslog card. An empty port means the transport's default; a
+// malformed one is out of range so Validate reports it.
+func syslogFromForm(r *http.Request) syslog.Config {
+	c := syslog.Config{Enabled: r.PostFormValue("enabled") != "", Transport: strings.TrimSpace(r.PostFormValue("transport")),
+		Host: strings.TrimSpace(r.PostFormValue("host")), CAPEM: strings.TrimSpace(r.PostFormValue("ca_pem"))}
+	if p := strings.TrimSpace(r.PostFormValue("port")); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			n = -1
+		}
+		c.Port = n
+	}
+	return c
+}
+
+// syslogSet changes forwarding: the change is audited first, delivered to the old
+// destination (switchTo), then stored.
+func (s *Server) syslogSet(w http.ResponseWriter, r *http.Request) {
+	if !s.steppedUp(w, r, "/admin/settings") {
+		return
+	}
+	cfg := syslogFromForm(r)
+	if errs := cfg.Validate(); len(errs) > 0 {
+		s.renderSettings(w, r, http.StatusUnprocessableEntity, settingsForm{syslog: &cfg, syslogErrs: errs})
+		return
+	}
+	s.syslogMu.Lock()
+	defer s.syslogMu.Unlock()
+	// The request may end while the old destination is flushed; finish the change anyway.
+	ctx := context.WithoutCancel(r.Context())
+	old := s.fwd.config()
+	rec, err := s.Audit.Append(ctx, requestEvent(r, audit.SettingsChanged, settingSyslog,
+		map[string]any{"area": "syslog", "old": syslogAuditView(old), "new": syslogAuditView(cfg)}))
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	missed := s.fwd.switchTo(ctx, cfg, rec.ID)
+	if err := s.Store.SetSetting(ctx, settingSyslog, cfg, sess(r).User.ID); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	msg := "Syslog settings saved."
+	if missed > 0 {
+		msg += " The previous destination missed events after #" + strconv.FormatInt(missed, 10) + "."
+	}
+	redirectFlash(w, r, "/admin/settings", msg)
+}
+
+// syslogTest sends one test message with the form's values. Nothing is saved or audited.
+func (s *Server) syslogTest(w http.ResponseWriter, r *http.Request) {
+	if !s.steppedUp(w, r, "/admin/settings") {
+		return
+	}
+	cfg := syslogFromForm(r)
+	probe := cfg
+	probe.Enabled = true
+	if errs := probe.Validate(); len(errs) > 0 {
+		s.renderSettings(w, r, http.StatusUnprocessableEntity, settingsForm{syslog: &cfg, syslogErrs: errs})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	form := settingsForm{syslog: &cfg, syslogMsg: "Test message sent to " + probe.String() + "."}
+	if err := s.fwd.sendTest(ctx, probe); err != nil {
+		form.syslogMsg, form.syslogFail = "Test message to "+probe.String()+" failed: "+err.Error(), true
+	}
+	s.renderSettings(w, r, http.StatusOK, form)
 }
 
 func (s *Server) protectionSet(w http.ResponseWriter, r *http.Request) {
@@ -352,6 +444,7 @@ type auditPage struct {
 	OlderURL   template.URL
 	Chain      chainStatus
 	ChainErr   bool
+	Forward    *forwardStatus // nil when forwarding is off and nothing was missed
 }
 
 // auditCategories are the filter checkboxes, in display order.
@@ -508,6 +601,9 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 	if p.Chain, err = s.chainStatus(r.Context(), r.URL.Query().Get("verify") == "1"); err != nil {
 		s.Log.Error("audit chain verification", "err", err)
 		p.ChainErr = true
+	}
+	if st := s.fwd.status(); st.Config.Enabled || st.Missed > 0 {
+		p.Forward = &st
 	}
 	s.render(w, r, http.StatusOK, "audit", "Audit log", p)
 }

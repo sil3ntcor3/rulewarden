@@ -568,9 +568,12 @@ func PruneDraft(live *rules.Ruleset, cs rules.ChangeSet) rules.ChangeSet {
 	return out
 }
 
-// Start runs background work: a bootstrap version on first start, outcome reconciliation and
-// drift scans.
+// Start runs background work: a bootstrap version on first start, outcome reconciliation,
+// drift scans and the syslog sender.
 func (s *Server) Start(ctx context.Context) {
+	if s.fwd != nil {
+		go s.fwd.run(ctx)
+	}
 	go func() {
 		s.bootstrapVersion(ctx)
 		t := time.NewTicker(3 * time.Second)

@@ -22,6 +22,11 @@ var (
 // Conn sends already-formatted syslog messages to a collector.
 type Conn interface {
 	Write(ctx context.Context, msg []byte) error
+	// Alive reports whether a tcp or tls connection can still be written to. It is false
+	// once the collector closed its end: a write would then appear to succeed while the
+	// message is lost, so the caller should redial. udp connections are always alive. Not
+	// safe for concurrent use with Write.
+	Alive() bool
 	Close() error
 }
 
@@ -89,6 +94,25 @@ func (c *conn) Write(ctx context.Context, msg []byte) error {
 	frame := append([]byte(strconv.Itoa(len(msg))+" "), msg...)
 	_, err := c.nc.Write(frame)
 	return err
+}
+
+// aliveProbe is how long Alive waits for a pending close from the collector.
+const aliveProbe = time.Millisecond
+
+func (c *conn) Alive() bool {
+	if c.udp {
+		return true
+	}
+	// Collectors never send data, so a read that times out means the connection is open;
+	// EOF or a reset means the collector went away. A tls.Conn handles post-handshake
+	// messages (session tickets) itself and stays usable after a read timeout.
+	if err := c.nc.SetReadDeadline(time.Now().Add(aliveProbe)); err != nil {
+		return false
+	}
+	var b [1]byte
+	_, err := c.nc.Read(b[:])
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func (c *conn) Close() error { return c.nc.Close() }

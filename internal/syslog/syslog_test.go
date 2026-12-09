@@ -217,6 +217,74 @@ func TestTLS(t *testing.T) {
 	}
 }
 
+func TestAlive(t *testing.T) {
+	ca, caPEM := newCA(t)
+	cert := newServerCert(t, ca)
+	for _, transport := range []string{"tcp", "tls"} {
+		t.Run(transport, func(t *testing.T) {
+			var ln net.Listener
+			var err error
+			if transport == "tls" {
+				ln, err = tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+			} else {
+				ln, err = net.Listen("tcp", "127.0.0.1:0")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			accepted, closeIt := make(chan struct{}), make(chan struct{})
+			go func() {
+				c, err := ln.Accept()
+				if err != nil {
+					close(accepted)
+					return
+				}
+				if tc, ok := c.(*tls.Conn); ok {
+					_ = tc.Handshake()
+				}
+				close(accepted)
+				<-closeIt
+				_ = c.Close()
+			}()
+			port := ln.Addr().(*net.TCPAddr).Port
+			c, err := Dial(context.Background(), Config{Enabled: true, Transport: transport, Host: "localhost", Port: port, CAPEM: map[bool]string{true: caPEM}[transport == "tls"]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			<-accepted
+			if !c.Alive() {
+				t.Fatal("open connection reported dead")
+			}
+			if err := c.Write(context.Background(), []byte("hello")); err != nil {
+				t.Fatalf("write after Alive: %v", err)
+			}
+			close(closeIt)
+			deadline := time.Now().Add(5 * time.Second)
+			for c.Alive() {
+				if time.Now().After(deadline) {
+					t.Fatal("closed connection still reported alive")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	c, err := Dial(context.Background(), Config{Enabled: true, Transport: "udp", Host: "127.0.0.1", Port: pc.LocalAddr().(*net.UDPAddr).Port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if !c.Alive() {
+		t.Fatal("udp reported dead")
+	}
+}
+
 func TestTLSWrongCA(t *testing.T) {
 	ca, _ := newCA(t)
 	_, otherPEM := newCA(t)

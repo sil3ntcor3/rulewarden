@@ -3,6 +3,7 @@
 {{if .Data.ChainErr}}<p class="notice danger" role="alert">The hash chain could not be checked.</p>
 {{else if .Data.Chain.OK}}<p class="notice ok">&#10003; Chain verified: {{.Data.Chain.Count}} event(s), newest #{{.Data.Chain.NewestID}} at {{ts .Data.Chain.NewestAt}}. Checked {{ts .Data.Chain.CheckedAt}}.</p>
 {{else}}<p class="notice danger" role="alert">&#9940; Chain broken at event #{{.Data.Chain.BrokenAt}}. The audit log may have been tampered with.</p>{{end}}
+{{with .Data.Forward}}<p class="notice {{if .Trouble}}warn{{else}}ok{{end}}" role="status">{{.Summary}}{{if .Missed}} The previous destination missed events after #{{.Missed}}.{{end}}</p>{{end}}
 <form method="get" action="/audit">
   <fieldset>
     <legend>Category</legend>

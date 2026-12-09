@@ -68,24 +68,41 @@ type exportLine struct {
 	Hash      string          `json:"hash"`
 }
 
-// Export writes the events matching f as NDJSON (one JSON object per line), oldest first
+// ExportLine returns the NDJSON line Export writes for r, without the trailing newline:
+// the canonical event fields plus prev_hash and hash in hex. The syslog sender uses it as
+// the message body, so a remote copy verifies with VerifyNDJSON.
+func ExportLine(r Record) ([]byte, error) {
+	details := r.Details
+	if len(details) == 0 {
+		details = json.RawMessage(`{}`)
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(exportLine{
+		ID: r.ID, TS: r.TS.UTC().Format(time.RFC3339Nano), ActorID: r.ActorID, ActorName: r.ActorName,
+		ActorIP: r.ActorIP, Session: r.Session, Type: string(r.Type), Target: r.Target, Details: details,
+		PrevHash: hex.EncodeToString(r.PrevHash), Hash: hex.EncodeToString(r.Hash),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// Export writes the events matching f as NDJSON (one ExportLine per line), oldest first
 // unless f.Newest, including prev_hash and hash in hex so the chain can be verified
 // offline: drop both hash fields, re-encode canonically and hash with the previous
 // line's hash (see VerifyNDJSON).
 func (l *Log) Export(ctx context.Context, w io.Writer, f Filter) error {
 	bw := bufio.NewWriter(w)
-	enc := json.NewEncoder(bw)
-	enc.SetEscapeHTML(false)
 	err := l.st.EachAudit(ctx, f.store(), func(r store.AuditRow) error {
-		details := r.Details
-		if len(details) == 0 {
-			details = json.RawMessage(`{}`)
+		line, err := ExportLine(recordFromRow(r))
+		if err != nil {
+			return err
 		}
-		return enc.Encode(exportLine{
-			ID: r.ID, TS: r.TS.UTC().Format(time.RFC3339Nano), ActorID: r.ActorID, ActorName: r.ActorName,
-			ActorIP: r.ActorIP, Session: r.Session, Type: r.Type, Target: r.Target, Details: details,
-			PrevHash: hex.EncodeToString(r.PrevHash), Hash: hex.EncodeToString(r.Hash),
-		})
+		_, err = bw.Write(append(line, '\n'))
+		return err
 	})
 	if err != nil {
 		return err
