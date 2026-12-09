@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -70,8 +71,9 @@ func main() {
 }
 
 // verifyAuditCmd checks a remote copy of the audit log, read from the named file or from
-// stdin. It needs no configuration or database. Exit codes: 0 verified, 1 broken, 2 usage
-// or read error.
+// stdin. It needs no configuration or database. Exit codes: 0 verified, 1 broken (hash or
+// chain mismatch, or conflicting duplicate), 2 usage, read error or no audit events,
+// 3 every hash checks out but events are missing inside the copied range.
 func verifyAuditCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 1 {
 		fmt.Fprintln(stderr, "usage: rulewarden verify-audit [file]")
@@ -87,17 +89,55 @@ func verifyAuditCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		defer f.Close()
 		in = f
 	}
-	ok, n, at, err := audit.VerifyCopy(in)
-	switch {
-	case err != nil:
+	res, err := audit.VerifyCopy(in)
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
-	case !ok:
-		fmt.Fprintf(stdout, "Audit copy broken at event #%d.\n", at)
-		return 1
 	}
-	fmt.Fprintf(stdout, "Audit copy verified: %d events.\n", n)
-	return 0
+	if res.Events == 0 {
+		msg := "No audit events found."
+		if res.Skipped > 0 {
+			msg += " If your collector wraps each line (for example in JSON), extract the message field first."
+		}
+		fmt.Fprintln(stderr, msg)
+		return 2
+	}
+	code := 0
+	switch {
+	case res.BrokenAt != 0:
+		fmt.Fprintf(stdout, "Audit copy broken at event #%d.\n", res.BrokenAt)
+		code = 1
+	case len(res.Missing) > 0:
+		fmt.Fprintf(stdout, "Audit copy intact but incomplete: %d events (#%d–#%d), %s.\n",
+			res.Events, res.First, res.Last, formatMissing(res.Missing))
+		code = 3
+	default:
+		fmt.Fprintf(stdout, "Audit copy verified: %d events (#%d–#%d).\n", res.Events, res.First, res.Last)
+	}
+	if res.Skipped > 0 {
+		fmt.Fprintf(stdout, "Skipped %d lines that are not audit events.\n", res.Skipped)
+	}
+	return code
+}
+
+// maxMissingRanges is how many missing ranges verify-audit lists before summarising.
+const maxMissingRanges = 20
+
+// formatMissing renders missing id ranges compactly: "missing #17, #40–#45".
+func formatMissing(m []audit.IDRange) string {
+	var parts []string
+	for i, r := range m {
+		if i == maxMissingRanges {
+			parts = append(parts, fmt.Sprintf("… and %d more", len(m)-maxMissingRanges))
+			break
+		}
+		if r.From == r.To {
+			parts = append(parts, fmt.Sprintf("#%d", r.From))
+		} else {
+			parts = append(parts, fmt.Sprintf("#%d–#%d", r.From, r.To))
+		}
+	}
+	return "missing " + strings.Join(parts, ", ")
 }
 
 // recoverCmd opens the database the way serve does, without starting HTTP or touching the

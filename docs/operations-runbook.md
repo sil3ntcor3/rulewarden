@@ -109,7 +109,7 @@ Delivery, and what to expect:
   Duplicates are harmless and verify fine.
 - tcp and tls have no application-level acknowledgement, so an event written just as the
   collector drops the connection can still be lost. A probe before each batch narrows this
-  window but cannot close it. A lost event shows up when verifying as ids that do not chain.
+  window but cannot close it. A lost event shows up when verifying as ids missing from the copy (exit 3, see 3.1).
 - The Audit and Settings pages show the state ("up to date", or "N events behind; last error
   ..., retrying at ..."). Failures back off from 1 s to 60 s and never block an audited action.
   Delivery errors go to the web log, not the audit log.
@@ -130,18 +130,28 @@ docker run --rm -i <image> verify-audit < /var/log/rulewarden-audit.log
 rulewarden verify-audit /var/log/rulewarden-audit.log
 ```
 
-Each non-empty line is read from its first `{` to the end, so raw RFC 5424 lines and files
-with the collector's own prefix both work, and a plain NDJSON export works too. The output is
-one line:
+Each line is read from its first `{` to the end, so raw RFC 5424 lines and files with the
+collector's own prefix both work, and a plain NDJSON export works too. A line counts as an audit
+event only if that text parses as JSON with a non-zero `id` and a non-empty `hash` and
+`prev_hash`. Other lines are skipped, not treated as tampering. Events are checked in id order.
+Duplicates with identical content count once; the same id with different content is a conflict.
 
-- `Audit copy verified: N events.` (exit 0). Duplicates count once.
-- `Audit copy broken at event #N.` (exit 1): that event's hash does not match its content or
-  its predecessor.
-- Usage or read errors go to stderr (exit 2).
+| Exit | Output | Meaning |
+|---|---|---|
+| 0 | `Audit copy verified: N events (#A–#B).` | Every hash checks out and no id is missing between the lowest (A) and highest (B). A copy that starts after #1 is fine, because forwarding may have been enabled later. |
+| 1 | `Audit copy broken at event #N.` | An event's hash or chain link does not match, or the same id appears twice with different content. |
+| 3 | `Audit copy intact but incomplete: N events (#A–#B), missing #17, #40–#45.` | Every hash checks out, but ids are missing inside #A–#B (a lost event). Ranges are listed compactly: the first 20, then `… and K more`. |
+| 2 | `No audit events found.` on stderr | Usage error, unreadable file, or no audit events in the input. |
 
-Verifying proves that no event in the copy was altered. It cannot prove that nothing is
-missing: a gap shows only as ids that do not chain. Compare the newest id in the copy with the
-UI's chain status when completeness matters.
+When lines were skipped, a second line `Skipped K lines that are not audit events.` follows the
+result on stdout. If nothing was found but lines were skipped, the error also says: `If your
+collector wraps each line (for example in JSON), extract the message field first.` The verifier
+reads each line as is, so a collector that wraps the syslog line in JSON (a `message` field)
+needs its output unwrapped first.
+
+Verifying proves that no event in the copy was altered and that none is missing between the
+first and last event it holds. It cannot see events before the first or after the last one:
+compare the newest id in the copy with the UI's chain status when that matters.
 
 ## 4. Install (Phase 3)
 
