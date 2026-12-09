@@ -18,6 +18,8 @@ type Filter struct {
 	Since   time.Time // inclusive
 	Until   time.Time // exclusive
 	ActorID int64
+	// SystemOnly selects events with no actor (the executor, scanners); ignored when ActorID is set.
+	SystemOnly bool
 	// Types holds exact types ("auth.login") or category patterns ("auth.*"); see
 	// CategoryTypes.
 	Types  []string
@@ -28,7 +30,7 @@ type Filter struct {
 }
 
 func (f Filter) store() store.AuditFilter {
-	return store.AuditFilter{Since: f.Since, Until: f.Until, ActorID: f.ActorID, Types: f.Types, Text: f.Text,
+	return store.AuditFilter{Since: f.Since, Until: f.Until, ActorID: f.ActorID, SystemOnly: f.SystemOnly, Types: f.Types, Text: f.Text,
 		Limit: f.Limit, Offset: f.Offset, Newest: f.Newest}
 }
 

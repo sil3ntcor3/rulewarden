@@ -1,8 +1,12 @@
 package web
 
 import (
+	"context"
 	"errors"
+	"html/template"
 	"net/http"
+	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -335,49 +339,167 @@ func auditFilter(category string, limit int) audit.Filter {
 }
 
 type auditPage struct {
-	Page     audit.Page
-	Category string
-	Text     string
-	Offset   int
-	Verified bool
-	BrokenAt int64
+	Page       audit.Page
+	Categories []string // selected, known categories
+	AllCats    []string
+	Actors     []store.AuditActor
+	Actor      string
+	From, To   string
+	Text       string
+	Offset     int
+	ExportURL  template.URL // links carrying the filter (built from url.Values.Encode)
+	VerifyURL  template.URL
+	OlderURL   template.URL
+	Chain      chainStatus
+	ChainErr   bool
 }
 
-func (s *Server) auditFilterFrom(r *http.Request) audit.Filter {
+// auditCategories are the filter checkboxes, in display order.
+var auditCategories = []string{"auth", "2fa", "user", "apply", "revert", "drift", "draft", "ruleset", "template", "persist", "hook", "settings", "protection", "executor", "setup", "audit"}
+
+// auditParams is the audit filter as submitted. Malformed values are ignored when the
+// filter is built but kept verbatim for the page's links and the export record.
+type auditParams struct {
+	Categories []string // known categories only
+	Actor      string
+	From, To   string
+	Text       string
+}
+
+func auditParamsFrom(r *http.Request) auditParams {
 	q := r.URL.Query()
-	f := audit.Filter{Text: strings.TrimSpace(q.Get("q")), Newest: true, Limit: 100, Offset: formInt(r, "offset", 0)}
-	if c := q.Get("category"); c != "" {
-		f.Types = audit.CategoryTypes(c)
+	p := auditParams{Actor: strings.TrimSpace(q.Get("actor")), From: strings.TrimSpace(q.Get("from")),
+		To: strings.TrimSpace(q.Get("to")), Text: strings.TrimSpace(q.Get("q"))}
+	for _, c := range q["category"] {
+		if slices.Contains(auditCategories, c) && !slices.Contains(p.Categories, c) {
+			p.Categories = append(p.Categories, c)
+		}
 	}
-	if t, err := time.Parse("2006-01-02", q.Get("since")); err == nil {
+	return p
+}
+
+// href returns path with p's filter as the query string, then the extra key/value pairs.
+func (p auditParams) href(path string, extra ...string) template.URL {
+	q := p.query()
+	for i := 0; i+1 < len(extra); i += 2 {
+		if q != "" {
+			q += "&"
+		}
+		q += extra[i] + "=" + url.QueryEscape(extra[i+1])
+	}
+	if q == "" {
+		return template.URL(path) //nolint:gosec // constant path
+	}
+	return template.URL(path + "?" + q) //nolint:gosec // constant path; the query is percent-encoded by net/url
+}
+
+// query renders p as a query string (no leading "?"), omitting empty values.
+func (p auditParams) query() string {
+	v := url.Values{}
+	if len(p.Categories) > 0 {
+		v["category"] = p.Categories
+	}
+	for k, val := range map[string]string{"actor": p.Actor, "from": p.From, "to": p.To, "q": p.Text} {
+		if val != "" {
+			v.Set(k, val)
+		}
+	}
+	return v.Encode()
+}
+
+func (p auditParams) filter() audit.Filter {
+	f := audit.Filter{Text: p.Text, Newest: true, Limit: 100}
+	for _, c := range p.Categories {
+		f.Types = append(f.Types, audit.CategoryTypes(c)...)
+	}
+	if id, err := strconv.ParseInt(p.Actor, 10, 64); err == nil {
+		if id == 0 {
+			f.SystemOnly = true
+		} else if id > 0 {
+			f.ActorID = id
+		}
+	}
+	if t, err := time.Parse("2006-01-02", p.From); err == nil {
 		f.Since = t
+	}
+	if t, err := time.Parse("2006-01-02", p.To); err == nil {
+		f.Until = t.Add(24 * time.Hour)
 	}
 	return f
 }
 
+func (s *Server) auditFilterFrom(r *http.Request) audit.Filter {
+	f := auditParamsFrom(r).filter()
+	f.Offset = max(formInt(r, "offset", 0), 0)
+	return f
+}
+
+// chainStatus is the result of the last hash-chain verification.
+type chainStatus struct {
+	OK                  bool
+	BrokenAt, Count     int64
+	NewestID            int64
+	NewestAt, CheckedAt time.Time
+}
+
+const chainCacheTTL = 60 * time.Second
+
+// chainStatus verifies the audit hash chain, reusing a result under a minute old unless
+// force is set. Only a change to "broken" is logged.
+func (s *Server) chainStatus(ctx context.Context, force bool) (chainStatus, error) {
+	s.chainMu.Lock()
+	defer s.chainMu.Unlock()
+	if !force && s.chainSeen && time.Since(s.chain.CheckedAt) < chainCacheTTL {
+		return s.chain, nil
+	}
+	ok, broken, err := s.Audit.Verify(ctx)
+	if err != nil {
+		return chainStatus{}, err
+	}
+	head, err := s.Audit.Head(ctx)
+	if err != nil {
+		return chainStatus{}, err
+	}
+	all, err := s.Audit.List(ctx, audit.Filter{Limit: 1})
+	if err != nil {
+		return chainStatus{}, err
+	}
+	st := chainStatus{OK: ok, BrokenAt: broken, Count: int64(all.Total), NewestID: head.ID, NewestAt: head.TS, CheckedAt: time.Now().UTC()}
+	if !ok && (!s.chainSeen || s.chain.OK) {
+		s.Log.Error("audit chain verification failed", "broken_at", broken)
+	}
+	s.chain, s.chainSeen = st, true
+	return st, nil
+}
+
 func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
+	prm := auditParamsFrom(r)
 	f := s.auditFilterFrom(r)
 	page, err := s.Audit.List(r.Context(), f)
 	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
-	p := auditPage{Page: page, Category: r.URL.Query().Get("category"), Text: f.Text, Offset: f.Offset}
-	if r.URL.Query().Get("verify") == "1" {
-		ok, broken, err := s.Audit.Verify(r.Context())
-		if err != nil {
-			s.internal(w, r, err)
-			return
-		}
-		p.Verified, p.BrokenAt = ok, broken
-		if !ok {
-			s.Log.Error("audit chain verification failed", "broken_at", broken)
-		}
+	actors, err := s.Store.ListAuditActors(r.Context())
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	p := auditPage{Page: page, Categories: prm.Categories, AllCats: auditCategories, Actors: actors, Actor: prm.Actor,
+		From: prm.From, To: prm.To, Text: prm.Text, Offset: f.Offset}
+	p.ExportURL, p.VerifyURL = prm.href("/audit/export"), prm.href("/audit", "verify", "1")
+	if page.Total > f.Offset+f.Limit {
+		p.OlderURL = prm.href("/audit", "offset", strconv.Itoa(f.Offset+f.Limit))
+	}
+	if p.Chain, err = s.chainStatus(r.Context(), r.URL.Query().Get("verify") == "1"); err != nil {
+		s.Log.Error("audit chain verification", "err", err)
+		p.ChainErr = true
 	}
 	s.render(w, r, http.StatusOK, "audit", "Audit log", p)
 }
 
 func (s *Server) auditExport(w http.ResponseWriter, r *http.Request) {
+	prm := auditParamsFrom(r)
 	f := s.auditFilterFrom(r)
 	f.Limit, f.Offset, f.Newest = 0, 0, false
 	w.Header().Set("Content-Type", "application/x-ndjson")
@@ -385,7 +507,12 @@ func (s *Server) auditExport(w http.ResponseWriter, r *http.Request) {
 	if err := s.Audit.Export(r.Context(), w, f); err != nil {
 		s.Log.Error("audit export", "err", err)
 	}
-	s.audit(r, audit.SettingsChanged, "audit", map[string]any{"action": "export"})
+	cats := prm.Categories
+	if cats == nil {
+		cats = []string{}
+	}
+	s.audit(r, audit.AuditExported, "audit", map[string]any{"filter": map[string]any{
+		"category": cats, "actor": prm.Actor, "from": prm.From, "to": prm.To, "q": prm.Text}})
 }
 
 // ---- coexistence ----

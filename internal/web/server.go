@@ -56,6 +56,10 @@ type Server struct {
 	Deps
 	pages     map[string]*template.Template
 	reconcile sync.Mutex // serialises apply bookkeeping
+
+	chainMu   sync.Mutex // guards chain and chainSeen
+	chain     chainStatus
+	chainSeen bool
 }
 
 // New parses the templates and returns the server.

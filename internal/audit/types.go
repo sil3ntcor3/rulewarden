@@ -57,6 +57,7 @@ const (
 	TemplateDeleted    Type = "template.deleted"
 	ExecutorEvent      Type = "executor.event"
 	SetupCompleted     Type = "setup.completed"
+	AuditExported      Type = "audit.exported" // the audit log was downloaded
 )
 
 var allTypes = []Type{
@@ -68,7 +69,7 @@ var allTypes = []Type{
 	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, DriftCleared, HookRepaired,
 	PersistRestored, PersistRestoreFail, PersistRewritten, DraftImported, RulesetExported,
 	TemplateCreated, TemplateUpdated, TemplateDeleted,
-	ExecutorEvent, SetupCompleted,
+	ExecutorEvent, SetupCompleted, AuditExported,
 }
 
 // Types returns every known event type.
@@ -85,11 +86,11 @@ func (t Type) Category() string {
 
 // CategoryTypes maps a UI filter category (spec §3.12: auth, 2fa, user, apply, confirm,
 // rollback, revert, drift, settings, executor, protection, hook, setup, persist, draft,
-// ruleset) to the type
+// ruleset, template, audit) to the type
 // patterns accepted by Filter.Types. Unknown categories return nil.
 func CategoryTypes(category string) []string {
 	switch category {
-	case "auth", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup", "persist", "draft", "ruleset", "template":
+	case "auth", "audit", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup", "persist", "draft", "ruleset", "template":
 		return []string{category + ".*"}
 	case "confirm":
 		return []string{string(ApplyConfirmed)}

@@ -587,6 +587,8 @@ func TestAuditRows(t *testing.T) {
 		{"all", AuditFilter{}, []int64{1, 2, 3, 4}, 4},
 		{"newest", AuditFilter{Newest: true, Limit: 2}, []int64{4, 3}, 4},
 		{"actor", AuditFilter{ActorID: 1}, []int64{1, 3}, 2},
+		{"system only", AuditFilter{SystemOnly: true}, []int64{2}, 1},
+		{"actor wins over system only", AuditFilter{ActorID: 1, SystemOnly: true}, []int64{1, 3}, 2},
 		{"types exact", AuditFilter{Types: []string{"user.created", "apply.applied"}}, []int64{3, 4}, 2},
 		{"types prefix", AuditFilter{Types: []string{"auth.*"}}, []int64{1, 2}, 2},
 		{"since/until", AuditFilter{Since: t0.Add(time.Minute), Until: t0.Add(3 * time.Minute)}, []int64{2, 3}, 2},
@@ -614,6 +616,9 @@ func TestAuditRows(t *testing.T) {
 		})
 	}
 
+	if actors, err := s.ListAuditActors(ctx); err != nil || len(actors) != 2 || actors[0].ID != 1 && actors[1].ID != 1 {
+		t.Fatalf("ListAuditActors = %+v, %v", actors, err)
+	}
 	var seen []int64
 	err = s.EachAudit(ctx, AuditFilter{Newest: true, Offset: 1}, func(r AuditRow) error {
 		seen = append(seen, r.ID)

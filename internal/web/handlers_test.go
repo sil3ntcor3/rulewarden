@@ -398,7 +398,7 @@ func TestPagesRenderAndApplyFlow(t *testing.T) {
 	if !strings.Contains(string(b), `"apply.confirmed"`) {
 		t.Fatalf("export lacks apply.confirmed:\n%s", b)
 	}
-	if body := h.get("/audit?verify=1", http.StatusOK); !strings.Contains(body, "intact") {
+	if body := h.get("/audit?verify=1", http.StatusOK); !strings.Contains(body, "Chain verified:") {
 		t.Fatal("audit chain should verify")
 	}
 }

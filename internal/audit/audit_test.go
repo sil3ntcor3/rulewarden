@@ -453,7 +453,7 @@ func TestListExportAndOfflineVerify(t *testing.T) {
 }
 
 func TestTypes(t *testing.T) {
-	if len(Types()) != 35 {
+	if len(Types()) != 36 {
 		t.Fatalf("%d types", len(Types()))
 	}
 	if tt := CategoryTypes("template"); len(tt) != 1 || tt[0] != "template.*" {
@@ -477,6 +477,7 @@ func TestTypes(t *testing.T) {
 		want []string
 	}{
 		{"auth", []string{"auth.*"}},
+		{"audit", []string{"audit.*"}},
 		{"confirm", []string{"apply.confirmed"}},
 		{"rollback", []string{"apply.rolled_back"}},
 		{"nonsense", nil},
