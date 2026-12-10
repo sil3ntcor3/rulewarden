@@ -108,8 +108,15 @@ the user reviewed), so the boot file always matches the last confirmed version. 
 records the confirmation time rather than the version id, because the executor never learns
 version ids.
 
-The question of whether Docker 29 keeps `DOCKER-USER` and the hook across a daemon restart is
-still open. It is part of the coexistence work (hook auto-repair).
+The question of whether Docker 29 keeps `DOCKER-USER` and the hook across a daemon restart
+now has a check (2026-12-10): `.github/workflows/docker-hooks.yml` runs weekly and on demand on
+a disposable GitHub runner. It installs Docker Engine 29.10.1 (the latest 29.x, verified
+2026-12-10), then runs the `dockerhost` tests in `internal/executor`, which restart the daemon
+and check the hook and hook repair against Docker's own chains. The job is informational and
+not part of branch protection, because it restarts Docker and edits the firewall of its
+runner. **Finding: pending first run.** It is recorded here after the workflow has run. Until
+then the answer is unknown, and automatic hook repair (ADR-0005 §5) is what covers the case
+where Docker does remove the hook.
 
 ## Consequences
 
@@ -118,7 +125,7 @@ still open. It is part of the coexistence work (hook auto-repair).
 - **Negative:** one host package to install. Admins must not run `netfilter-persistent save` or
   `reload` on a Docker host. The runbook explains why, rulewarden detects it, and a Docker restart
   recovers Docker's rules.
-- **To verify in Phase 2:** that Docker 29 preserves an existing `DOCKER-USER` chain and our hook
-  inside it across daemon restarts. This can't be done on a shared host. It will be tested in a
-  disposable VM or a Docker-in-Docker integration job before relying on it. If Docker does flush
-  it, the FORWARD hook falls back to FORWARD position 1 with automatic repositioning.
+- **To verify:** that Docker 29 preserves an existing `DOCKER-USER` chain and our hook inside
+  it across daemon restarts. It can't be tested on a shared host, so the weekly CI job above
+  does it on a throwaway runner (pending first run). If Docker does flush it, the FORWARD hook
+  falls back to FORWARD position 1 and automatic repair moves it back.

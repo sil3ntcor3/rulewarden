@@ -26,6 +26,19 @@ All notable changes to this project are documented here. The format follows
   nothing applied) or discarded (a draft restoring the last confirmed version, applied through
   the normal flow). Tool-owned changes are shown for information only. An apply is refused
   while it would silently absorb unresolved drift.
+- Hook repair: each drift scan asks the executor (`repair-hooks`) to put rulewarden's hooks back
+  first in their parent chains when Docker or another tool moved or removed them. Repairs run
+  without a rollback timer, are audited as `hook.repaired`, and a hook repaired 3 times in 10
+  minutes is paused until an operator presses Repair now. A hook confirmed in `DOCKER-USER`
+  falls back to FORWARD while `DOCKER-USER` doesn't exist. Settings → Drift can turn it off.
+- ufw and firewalld banners on every page, and an apply gate: while one is active, an admin
+  must acknowledge it on the Coexistence page (step-up, audited) before changes can be applied.
+  The acknowledgement is dropped after 3 consecutive scans without the tool.
+- The Coexistence page explains each component (iptables, Docker with bridges and published
+  ports, ufw, firewalld, native nftables tables, other tools and their prefixes).
+- A weekly and on-demand CI check that a real Docker Engine 29.10.1 keeps `DOCKER-USER` and
+  rulewarden's hook across a daemon restart (ADR-0004: pending first run).
+
 - The draft page warns when the draft still holds the changes of the user's last apply,
   which was rolled back.
 - Persistence across reboots (ADR-0004): after each confirm or drift adopt, the executor
@@ -57,6 +70,13 @@ All notable changes to this project are documented here. The format follows
   chosen chain and position of the draft, optionally with the template's suggested policy.
   Rules can be saved as a template from the chain page; built-ins can be duplicated. Template
   changes are audited (`template.created`, `template.updated`, `template.deleted`).
+
+### Changed
+
+- Invariant 3 now names two exceptions to the rollback timer, both of which only re-establish
+  confirmed state: the start-up restore and hook repair.
+- ADR-0005 is Accepted. Its "ufw installed but disabled" row is removed, and the tool prefix
+  list is host configuration (`RULEWARDEN_EXTRA_TOOL_PREFIXES`).
 
 ### Fixed
 

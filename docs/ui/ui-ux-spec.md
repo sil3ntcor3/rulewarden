@@ -320,8 +320,9 @@ See §5 for the full flow. Screens involved:
 
 - **Banner** (all users): "⚠ Rules changed outside rulewarden 3 min ago. [Review]". Shown for
   drift in rulewarden-owned or unowned chains, and when a tool overwrote one of your edits.
-  Hook repairs show as a toast and an audit entry. Routine tool-owned and native changes
-  appear only on the Drift page and the dashboard.
+  Hook repairs are audited (`hook.repaired`) and listed on the Drift page as "Recent hook
+  repairs", not as a banner. Routine tool-owned and native changes appear only on the Drift
+  page and the dashboard.
 - **Drift page:** grouped by class (rulewarden and unowned, hook, tool overwrote your edit,
   tool-owned, native nft). Each group shows a diff (live vs last confirmed), when it was first
   seen, and the likely cause where it can be inferred ("Docker added DNAT for 172.17.0.5:8080").
@@ -329,30 +330,50 @@ See §5 for the full flow. Screens involved:
   - **Adopt.** Record live as a new version. It needs a comment, and nothing is applied to the
     kernel.
   - **Discard.** Re-apply the last confirmed version through the normal apply flow, with a timer.
+- **Hook repair.** A drift scan puts a moved or missing hook back first by itself (Settings →
+  Drift turns that off). A hook repaired 3 times in 10 minutes is paused, and its item shows
+  "rulewarden repaired this hook 3 times in 10 minutes; something keeps moving it (often Docker
+  restarting containers). Repair is paused for this hook." Operators get **Repair now** for any
+  broken first-position hook: it puts the hook back first once, clears that hook's count and
+  uses no rollback timer. A failed repair adds `# note: repair failed: <reason>` to the item.
+  Below the items, "Recent hook repairs" names the newest repair and links admins to the audit
+  log filtered to `hook.repaired`.
 - "Tool overwrote your edit" items offer **Re-apply my change** (normal apply flow; requires
   the owner to still be unlocked). Routine tool-owned changes are informational.
 
 ### 3.9 Coexistence panel
 
-One card per detected component, each with status, what rulewarden does about it, and *why*:
+*As built (2026-12-10).* `/coexistence` is one card per component, each with its status, what
+rulewarden does about it, and *why*. Admins see the controls; a step-up banner appears when the
+page needs one.
 
+- **iptables:** backend and version, a danger notice if the executor is read-only, and the host
+  setting `RULEWARDEN_FOREIGN_EDITS=allow|deny`. "An apply writes only the chains your draft
+  touched. Other tools' chains are never rewritten unless you unlock their owner."
 - **Docker** (iptables backend), with a 🔒/🔓 status and, for admins, an [Unlock…] / [Lock]
-  button: "Docker owns DOCKER, DOCKER-USER, DOCKER-FORWARD … and some rules in built-in chains
-  (FORWARD, nat PREROUTING/POSTROUTING, raw PREROUTING). They're locked by default because
-  editing them can break container networking, and Docker rebuilds them when containers or the
-  daemon restart, so your edits are temporary. You can unlock them to debug or fix something.
-  For lasting container filtering, add rules to FORWARD in rulewarden; they're hooked through
-  DOCKER-USER, which Docker evaluates first." If Docker uses its nftables backend, the text
-  explains that its rules live in a native nft table instead (not editable in v1).
-- **ufw:** active / installed-but-disabled / absent. When active: "⚠ ufw and rulewarden both
-  manage this firewall. `ufw reload` or `ufw enable` can change rule order. Pick one tool."
-- **firewalld:** same pattern as ufw, with stronger wording: firewalld reloads may reset policy.
-- **Native nftables tables:** a list of tables not created by iptables-nft (for example
-  `inet vpnclient`), each with its base chains, hooks and policies, and a [View rules] (read-only
+  button (step-up): "Docker owns DOCKER, DOCKER-USER, DOCKER-FORWARD … and some rules in
+  built-in chains (FORWARD, nat PREROUTING/POSTROUTING, raw PREROUTING). They're locked by
+  default because editing them can break container networking, and Docker rebuilds them when
+  containers or the daemon restart, so your edits are temporary. You can unlock them to debug
+  or fix something. For lasting container filtering, add rules to FORWARD in rulewarden; they're
+  hooked through DOCKER-USER, which Docker evaluates first." It also shows where the FORWARD
+  hook is, the bridge networks, and a table of published ports (host port, host address,
+  container). On Docker's nftables backend the card says its rules live in a native nft table,
+  are evaluated separately and can't be edited in v1. With no Docker, "not seen".
+- **ufw** and **firewalld:** "not seen", or "active" with who acknowledged it and when. An
+  active tool shows a red banner on every page and **blocks applies until an admin clicks
+  Acknowledge** (step-up, audited); the banner then turns amber and stays as a reminder, and the
+  draft's apply button shows the reason while it is red. ufw counts as active when a `ufw-*` or
+  `ufw6-*` chain exists, firewalld when `inet firewalld` exists or a chain matches its legacy
+  names. The acknowledgement is dropped after the tool has been absent for 3 consecutive drift
+  scans. There is no "installed but disabled" state (it needs `/etc/ufw` in the executor).
+- **Native nftables tables:** each table not created by iptables-nft, with its base chains
+  (hook, type, priority, policy, "⚠ drops traffic") and a [View rules] link (read-only
   `nft list table` output). "⚠ A packet must be accepted by every base chain on its hook. A
   drop here overrides an accept in rulewarden."
-- **Other known tools** (fail2ban, CrowdSec, Kubernetes, libvirt, Tailscale): detected by chain
-  prefix. Admins can extend the prefix list in Settings.
+- **Other tools** (fail2ban, CrowdSec, Kubernetes, libvirt, Tailscale, …): detected by chain
+  prefix, each with its lock state, and a table of the prefixes. The prefix list is not edited
+  in the UI: the host adds to it with `RULEWARDEN_EXTRA_TOOL_PREFIXES` on the executor.
 
 ### 3.9a Import and export (`/transfer`)
 
@@ -440,16 +461,19 @@ Settings are grouped into cards, and each change asks for a confirm and creates 
   Confirmation phrase for risky applies (fixed default; can't be disabled).
 - **Network exposure:** the current listen address (read-only, set by environment) with a ⚠ if
   it is `0.0.0.0`. Trusted reverse-proxy CIDRs (for client IP detection).
-- **Drift:** scan interval (10–600 s). Auto-repair hooks on/off (default on, with help text on
-  the trade-off).
+- **Drift:** scan interval (10–600 s). "Repair rulewarden's hooks automatically" on/off
+  (default on, step-up): "When a scan finds a jump into a rulewarden chain missing or below
+  other rules (for example after Docker restarts), the executor puts it back first, with no
+  rollback timer, and the repair is audited. A hook repaired 3 times in 10 minutes is paused and
+  shown as drift with a Repair now button. Turning this off shows moved hooks as drift only."
 - **Persistence:** status (netfilter-persistent detected? file last written? matches last
   confirmed?), plus a [Re-write persistence file] action.
 - **Protection:** one row per detected tool owner (Docker, ufw, fail2ban, …): 🔒 Locked
   (default) / 🔓 Unlocked toggle. Unlocking requires step-up re-authentication and a dialog
   explaining the consequences (breakage risk, runtime-only, overwritten by the tool), and it is
   audited. When the executor's host setting is `RULEWARDEN_FOREIGN_EDITS=deny`, the toggles are
-  disabled with "Disabled on the host by the executor configuration". Also: extra tool chain
-  prefixes.
+  disabled with "Disabled on the host by the executor configuration". Extra tool chain
+  prefixes are host configuration (`RULEWARDEN_EXTRA_TOOL_PREFIXES`), not a setting here.
 - **Security:** session lifetime, idle timeout, login lockout threshold and duration, require
   2FA for all admins.
 - **Syslog output:** off / host:port / protocol. Optional.

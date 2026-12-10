@@ -24,13 +24,17 @@ timer, so a bad rule can't permanently lock you out.
 - Templates: five built-ins (baseline host, restrict the UI to a subnet, web server, WireGuard
   endpoint, log and drop) and your own, saved from selected rules with typed `{{placeholders}}`.
   Fill in the values, preview the rules and add them to any editable chain of your draft.
-- Versioned change history with one-click revert, plus drift detection.
+- Versioned change history with one-click revert, plus drift detection. Hooks that Docker or
+  another tool pushes down or removes are put back first automatically (audited, with a
+  backoff and a **Repair now** button).
 - Import an `iptables-save` file into a draft (other tools' chains skipped unless unlocked),
   and export the live ruleset, a draft or any version, in full or only the persistable part.
 - Edit **any** iptables chain. Rules owned by Docker, ufw and other tools are locked by
   default. An admin can unlock them per owner, and edits to them come with impact analysis
   (for example "this breaks forwarding to your containers"). Native nftables tables from other
-  software (VPN clients, firewalld) are shown read-only.
+  software (VPN clients, firewalld) are shown read-only. A Coexistence page explains Docker,
+  ufw, firewalld, native tables and other tools, and while ufw or firewalld is active an admin
+  must acknowledge it before changes can be applied.
 - Local users with Argon2id passwords, optional TOTP 2FA, admin, operator and viewer roles,
   and a tamper-evident audit log.
 - User management for admins, with adjustable session and lockout limits and one step-up

@@ -61,6 +61,47 @@ page. Either way the boot file is rewritten from the new confirmed state.
   an admin can rewrite the file in Settings → Persistence)
 - `netfilter-persistent reload` (flushes whole tables, including Docker's)
 
+### 1.5 A hook repair is paused
+
+A drift item reads "rulewarden repaired this hook 3 times in 10 minutes; something keeps moving
+it (often Docker restarting containers). Repair is paused for this hook." The hook is
+rulewarden's jump into an `RW-*` chain. Until it is first in its parent chain, traffic can
+bypass the rules in that chain, so look at it soon.
+
+Facts: rulewarden counts its repairs (and failed repairs) of each hook in memory. Three within
+10 minutes pause automatic repair for that hook only. A web restart clears the count. Nothing
+else changes while it is paused: the hook stays where it is.
+
+To find what keeps moving it:
+
+- Audit log, filter `hook.repaired` (Audit → search `hook.repaired`, or the link on the Drift
+  page): each repair shows the hook, its parent, what was wrong and the time. Repairs that
+  line up with container starts and stops point at Docker.
+- `docker events --filter type=container` on the host, compared with those times.
+- The executor's log shows each repair and each failed one with its reason.
+
+Then fix the cause (for example, a script that restarts containers in a loop), or press
+**Repair now** on the drift item (operator or admin). That clears the hook's count, repairs it
+once and uses no rollback timer. If you'd rather repair by hand, put the hook back with
+`iptables -I <parent> 1 -j <RW chain>` after deleting any extra copy, then adopt or discard the
+drift item. Turning off Settings → Drift → "Repair rulewarden's hooks automatically" shows moved
+hooks as drift only.
+
+### 1.6 ufw or firewalld is active
+
+rulewarden shows a red banner on every page and refuses to apply while ufw or firewalld is
+active and unacknowledged. ufw counts as active when a `ufw-*` or `ufw6-*` chain exists, firewalld
+when the native table `inet firewalld` exists or a chain has its legacy name. An admin
+acknowledges the tool on the Coexistence page (step-up), which is audited as `settings.changed`
+with target `coexistence.ack`. The banner then turns amber and applies work again. Both tools
+rewrite their own chains on reload, enable and disable, so pick one tool for INPUT rules.
+
+The acknowledgement is dropped after the tool has been absent for 3 consecutive drift scans, so
+a reload doesn't lose it but disabling and later re-enabling asks again. That drop is audited
+as `settings.changed` by `drift-scan` (new value `dropped`). Applies are refused with "An admin
+must acknowledge this on the Coexistence page before changes can be applied." The gate is
+web's. The executor doesn't enforce it.
+
 ## 2. Locked out of the UI (accounts)
 
 Use this when an admin cannot sign in (a temporary lockout, a lost authenticator, a forgotten
