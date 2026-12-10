@@ -25,8 +25,9 @@ timer, so a bad rule can't permanently lock you out.
   endpoint, log and drop) and your own, saved from selected rules with typed `{{placeholders}}`.
   Fill in the values, preview the rules and add them to any editable chain of your draft.
 - Versioned change history with one-click revert, plus drift detection. Hooks that Docker or
-  another tool pushes down or removes are put back first automatically (audited, with a
-  backoff and a **Repair now** button).
+  another tool pushes down or copies are put back first automatically (audited, with a
+  backoff and a **Repair now** button). A hook deleted outright, as the emergency unhook does,
+  waits for Repair now.
 - Import an `iptables-save` file into a draft (other tools' chains skipped unless unlocked),
   and export the live ruleset, a draft or any version, in full or only the persistable part.
 - Edit **any** iptables chain. Rules owned by Docker, ufw and other tools are locked by

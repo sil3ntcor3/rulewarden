@@ -151,6 +151,12 @@ request.
   Repaired hooks are audited as `hook.repaired` (actor "drift-scan", details: table, parent,
   hook target, what was wrong: "missing" or "moved below N rules", the rule that had been in
   front if any). A hook the executor declined stays a normal drift item with the executor's note.
+  *Amended after review (2026-12-10, Ruling 10; this changes the approved "missing → repair"
+  behaviour and needs the maintainer's confirmation):* the scan sends only hooks that still have
+  a live copy somewhere (moved, duplicated, or a stray copy in the other FORWARD parent). A hook
+  missing from every chain is not re-inserted automatically, because the runbook's emergency
+  unhook deletes it on purpose; it stays a hook drift item with a note saying so and a
+  **Repair now** button. Repair now and the executor op still re-insert a missing hook.
 - **Backoff.** Per hook: 3 repairs within 10 minutes stop automatic repair of that hook. Its drift
   item then reads "rulewarden repaired this hook 3 times in 10 minutes; something keeps moving
   it (often Docker restarting containers). Repair is paused for this hook." with a **Repair now**

@@ -9,6 +9,9 @@
 - **Revision:** 2026-12-10, when hook repair, the ufw and firewalld banners and the
   redesigned Coexistence page were built. §5 and §6 now describe what was built, and the
   status is Accepted.
+- **Revision:** 2026-12-10, after the final review: automatic repair only moves a hook that
+  still has a live copy; a hook deleted from every chain waits for Repair now (§5), so the
+  runbook's emergency unhook holds.
 
 ## Context
 
@@ -98,6 +101,16 @@ rebuild.
 rulewarden hook down or removes it. Every drift scan (web) asks the executor to repair broken
 hooks, through the `repair-hooks` operation.
 
+- **Automatic repair needs a live copy.** A scan asks only for hooks that still exist live
+  somewhere: moved below other rules, duplicated, or left in the other FORWARD parent (the
+  reboot case). A hook with no live copy at all is not sent: it is most often deleted on
+  purpose, by the runbook's emergency unhook (`iptables -D INPUT -j RW-INPUT`), and putting it
+  back within one scan interval would lock the admin out again. It stays hook drift with the
+  note `# note: <hook>: hook is missing entirely; not re-inserted automatically (it may have
+  been removed on purpose, e.g. the emergency unhook). Use Repair now to put it back.` and a
+  **Repair now** button. The executor op itself still re-inserts a missing hook when asked;
+  only Repair now asks for one.
+
 - **The executor decides.** The request only names hooks. The executor checks each one itself,
   comparing its last confirmed state with its own live snapshot, and repairs a requested hook
   only when that check finds it broken. Every other requested hook gets a note. Only a hook
@@ -122,8 +135,13 @@ hooks, through the `repair-hooks` operation.
   memory, so a web restart clears them.
 - **Audit and logs.** Each repair is audited as `hook.repaired` (actor `drift-scan` for scans,
   the username for Repair now). A failed repair is logged, counts toward the backoff and adds
-  `# note: repair failed: <reason>` to the drift item, but isn't audited as `hook.repaired`.
-  Other executor errors, such as `apply_pending`, are only logged.
+  `# note: repair failed: <reason>` to the drift item; a paused hook keeps that note. A failed
+  repair isn't audited as `hook.repaired` unless the kernel took it: when the payload was
+  committed but the read-back check failed, the executor still reports the moves
+  (`verified: false`) and web audits each as `hook.repaired` with `"verified": false` and the
+  reason. A repair cut short by an executor restart is audited the same way, once, from the
+  executor's recent outcomes. Other executor errors are only logged; after `apply_pending`
+  the scan records no drift (the apply owns the kernel).
 - **Setting.** Settings → Drift, "Repair rulewarden's hooks automatically" (default on, admin,
   step-up). Off, a moved hook is shown as drift only.
 

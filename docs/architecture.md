@@ -123,11 +123,13 @@ everyone else's. The exception is FORWARD on a host where Docker manages iptable
 hook goes at position 1 of `DOCKER-USER`. That is the chain Docker documents for user rules,
 and Docker always jumps to it before its own forwarding rules. Hook placement is checked on
 every drift scan and repaired automatically (with an audit event) if Docker or another tool
-moves it.
+moves or copies it. A hook deleted from every chain is not re-inserted automatically (see the
+off-switch below); **Repair now** on the Drift page puts it back.
 
 **Emergency off-switch.** Because rules in `RW-*` chains hang off one hook per chain, an
 operator at the console can disable them instantly with `iptables -D INPUT -j RW-INPUT`,
-without touching anything else. This is one reason new rules go into `RW-*` chains by default.
+without touching anything else. The off-switch holds: hook repair only moves a hook that still
+has a live copy, so a drift scan never re-inserts a deleted one. This is one reason new rules go into `RW-*` chains by default.
 In-place edits to other chains are rolled back by the timer, but they are not covered by the
 off-switch. The runbook documents both.
 
@@ -289,7 +291,8 @@ with the last confirmed version:
 
 | Drift | Example | Action |
 |---|---|---|
-| Hook missing or moved | Docker restart reinserted its jumps above ours | **Auto-repair** (move the hook back to position 1 through the executor's `repair-hooks` operation), audited as `hook.repaired`. Can be turned off. |
+| Hook moved, duplicated or in the other FORWARD parent | Docker restart reinserted its jumps above ours | **Auto-repair** (move the hook back to position 1 through the executor's `repair-hooks` operation), audited as `hook.repaired`. Can be turned off. |
+| Hook missing from every chain | An admin ran the emergency unhook | Shown as hook drift with a note. Not re-inserted automatically; **Repair now** re-inserts it. |
 | rulewarden-owned or unowned chain changed | Someone ran `iptables -A RW-INPUT ...` or `iptables -I INPUT ...` by hand | Banner shows a diff. An operator can **adopt** it (record it as a new version) or **discard** it (re-apply the last version through the normal apply flow). |
 | Tool-owned change | Docker added a container's DNAT | Info only, collapsed by default |
 | A tool reverted a rulewarden edit | Docker rebuilt `DOCKER` and dropped a rule you edited in v43 | Notice: "Docker overwrote your change from v43", with an option to re-apply it |
@@ -326,7 +329,10 @@ foreign (for example after `netfilter-persistent save`). The UI shows a banner f
 three, and an admin can rewrite the file from the last confirmed state.
 
 **Hook repair** (ADR-0005 §5). After each scan web sends the executor the hooks it found
-broken (`repair-hooks`, refs only). The executor re-checks each one against its own live
+broken that still have a live copy somewhere: moved, duplicated, or a stray copy in the other
+FORWARD parent (`repair-hooks`, refs only). A hook with no live copy at all may have been
+deleted on purpose (the emergency unhook), so the scan leaves it as drift with a note and only
+**Repair now** sends it; the executor op re-inserts it then. The executor re-checks each one against its own live
 snapshot and last confirmed state (`internal/hooks`) and builds a `--noflush` transaction of
 `-D` and `-I <parent> 1` lines for the hook rules alone, with `--test` first, the journal
 before the kernel, and a read-back check after. There is no rollback timer: like the start-up
@@ -335,7 +341,11 @@ stay as they are. A hook confirmed in `DOCKER-USER` falls back to FORWARD while 
 doesn't exist live. Web counts repairs per hook in memory: 3 in 10 minutes pauses that hook
 until an operator presses **Repair now** on its drift item. A repair is audited as
 `hook.repaired` (actor `drift-scan` or the user). A failed repair is logged, counts toward the
-backoff and is noted on the drift item. The executor refuses while an apply is pending.
+backoff and is noted on the drift item; a paused hook keeps the note of its last failure.
+Once the kernel has taken the payload the executor reports the moves even if the read-back
+check fails, and web audits them as `hook.repaired` with `"verified": false` and the reason; a
+repair cut short by an executor restart is audited the same way, once. The executor refuses
+while an apply is pending; a scan that meets that refusal records no drift.
 
 **ufw and firewalld.** Each scan records which of them is active (`internal/owners`). While one
 is active every page shows a banner and web refuses applies until an admin acknowledges it.

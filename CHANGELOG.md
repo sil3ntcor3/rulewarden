@@ -27,10 +27,14 @@ All notable changes to this project are documented here. The format follows
   the normal flow). Tool-owned changes are shown for information only. An apply is refused
   while it would silently absorb unresolved drift.
 - Hook repair: each drift scan asks the executor (`repair-hooks`) to put rulewarden's hooks back
-  first in their parent chains when Docker or another tool moved or removed them. Repairs run
+  first in their parent chains when Docker or another tool moved or copied them. Repairs run
   without a rollback timer, are audited as `hook.repaired`, and a hook repaired (or failing to
   repair) 3 times in 10 minutes is paused until an operator presses Repair now. A hook confirmed in `DOCKER-USER`
   falls back to FORWARD while `DOCKER-USER` doesn't exist. Settings → Drift can turn it off.
+- A hook deleted from every chain (the runbook's emergency unhook) is not re-inserted by drift
+  scans: it stays hook drift with a note and a Repair now button. Repairs the kernel took but
+  that could not be verified, and repairs cut short by an executor restart, are audited as
+  `hook.repaired` with `"verified": false` and the reason.
 - ufw and firewalld banners on every page, and an apply gate: while one is active, an admin
   must acknowledge it on the Coexistence page (step-up, audited) before changes can be applied.
   The acknowledgement is dropped after 3 consecutive scans without the tool.
@@ -38,7 +42,6 @@ All notable changes to this project are documented here. The format follows
   ports, ufw, firewalld, native nftables tables, other tools and their prefixes).
 - A weekly and on-demand CI check that a real Docker Engine 29.10.1 keeps `DOCKER-USER` and
   rulewarden's hook across a daemon restart (ADR-0004: pending first run).
-
 - The draft page warns when the draft still holds the changes of the user's last apply,
   which was rolled back.
 - Persistence across reboots (ADR-0004): after each confirm or drift adopt, the executor

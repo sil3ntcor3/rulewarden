@@ -24,6 +24,11 @@ sudo iptables -S INPUT | head -3            # check the policy
 sudo iptables -P INPUT ACCEPT               # only if rulewarden had set a DROP policy
 ```
 
+The unhook holds: drift scans put back a hook that was moved or copied, but never one that is
+gone from every chain. The Drift page lists the deleted hook with a note and a **Repair now**
+button. Pressing Repair now (or adopting or discarding that drift) is what brings it back, so
+leave it until the rules in the `RW-*` chain are fixed.
+
 ### 1.2 Roll back a pending apply from the CLI
 
 ```bash
@@ -44,7 +49,8 @@ A **confirmed** state comes back in two ways:
 - **When the executor starts**, but only if rulewarden's `RW-*` chains are **entirely
   missing** (for example after a reboot without the boot file). Any other difference is
   shown as drift and never re-applied automatically. The unhook in 1.1 leaves the chains in
-  place, so it survives an executor restart. If you flushed everything instead, stop the
+  place, so it survives an executor restart and drift scans (they don't re-insert a hook that
+  is gone from every chain). If you flushed everything instead, stop the
   executor before it can restore:
 
   ```bash
@@ -82,7 +88,10 @@ To find what keeps moving it:
 
 Then fix the cause (for example, a script that restarts containers in a loop), or press
 **Repair now** on the drift item (operator or admin). That clears the hook's count, repairs it
-once and uses no rollback timer. If you'd rather repair by hand, put the hook back with
+once and uses no rollback timer. While the hook is paused, its drift item keeps the note of the
+last failed repair, if the last one failed. A repair the kernel took but rulewarden could not
+check afterwards (or one cut short by an executor restart) is still audited as
+`hook.repaired`, with `"verified": false` and the reason. If you'd rather repair by hand, put the hook back with
 `iptables -I <parent> 1 -j <RW chain>` after deleting any extra copy, then adopt or discard the
 drift item. Turning off Settings → Drift → "Repair rulewarden's hooks automatically" shows moved
 hooks as drift only.

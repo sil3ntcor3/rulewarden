@@ -330,12 +330,16 @@ See §5 for the full flow. Screens involved:
   - **Adopt.** Record live as a new version. It needs a comment, and nothing is applied to the
     kernel.
   - **Discard.** Re-apply the last confirmed version through the normal apply flow, with a timer.
-- **Hook repair.** A drift scan puts a moved or missing hook back first by itself (Settings →
-  Drift turns that off). A hook repaired 3 times in 10 minutes is paused, and its item shows
+- **Hook repair.** A drift scan puts a moved or duplicated hook (or one left in the other
+  FORWARD parent) back first by itself (Settings → Drift turns that off). A hook gone from every
+  chain is not re-inserted by the scan, since it may be the emergency unhook: its item adds
+  `# note: <hook>: hook is missing entirely; not re-inserted automatically (it may have been
+  removed on purpose, e.g. the emergency unhook). Use Repair now to put it back.` A hook repaired 3 times in 10 minutes is paused, and its item shows
   "rulewarden repaired this hook 3 times in 10 minutes; something keeps moving it (often Docker
   restarting containers). Repair is paused for this hook." Operators get **Repair now** for any
   broken first-position hook: it puts the hook back first once, clears that hook's count and
-  uses no rollback timer. A failed repair adds `# note: repair failed: <reason>` to the item.
+  uses no rollback timer. A failed repair adds `# note: repair failed: <reason>` to the item,
+  and a paused hook keeps that note while it is paused.
   Below the items, "Recent hook repairs" names the newest repair and links admins to the audit
   log filtered to `hook.repaired`.
 - "Tool overwrote your edit" items offer **Re-apply my change** (normal apply flow; requires
@@ -462,10 +466,12 @@ Settings are grouped into cards, and each change asks for a confirm and creates 
 - **Network exposure:** the current listen address (read-only, set by environment) with a ⚠ if
   it is `0.0.0.0`. Trusted reverse-proxy CIDRs (for client IP detection).
 - **Drift:** scan interval (10–600 s). "Repair rulewarden's hooks automatically" on/off
-  (default on, step-up): "When a scan finds a jump into a rulewarden chain missing or below
-  other rules (for example after Docker restarts), the executor puts it back first, with no
-  rollback timer, and the repair is audited. A hook repaired 3 times in 10 minutes is paused and
-  shown as drift with a Repair now button. Turning this off shows moved hooks as drift only."
+  (default on, step-up): "When a scan finds a jump into a rulewarden chain below other rules or
+  copied elsewhere (for example after Docker restarts), the executor puts it back first, with no
+  rollback timer, and the repair is audited. A jump deleted from every chain is not put back
+  automatically (it may be the emergency unhook): it shows as drift with a Repair now button. A
+  hook repaired 3 times in 10 minutes is paused and shown as drift with a Repair now button.
+  Turning this off shows moved hooks as drift only."
 - **Persistence:** status (netfilter-persistent detected? file last written? matches last
   confirmed?), plus a [Re-write persistence file] action.
 - **Protection:** one row per detected tool owner (Docker, ufw, fail2ban, …): 🔒 Locked
@@ -812,8 +818,9 @@ rules, and Docker leaves them alone.
 New rules go into rulewarden's own chains (named RW-…) by default. One rule at the top of each
 built-in chain, such as `-j RW-INPUT`, sends packets through them first. Because no other tool
 rebuilds these chains, your rules stay where you put them. It also gives you an emergency
-off-switch: `iptables -D INPUT -j RW-INPUT` disables all of rulewarden's INPUT rules at once.
-You can still edit any other chain directly.
+off-switch: `iptables -D INPUT -j RW-INPUT` disables all of rulewarden's INPUT rules at once,
+and the drift scan leaves it that way (it only moves hooks back, it doesn't re-insert a deleted
+one; Repair now on the Drift page does). You can still edit any other chain directly.
 
 **What is conntrack ESTABLISHED,RELATED?** (`ctstate`)
 The kernel tracks connections. ESTABLISHED matches packets belonging to a connection that has
