@@ -3,6 +3,7 @@ package rules
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -91,19 +92,35 @@ func (d *restoreDoc) phase2() string {
 // checkPayload is the last line of defence: every line must be free of control
 // characters and must be a table header, chain declaration, -F/-A/-X line or COMMIT.
 func checkPayload(s string) error {
+	if s == "" {
+		return nil
+	}
+	return checkLines(s, "*", ":", "-A ", "-F ", "-X ")
+}
+
+// checkRepairPayload is checkPayload for a hook repair: only table headers, -D and -I
+// lines and COMMIT, so no chain is declared, flushed, replaced or deleted.
+func checkRepairPayload(s string) error {
+	if s == "" {
+		return errors.New("repair payload is empty")
+	}
+	return checkLines(s, "*", "-D ", "-I ")
+}
+
+// checkLines checks that every line of s is free of control characters and is COMMIT or
+// starts with one of prefixes.
+func checkLines(s string, prefixes ...string) error {
 	for _, l := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
-		if l == "" && s == "" {
-			return nil
-		}
 		for i := 0; i < len(l); i++ {
 			if isUnsafeByte(l[i]) {
 				return errors.New("payload line contains a control character")
 			}
 		}
-		switch {
-		case l == "COMMIT", strings.HasPrefix(l, "*"), strings.HasPrefix(l, ":"),
-			strings.HasPrefix(l, "-A "), strings.HasPrefix(l, "-F "), strings.HasPrefix(l, "-X "):
-		default:
+		ok := l == "COMMIT"
+		for _, p := range prefixes {
+			ok = ok || strings.HasPrefix(l, p)
+		}
+		if !ok {
 			return fmt.Errorf("unexpected payload line %q", truncate(l, 40))
 		}
 	}
@@ -244,6 +261,80 @@ func checkRollbackChain(table string, c *Chain) error {
 	for i, r := range c.Rules {
 		if iss := validateRule(table, c.Name, r, false); len(iss) > 0 {
 			return fmt.Errorf("rule %d: %s", i+1, iss[0])
+		}
+	}
+	return nil
+}
+
+// HookMove puts one rulewarden hook back at the top of its parent: every listed live copy
+// is deleted (one -D per entry of DeleteFrom, so a chain named twice loses two copies) and
+// the hook is inserted at position 1 of InsertInto.
+type HookMove struct {
+	Table      string
+	DeleteFrom []string
+	InsertInto string
+	Rule       *Rule
+}
+
+// BuildHookRepair renders the iptables-restore --noflush payload for moves: one
+// "*table ... COMMIT" section per table (in LiveTables order) holding every -D line, then
+// one "-I CHAIN 1 spec" line per move. No chain is declared, flushed or deleted, so rules
+// another tool adds to the same chains meanwhile are left alone; if a copy to delete is
+// gone, -D fails and the whole transaction with it.
+//
+// Every rule must be a hook (its target an RW-* chain) and pass the line-safety and
+// placement checks for the chain it goes into; the chains must not be RW-* chains.
+func BuildHookRepair(moves []HookMove) (string, error) {
+	if len(moves) == 0 {
+		return "", errors.New("no hooks to repair")
+	}
+	deletes, inserts := map[string][]string{}, map[string][]string{}
+	for i, m := range moves {
+		if err := checkHookMove(m); err != nil {
+			return "", fmt.Errorf("hook move %d: %w", i+1, err)
+		}
+		spec := RenderRule(m.Rule)
+		for _, c := range m.DeleteFrom {
+			deletes[m.Table] = append(deletes[m.Table], "-D "+renderArg(c)+" "+spec)
+		}
+		inserts[m.Table] = append(inserts[m.Table], "-I "+renderArg(m.InsertInto)+" 1 "+spec)
+	}
+	var b strings.Builder
+	for _, tn := range LiveTables {
+		if len(inserts[tn]) == 0 {
+			continue
+		}
+		b.WriteString("*" + tn + "\n")
+		for _, l := range append(deletes[tn], inserts[tn]...) {
+			b.WriteString(l + "\n")
+		}
+		b.WriteString("COMMIT\n")
+	}
+	s := b.String()
+	if err := checkRepairPayload(s); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+func checkHookMove(m HookMove) error {
+	if !slices.Contains(LiveTables, m.Table) {
+		return fmt.Errorf("unknown table %q", truncate(m.Table, 40))
+	}
+	if m.Rule == nil || m.Rule.Target == nil || !strings.HasPrefix(m.Rule.Target.Name, ManagedPrefix) {
+		return errors.New("rule is not a jump into a rulewarden chain")
+	}
+	for _, c := range append([]string{m.InsertInto}, m.DeleteFrom...) {
+		if strings.HasPrefix(c, ManagedPrefix) {
+			return fmt.Errorf("%s: a hook lives outside rulewarden chains", c)
+		}
+		if !IsBuiltin(m.Table, c) {
+			if p := chainNameProblem(c); p != "" {
+				return fmt.Errorf("%q: %s", truncate(c, 40), p)
+			}
+		}
+		if iss := validateRule(m.Table, c, m.Rule, false); len(iss) > 0 {
+			return fmt.Errorf("%s/%s: %s", m.Table, c, iss[0])
 		}
 	}
 	return nil

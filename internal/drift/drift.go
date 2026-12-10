@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/sil3ntcor3/rulewarden/internal/diff"
+	"github.com/sil3ntcor3/rulewarden/internal/hooks"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 )
 
@@ -103,7 +104,12 @@ func Actionable(items []Item) []Item {
 }
 
 // Compare returns the drift from confirmed to live, ordered by table, chain and class.
+//
+// While DOCKER-USER does not exist live, the FORWARD hook first in FORWARD matches a
+// confirmed hook first in DOCKER-USER (the boot fallback, hooks.Expected), so that state is
+// not drift.
 func Compare(confirmed, live *rules.Ruleset) []Item {
+	confirmed = hooks.Expected(confirmed, live)
 	var out []Item
 	for _, k := range chainKeys(confirmed, live) {
 		c, l := lookup(confirmed, k), lookup(live, k)
