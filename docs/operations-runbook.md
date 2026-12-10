@@ -26,8 +26,10 @@ sudo iptables -P INPUT ACCEPT               # only if rulewarden had set a DROP 
 
 The unhook holds: drift scans put back a hook that was moved or copied, but never one that is
 gone from every chain. The Drift page lists the deleted hook with a note and a **Repair now**
-button. Pressing Repair now (or adopting or discarding that drift) is what brings it back, so
-leave it until the rules in the `RW-*` chain are fixed.
+button. Pressing Repair now, or discarding that drift, brings it back, so leave it until the
+rules in the `RW-*` chain are fixed. Don't adopt that drift unless you mean to keep the hook
+off: adopting records the unhooked state as confirmed and rewrites the boot file, so the `RW-*`
+rules stay bypassed after a restart too.
 
 ### 1.2 Roll back a pending apply from the CLI
 

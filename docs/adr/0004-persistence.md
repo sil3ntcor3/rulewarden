@@ -127,5 +127,6 @@ where Docker does remove the hook.
   recovers Docker's rules.
 - **To verify:** that Docker 29 preserves an existing `DOCKER-USER` chain and our hook inside
   it across daemon restarts. It can't be tested on a shared host, so the weekly CI job above
-  does it on a throwaway runner (pending first run). If Docker does flush it, the FORWARD hook
-  falls back to FORWARD position 1 and automatic repair moves it back.
+  does it on a throwaway runner (pending first run). If Docker does flush it, the hook is gone
+  from every chain, so the drift scan lists it with **Repair now** rather than re-inserting it
+  (ADR-0005 §5); while `DOCKER-USER` is absent, the repair puts it at FORWARD position 1.

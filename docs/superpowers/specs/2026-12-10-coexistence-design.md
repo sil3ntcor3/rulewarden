@@ -9,7 +9,8 @@ time and explain itself:
 - **Hooks stay first without a person watching.** Docker re-inserts its own jumps when the
   daemon or a container restarts. When that pushes rulewarden's jump down (or removes it),
   traffic can bypass every RW rule until someone notices. ADR-0005 §5 decided this is repaired
-  automatically.
+  automatically. A hook that was deleted from every chain is the exception: it may be the
+  runbook's emergency unhook, so it waits for an operator's **Repair now** (§2).
 - **Conflicts are visible before they bite.** An active ufw or firewalld rewrites rules behind
   rulewarden's back; Docker on its nftables backend moves rules out of iptables; native nft
   tables drop traffic that iptables accepts. The UI says so where the operator will see it.
@@ -152,8 +153,9 @@ request.
   hook target, what was wrong: "missing" or "moved below N rules", the rule that had been in
   front if any). A hook the executor declined stays a normal drift item with the executor's note.
   *Amended after review (2026-12-10, Ruling 10; this changes the approved "missing → repair"
-  behaviour and needs the maintainer's confirmation):* the scan sends only hooks that still have
-  a live copy somewhere (moved, duplicated, or a stray copy in the other FORWARD parent). A hook
+  behaviour and was confirmed by the maintainer the same day):* the scan sends only hooks that
+  still have a live copy somewhere (moved, duplicated, or a stray copy in the other FORWARD
+  parent). A hook
   missing from every chain is not re-inserted automatically, because the runbook's emergency
   unhook deletes it on purpose; it stays a hook drift item with a note saying so and a
   **Repair now** button. Repair now and the executor op still re-insert a missing hook.
@@ -182,9 +184,11 @@ it at position 1 of `DOCKER-USER`, start a container with a published port, then
 `DOCKER-USER` still exists, whether our hook is still in it, and its position, and then runs the
 executor's repair path against real Docker chains and asserts the hook ends at position 1.
 
-If Docker 29 drops our hook or `DOCKER-USER`, repair (as designed) puts the hook back on the
-next scan; if `DOCKER-USER` itself is gone after restart, the fallback from ADR-0004 applies
-(hook goes to FORWARD position 1). The finding is recorded in ADR-0004 either way.
+If Docker 29 only moves our hook down, repair puts it back first on the next scan. If it
+deletes the hook (or `DOCKER-USER` with the hook in it), the hook is gone from every chain, so
+the scan lists it with **Repair now** instead of re-inserting it (§2); while `DOCKER-USER` is
+absent, Repair now puts the hook at FORWARD position 1 (the fallback from ADR-0004). The
+finding is recorded in ADR-0004 either way.
 
 ### 4. ufw and firewalld
 
