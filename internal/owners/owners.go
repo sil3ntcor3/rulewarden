@@ -252,3 +252,60 @@ func optArg(r *rules.Rule, name string) string {
 
 // IsDockerBridge reports whether iface looks like a Docker bridge interface.
 func IsDockerBridge(iface string) bool { return dockerBridge.MatchString(iface) }
+
+// firewalldFixedChain is the narrow test for an active firewalld iptables backend. The
+// classifier's broader firewalldChain pattern also matches user chains such as IN_SSH, which
+// must not raise a conflict.
+var firewalldFixedChain = regexp.MustCompile(`^(INPUT|FORWARD|OUTPUT|PREROUTING|POSTROUTING)_(direct|ZONES|ZONES_SOURCE)$`)
+
+// Conflicts returns the sorted subset of {"firewalld", "ufw"} that is actively managing this
+// host: ufw when any ufw-* or ufw6-* chain exists, firewalld when the native table
+// "inet firewalld" exists or a firewalld fixed-name chain exists in any table.
+func Conflicts(rs *rules.Ruleset, native []NativeTable) []string {
+	var firewalld, ufw bool
+	for _, n := range native {
+		if n.Family == "inet" && n.Name == "firewalld" {
+			firewalld = true
+		}
+	}
+	if rs != nil {
+		for _, t := range rs.Tables {
+			for _, ch := range t.Chains {
+				switch {
+				case strings.HasPrefix(ch.Name, "ufw-") || strings.HasPrefix(ch.Name, "ufw6-"):
+					ufw = true
+				case firewalldFixedChain.MatchString(ch.Name):
+					firewalld = true
+				}
+			}
+		}
+	}
+	var out []string
+	if firewalld {
+		out = append(out, "firewalld")
+	}
+	if ufw {
+		out = append(out, "ufw")
+	}
+	return out
+}
+
+// DockerBackend reports which backend Docker uses: "iptables" when any DOCKER* chain exists,
+// "nftables" when a native table is owned by docker, else "" (no Docker seen).
+func DockerBackend(rs *rules.Ruleset, native []NativeTable) string {
+	if rs != nil {
+		for _, t := range rs.Tables {
+			for _, ch := range t.Chains {
+				if strings.HasPrefix(ch.Name, "DOCKER") {
+					return "iptables"
+				}
+			}
+		}
+	}
+	for _, n := range native {
+		if n.Owner == "docker" {
+			return "nftables"
+		}
+	}
+	return ""
+}
