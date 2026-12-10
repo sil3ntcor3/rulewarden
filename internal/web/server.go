@@ -38,6 +38,7 @@ type Executor interface {
 	Rollback(ctx context.Context, applyID, actor, reason string) (*executor.Outcome, error)
 	Persist(ctx context.Context, actor, expectHash string) (*executor.Outcome, error)
 	RewriteBootFile(ctx context.Context, actor string) (*executor.Outcome, error)
+	RepairHooks(ctx context.Context, actor string, hooks []string) (*executor.Outcome, error)
 }
 
 // Deps are the services the web server needs.
@@ -64,6 +65,11 @@ type Server struct {
 
 	fwd      *forwarder // syslog sender; nil without a store
 	syslogMu sync.Mutex // serialises syslog setting changes
+
+	backoff *repairBackoff // automatic hook repairs per hook (in memory)
+
+	conflicts conflictCache // active ufw/firewalld for the banners (refreshed by every live read)
+	ackMu     sync.Mutex    // serialises changes to the coexistence.ack setting
 }
 
 // New parses the templates and returns the server.
@@ -71,7 +77,7 @@ func New(d Deps) (*Server, error) {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	s := &Server{Deps: d, pages: map[string]*template.Template{}}
+	s := &Server{Deps: d, pages: map[string]*template.Template{}, backoff: &repairBackoff{now: time.Now}}
 	layout, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html")
 	if err != nil {
 		return nil, err
@@ -212,6 +218,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /transfer/export", s.minRole(v, s.transferExport))
 	mux.HandleFunc("POST /transfer/import", s.minRole(o, s.transferImport))
 	mux.HandleFunc("GET /coexistence", s.minRole(v, s.coexistence))
+	mux.HandleFunc("POST /coexistence/ack", s.minRole(a, s.coexAckSet))
 	mux.HandleFunc("GET /wizards", s.minRole(o, s.wizardsIndex))
 	mux.HandleFunc("GET /wizards/{name}", s.minRole(o, s.wizardForm))
 	mux.HandleFunc("POST /wizards/{name}", s.minRole(o, s.wizardForm))
@@ -226,6 +233,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /drift", s.minRole(v, s.driftView))
 	mux.HandleFunc("POST /drift/adopt", s.minRole(o, s.driftAdopt))
 	mux.HandleFunc("POST /drift/discard", s.minRole(o, s.driftDiscard))
+	mux.HandleFunc("POST /drift/hooks/repair", s.minRole(o, s.hookRepairNow))
 
 	mux.HandleFunc("GET /audit", s.minRole(a, s.auditList))
 	mux.HandleFunc("GET /audit/export", s.minRole(a, s.auditExport))
@@ -235,6 +243,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/settings", s.minRole(a, s.settingsView))
 	mux.HandleFunc("POST /admin/settings/protection", s.minRole(a, s.protectionSet))
 	mux.HandleFunc("POST /admin/settings/drift", s.minRole(a, s.driftSettingSet))
+	mux.HandleFunc("POST /admin/settings/hook-repair", s.minRole(a, s.hookRepairSet))
 	mux.HandleFunc("POST /admin/settings/security", s.minRole(a, s.securitySet))
 	mux.HandleFunc("POST /admin/settings/syslog", s.minRole(a, s.syslogSet))
 	mux.HandleFunc("POST /admin/settings/syslog/test", s.minRole(a, s.syslogTest))
@@ -342,19 +351,22 @@ func (s *Server) auditEvent(ctx context.Context, ev audit.Event) {
 
 // pageData is passed to every template.
 type pageData struct {
-	Title    string
-	Nav      string
-	S        *sessionCtx
-	Cfg      Config
-	Exec     *executor.Status
-	ExecErr  string
-	Pending  *pendingView
-	Drift    *driftBanner
-	Persist  *persistNotice
-	Flash    string
-	FlashErr string
-	ReqID    string
-	Data     any
+	Title   string
+	Nav     string
+	S       *sessionCtx
+	Cfg     Config
+	Exec    *executor.Status
+	ExecErr string
+	Pending *pendingView
+	Drift   *driftBanner
+	Persist *persistNotice
+	// Conflicts are the ufw/firewalld banners (from the cache, so pages that don't read live
+	// state show them too).
+	Conflicts []conflictBanner
+	Flash     string
+	FlashErr  string
+	ReqID     string
+	Data      any
 }
 
 // Authed reports a fully authenticated session (chrome and navigation are shown).
@@ -391,6 +403,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, page
 			pd.Persist = persistNoticeFor(st)
 		}
 		pd.Drift = s.openDriftBanner(r.Context())
+		pd.Conflicts = s.conflictBanners(r.Context(), s.conflicts.get())
 	}
 	var buf strings.Builder
 	if err := t.ExecuteTemplate(&buf, "layout.html", pd); err != nil {

@@ -24,6 +24,13 @@ sudo iptables -S INPUT | head -3            # check the policy
 sudo iptables -P INPUT ACCEPT               # only if rulewarden had set a DROP policy
 ```
 
+The unhook holds: drift scans put back a hook that was moved or copied, but never one that is
+gone from every chain. The Drift page lists the deleted hook with a note and a **Repair now**
+button. Pressing Repair now, or discarding that drift, brings it back, so leave it until the
+rules in the `RW-*` chain are fixed. Don't adopt that drift unless you mean to keep the hook
+off: adopting records the unhooked state as confirmed and rewrites the boot file, so the `RW-*`
+rules stay bypassed after a restart too.
+
 ### 1.2 Roll back a pending apply from the CLI
 
 ```bash
@@ -44,7 +51,8 @@ A **confirmed** state comes back in two ways:
 - **When the executor starts**, but only if rulewarden's `RW-*` chains are **entirely
   missing** (for example after a reboot without the boot file). Any other difference is
   shown as drift and never re-applied automatically. The unhook in 1.1 leaves the chains in
-  place, so it survives an executor restart. If you flushed everything instead, stop the
+  place, so it survives an executor restart and drift scans (they don't re-insert a hook that
+  is gone from every chain). If you flushed everything instead, stop the
   executor before it can restore:
 
   ```bash
@@ -60,6 +68,50 @@ page. Either way the boot file is rewritten from the new confirmed state.
 - `netfilter-persistent save` (writes Docker's rules into the boot file; the UI flags it and
   an admin can rewrite the file in Settings → Persistence)
 - `netfilter-persistent reload` (flushes whole tables, including Docker's)
+
+### 1.5 A hook repair is paused
+
+A drift item reads "rulewarden repaired this hook 3 times in 10 minutes; something keeps moving
+it (often Docker restarting containers). Repair is paused for this hook." The hook is
+rulewarden's jump into an `RW-*` chain. Until it is first in its parent chain, traffic can
+bypass the rules in that chain, so look at it soon.
+
+Facts: rulewarden counts its repairs (and failed repairs) of each hook in memory. Three within
+10 minutes pause automatic repair for that hook only. A web restart clears the count. Nothing
+else changes while it is paused: the hook stays where it is.
+
+To find what keeps moving it:
+
+- Audit log, filter `hook.repaired` (Audit → search `hook.repaired`, or the link on the Drift
+  page): each repair shows the hook, its parent, what was wrong and the time. Repairs that
+  line up with container starts and stops point at Docker.
+- `docker events --filter type=container` on the host, compared with those times.
+- The executor's log shows each repair and each failed one with its reason.
+
+Then fix the cause (for example, a script that restarts containers in a loop), or press
+**Repair now** on the drift item (operator or admin). That clears the hook's count, repairs it
+once and uses no rollback timer. While the hook is paused, its drift item keeps the note of the
+last failed repair, if the last one failed. A repair the kernel took but rulewarden could not
+check afterwards (or one cut short by an executor restart) is still audited as
+`hook.repaired`, with `"verified": false` and the reason. If you'd rather repair by hand, put the hook back with
+`iptables -I <parent> 1 -j <RW chain>` after deleting any extra copy, then adopt or discard the
+drift item. Turning off Settings → Drift → "Repair rulewarden's hooks automatically" shows moved
+hooks as drift only.
+
+### 1.6 ufw or firewalld is active
+
+rulewarden shows a red banner on every page and refuses to apply while ufw or firewalld is
+active and unacknowledged. ufw counts as active when a `ufw-*` or `ufw6-*` chain exists, firewalld
+when the native table `inet firewalld` exists or a chain has its legacy name. An admin
+acknowledges the tool on the Coexistence page (step-up), which is audited as `settings.changed`
+with target `coexistence.ack`. The banner then turns amber and applies work again. Both tools
+rewrite their own chains on reload, enable and disable, so pick one tool for INPUT rules.
+
+The acknowledgement is dropped after the tool has been absent for 3 consecutive drift scans, so
+a reload doesn't lose it but disabling and later re-enabling asks again. That drop is audited
+as `settings.changed` by `drift-scan` (new value `dropped`). Applies are refused with "An admin
+must acknowledge this on the Coexistence page before changes can be applied." The gate is
+web's. The executor doesn't enforce it.
 
 ## 2. Locked out of the UI (accounts)
 

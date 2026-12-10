@@ -2,6 +2,7 @@ package owners
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
@@ -157,5 +158,150 @@ func TestIsDockerBridge(t *testing.T) {
 		if IsDockerBridge(in) != want {
 			t.Errorf("IsDockerBridge(%q) != %v", in, want)
 		}
+	}
+}
+
+func TestConflictsUfw(t *testing.T) {
+	rs := mustParse(t, "*filter\n:INPUT ACCEPT [0:0]\n:ufw-before-input - [0:0]\n:ufw6-x - [0:0]\nCOMMIT\n")
+	if got := Conflicts(rs, nil); len(got) != 1 || got[0] != "ufw" {
+		t.Fatalf("got %v, want [ufw]", got)
+	}
+}
+
+func TestConflictsFirewalldNativeTable(t *testing.T) {
+	rs := mustParse(t, "*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n")
+	got := Conflicts(rs, []NativeTable{{Family: "inet", Name: "firewalld", Owner: "firewalld"}})
+	if len(got) != 1 || got[0] != "firewalld" {
+		t.Fatalf("got %v, want [firewalld]", got)
+	}
+	// Same name in another family is not firewalld's table.
+	if got := Conflicts(rs, []NativeTable{{Family: "ip", Name: "firewalld"}}); len(got) != 0 {
+		t.Fatalf("got %v, want none", got)
+	}
+}
+
+func TestConflictsFirewalldFixedChains(t *testing.T) {
+	rs := mustParse(t, "*filter\n:INPUT ACCEPT [0:0]\n:INPUT_direct - [0:0]\nCOMMIT\n")
+	if got := Conflicts(rs, nil); len(got) != 1 || got[0] != "firewalld" {
+		t.Fatalf("got %v, want [firewalld]", got)
+	}
+	// Chains in a non-filter table count too.
+	rs = mustParse(t, "*nat\n:PREROUTING ACCEPT [0:0]\n:PREROUTING_ZONES - [0:0]\nCOMMIT\n")
+	if got := Conflicts(rs, nil); len(got) != 1 || got[0] != "firewalld" {
+		t.Fatalf("nat: got %v, want [firewalld]", got)
+	}
+}
+
+func TestConflictsIgnoresUserChains(t *testing.T) {
+	rs := mustParse(t, "*filter\n:INPUT ACCEPT [0:0]\n:IN_SSH - [0:0]\n:FWD_lab - [0:0]\nCOMMIT\n")
+	if got := Conflicts(rs, nil); len(got) != 0 {
+		t.Fatalf("got %v, want none", got)
+	}
+}
+
+func TestConflictsBoth(t *testing.T) {
+	rs := mustParse(t, "*filter\n:INPUT ACCEPT [0:0]\n:ufw-x - [0:0]\n:FORWARD_ZONES - [0:0]\nCOMMIT\n")
+	got := Conflicts(rs, nil)
+	if len(got) != 2 || got[0] != "firewalld" || got[1] != "ufw" {
+		t.Fatalf("got %v, want [firewalld ufw]", got)
+	}
+}
+
+func TestDockerBackend(t *testing.T) {
+	ipt := mustParse(t, "*filter\n:INPUT ACCEPT [0:0]\n:DOCKER-USER - [0:0]\nCOMMIT\n")
+	none := mustParse(t, "*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n")
+	nftDocker := []NativeTable{{Family: "ip", Name: "docker", Owner: "docker"}}
+	if got := DockerBackend(ipt, nil); got != "iptables" {
+		t.Errorf("iptables case: %q", got)
+	}
+	if got := DockerBackend(none, nftDocker); got != "nftables" {
+		t.Errorf("nftables case: %q", got)
+	}
+	if got := DockerBackend(none, []NativeTable{{Family: "inet", Name: "vpnclient", Owner: "vpnclient"}}); got != "" {
+		t.Errorf("none case: %q", got)
+	}
+}
+
+func TestParseNftBaseChains(t *testing.T) {
+	text := `table inet vpnclient {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iifname "lo" accept
+		ip saddr 192.0.2.0/24 tcp dport 22 accept
+	}
+	chain helper {
+	}
+}
+`
+	got := ParseNftBaseChains(text)
+	want := BaseChain{Name: "input", Type: "filter", Hook: "input", Priority: "filter", Policy: "drop"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("got %+v, want [%+v]", got, want)
+	}
+	if !got[0].Drops() {
+		t.Error("Drops() = false, want true")
+	}
+}
+
+func TestParseNftBaseChainsVariants(t *testing.T) {
+	text := `table inet t1 {
+	chain pre {
+		type filter hook prerouting priority -150; policy accept;
+	}
+	chain nopol {
+		type filter hook input priority 0;
+	}
+	chain fwd {
+		type filter hook forward priority filter; policy drop;
+	}
+	chain out {
+		type filter hook output priority filter; policy drop;
+		ip daddr 198.51.100.0/24 drop
+	}
+	chain regular {
+		jump other
+	}
+	garbage line
+}
+`
+	got := ParseNftBaseChains(text)
+	if len(got) != 4 {
+		t.Fatalf("got %d chains: %+v", len(got), got)
+	}
+	by := map[string]BaseChain{}
+	for _, b := range got {
+		by[b.Name] = b
+	}
+	if b := by["pre"]; b.Priority != "-150" || b.Hook != "prerouting" || b.Drops() {
+		t.Errorf("pre: %+v", b)
+	}
+	if b := by["nopol"]; b.Policy != "" || b.Drops() {
+		t.Errorf("nopol: %+v", b)
+	}
+	if b := by["fwd"]; !b.Drops() {
+		t.Errorf("fwd: %+v", b)
+	}
+	if b := by["out"]; b.Drops() || b.Policy != "drop" {
+		t.Errorf("out: %+v", b)
+	}
+	if ParseNftBaseChains("") != nil {
+		t.Error("empty input should give nil")
+	}
+}
+
+// A long line (a big set, say) must not hide the base chains after it.
+func TestParseNftBaseChainsLongLine(t *testing.T) {
+	elems := strings.Repeat("192.0.2.1, ", 20000) // ~220 KB on one line
+	text := "table inet vpnclient {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t}\n" +
+		"\tset blocked {\n\t\ttype ipv4_addr\n\t\telements = { " + elems + "192.0.2.2 }\n\t}\n" +
+		"\tchain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n\t}\n}\n"
+	got := ParseNftBaseChains(text)
+	if len(got) != 2 || got[0].Name != "input" || got[1].Name != "forward" {
+		t.Fatalf("got %+v, want input and forward", got)
+	}
+	// A line past the scanner's limit stops the parse; what came before is kept.
+	huge := strings.Replace(text, elems, strings.Repeat("192.0.2.1, ", 500000), 1) // ~5.5 MB
+	if got := ParseNftBaseChains(huge); len(got) != 1 || got[0].Name != "input" {
+		t.Fatalf("got %+v, want input only", got)
 	}
 }

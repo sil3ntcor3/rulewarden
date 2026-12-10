@@ -1,27 +1,93 @@
 {{define "content"}}
 {{with .Data}}
 <h1>Coexistence</h1>
+<p>rulewarden shares this host's firewall with other software. Each card says what a component does to the firewall and how rulewarden copes with it.</p>
+{{if .NeedsStepUp}}{{template "stepup" .StepUp}}{{end}}
 <div class="cards">
+
 <section class="card"><h2>iptables</h2>
   <p>Backend {{.Backend}} · {{.Version}}</p>
   {{with .ReadOnly}}<p class="notice danger">Read-only: {{.}}</p>{{end}}
   <p>Host setting for other tools' rules: <code>RULEWARDEN_FOREIGN_EDITS={{if .ForeignEdits}}allow{{else}}deny{{end}}</code></p>
+  <p class="muted">An apply writes only the chains your draft touched. Other tools' chains are never rewritten unless you unlock their owner.</p>
 </section>
-<section class="card"><h2>Tools with rules here</h2>
-  {{range .Tools}}<p><span class="badge owner-tool">{{.}}</span> {{if index $.Data.Unlocked .}}🔓 unlocked{{else}}🔒 locked{{end}}</p>{{else}}<p>None detected.</p>{{end}}
-  <p class="muted">ufw and firewalld are detected by their chain names. A tool that is installed but has no rules isn't listed.</p>
-</section>
-<section class="card"><h2>Native nftables tables</h2>
-  {{range .Native}}<p>{{.Family}} {{.Name}} <span class="badge">{{.Owner}}</span></p>{{else}}<p>None.</p>{{end}}
-  {{if .Native}}<p class="notice warn">⚠ They filter independently of iptables. <a href="/ruleset/nft">View them</a>.</p>{{end}}
-</section>
-</div>
-{{if .Bridges}}
-<h2>Docker</h2>
-<p>Bridge networks: {{range .Bridges}}<span class="badge">{{.Iface}} {{.Subnet}}</span> {{end}}</p>
-<table><thead><tr><th scope="col">Published port</th><th scope="col">Host address</th><th scope="col">Container</th></tr></thead>
-<tbody>{{range .Ports}}<tr><td>{{.HostPort}}/{{.Proto}}</td><td>{{if .HostIP.IsValid}}{{.HostIP}}{{else}}all{{end}}</td><td class="mono">{{.To}}</td></tr>{{else}}<tr><td colspan="3" class="muted">None (loopback-only ports are not listed).</td></tr>{{end}}</tbody></table>
-<p class="muted">Rules for forwarded traffic belong in <code>DOCKER-USER</code>: Docker evaluates it before its own rules and leaves it alone. rulewarden hooks <code>RW-FORWARD</code> there.</p>
+
+<section class="card"><h2>Docker</h2>
+{{if eq .Docker "iptables"}}
+  <p>Docker uses the iptables backend. {{if index .Unlocked "docker"}}🔓 unlocked{{else}}🔒 locked{{end}}</p>
+  <p>Docker owns DOCKER, DOCKER-USER, DOCKER-FORWARD … and some rules in built-in chains (FORWARD, nat PREROUTING/POSTROUTING, raw PREROUTING). They're locked by default because editing them can break container networking, and Docker rebuilds them when containers or the daemon restart, so your edits are temporary. You can unlock them to debug or fix something. For lasting container filtering, add rules to FORWARD in rulewarden; they're hooked through DOCKER-USER, which Docker evaluates first.</p>
+  <p>{{if .ForwardHook}}FORWARD hook: {{.ForwardHook}}{{else}}FORWARD hook: none yet. rulewarden adds it, in DOCKER-USER, with the first FORWARD rule.{{end}}</p>
+  {{if .IsAdmin}}
+  <form method="post" action="/admin/settings/protection">
+    <input type="hidden" name="owner" value="docker">
+    <input type="hidden" name="back" value="/coexistence">
+    {{if index .Unlocked "docker"}}<input type="hidden" name="unlock" value="0"><button type="submit">Lock</button>
+    {{else}}<input type="hidden" name="unlock" value="1"><button type="submit" {{if not .StepUp.Done}}disabled{{end}} data-confirm="Unlock docker's rules? Edits are runtime only and docker may overwrite them.">Unlock…</button>{{end}}
+  </form>
+  {{end}}
+  {{if .Bridges}}
+  <p>Bridge networks: {{range .Bridges}}<span class="badge">{{.Iface}} {{.Subnet}}</span> {{end}}</p>
+  <table><thead><tr><th scope="col">Published port</th><th scope="col">Host address</th><th scope="col">Container</th></tr></thead>
+  <tbody>{{range .Ports}}<tr><td>{{.HostPort}}/{{.Proto}}</td><td>{{if .HostIP.IsValid}}{{.HostIP}}{{else}}all{{end}}</td><td class="mono">{{.To}}</td></tr>{{else}}<tr><td colspan="3" class="muted">None (loopback-only ports are not listed).</td></tr>{{end}}</tbody></table>
+  {{end}}
+{{else if eq .Docker "nftables"}}
+  <p>Docker uses the nftables backend.</p>
+  <p>Docker's rules live in a native nftables table, are evaluated separately from iptables and can't be edited in v1. See the native tables below. rulewarden's FORWARD hook is in FORWARD.</p>
+  <p>{{if .ForwardHook}}FORWARD hook: {{.ForwardHook}}{{else}}FORWARD hook: none yet.{{end}}</p>
+{{else}}
+  <p>Docker: not seen. No <code>DOCKER*</code> chain and no Docker nftables table.</p>
 {{end}}
+</section>
+
+<section class="card"><h2>ufw</h2>
+{{with .Conflict "ufw"}}
+  <p><strong>ufw: active</strong> · {{if .Acked}}acknowledged by {{.By}} on {{ts .At}}{{else}}<strong>not acknowledged</strong>: drafts can't be applied{{end}}</p>
+  <p class="notice warn">⚠ ufw and rulewarden both manage this firewall. <code>ufw reload</code> or <code>ufw enable</code> can change rule order. Pick one tool.</p>
+  {{if and (not .Acked) ($.Can "admin")}}
+  <form method="post" action="/coexistence/ack">
+    <input type="hidden" name="tool" value="{{.Tool}}">
+    <button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}} data-confirm="Acknowledge that {{.Tool}} manages this firewall alongside rulewarden? Applies are allowed again; the banner stays.">Acknowledge {{.Tool}}</button>
+  </form>
+  {{end}}
+{{else}}
+  <p>ufw: not seen. It counts as active when any <code>ufw-*</code> or <code>ufw6-*</code> chain exists.</p>
+{{end}}
+</section>
+
+<section class="card"><h2>firewalld</h2>
+{{with .Conflict "firewalld"}}
+  <p><strong>firewalld: active</strong> · {{if .Acked}}acknowledged by {{.By}} on {{ts .At}}{{else}}<strong>not acknowledged</strong>: drafts can't be applied{{end}}</p>
+  <p class="notice warn">⚠ firewalld and rulewarden both manage this firewall. A firewalld reload may reset policy and flush iptables rules on some versions. Pick one tool.</p>
+  {{if and (not .Acked) ($.Can "admin")}}
+  <form method="post" action="/coexistence/ack">
+    <input type="hidden" name="tool" value="{{.Tool}}">
+    <button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}} data-confirm="Acknowledge that {{.Tool}} manages this firewall alongside rulewarden? Applies are allowed again; the banner stays.">Acknowledge {{.Tool}}</button>
+  </form>
+  {{end}}
+{{else}}
+  <p>firewalld: not seen. It counts as active when the native table <code>inet firewalld</code> exists or a chain matches <code>^(INPUT|FORWARD|OUTPUT|PREROUTING|POSTROUTING)_(direct|ZONES|ZONES_SOURCE)$</code>.</p>
+{{end}}
+</section>
+
+<section class="card"><h2>Native nftables tables</h2>
+  {{range .Native}}
+  <h3>{{.Family}} {{.Name}} <span class="badge">{{.Owner}}</span></h3>
+  <ul>{{range index $.Data.NativeChains (print .Family " " .Name)}}
+    <li class="base-chain{{if .Drops}} drops{{end}}">{{.Hook}} · {{.Type}} · priority {{.Priority}} · {{if .Policy}}{{.Policy}}{{else}}accept{{end}}{{if .Drops}} <strong>⚠ drops traffic</strong>{{end}} <span class="muted">({{.Name}})</span></li>
+  {{else}}<li class="muted">No base chains.</li>{{end}}</ul>
+  <p><a href="/ruleset/nft">View rules</a></p>
+  {{else}}<p>None.</p>{{end}}
+  {{if .Native}}<p class="notice warn">⚠ A packet must be accepted by every base chain on its hook. A drop here overrides an accept in rulewarden. These tables are read-only here.</p>{{end}}
+</section>
+
+<section class="card"><h2>Other tools</h2>
+  {{range .Tools}}{{if ne . "docker"}}<p><span class="badge owner-tool">{{.}}</span> {{if index $.Data.Unlocked .}}🔓 unlocked{{else}}🔒 locked{{end}}</p>{{end}}{{end}}
+  <p>Tools are recognised by chain-name prefix (fail2ban, CrowdSec, Kubernetes, libvirt, Tailscale and others). Their chains are locked by default.</p>
+  <table><thead><tr><th scope="col">Chain prefix</th><th scope="col">Tool</th></tr></thead>
+  <tbody>{{range .Prefixes}}<tr><td class="mono">{{.Prefix}}</td><td>{{.Owner}}</td></tr>{{end}}</tbody></table>
+  <p class="muted">The host's executor can add prefixes with <code>RULEWARDEN_EXTRA_TOOL_PREFIXES</code>; they are checked first.</p>
+</section>
+
+</div>
 {{end}}
 {{end}}

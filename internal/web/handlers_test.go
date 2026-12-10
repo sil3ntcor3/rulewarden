@@ -21,6 +21,7 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/executor"
+	"github.com/sil3ntcor3/rulewarden/internal/owners"
 	"github.com/sil3ntcor3/rulewarden/internal/persist"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
@@ -72,6 +73,19 @@ type fakeExec struct {
 	status     executor.Status // PersistMode, PersistDetected, PersistFile, HasConfirmed
 	persistErr error
 	persisted  int
+	// hook repair: repairFn answers RepairHooks (nil: nothing repaired); calls are recorded.
+	repairFn    func(actor string, hooks []string) (*executor.Outcome, error)
+	repairCalls []repairCall
+	snapshotErr error // Snapshot fails while set
+	// native nftables tables, their `nft list table` text and the executor's extra prefixes
+	native     []owners.NativeTable
+	nativeText map[string]string
+	extra      []owners.Prefix
+}
+
+type repairCall struct {
+	actor string
+	hooks []string
 }
 
 func (f *fakeExec) Status(context.Context) (*executor.Status, error) {
@@ -79,7 +93,7 @@ func (f *fakeExec) Status(context.Context) (*executor.Status, error) {
 	defer f.mu.Unlock()
 	st := &executor.Status{Version: "test", Backend: "nft", IptablesVersion: "v1.8.11 (nf_tables)",
 		ForeignEdits: true, PersistMode: f.status.PersistMode, PersistDetected: f.status.PersistDetected,
-		PersistFile: f.status.PersistFile, HasConfirmed: f.status.HasConfirmed, MinTimer: 15, MaxTimer: 600, Recent: f.recent}
+		PersistFile: f.status.PersistFile, ExtraPrefixes: f.extra, HasConfirmed: f.status.HasConfirmed, MinTimer: 15, MaxTimer: 600, Recent: f.recent}
 	if st.PersistMode == "" {
 		st.PersistMode = executor.PersistNone
 	}
@@ -93,7 +107,10 @@ func (f *fakeExec) Status(context.Context) (*executor.Status, error) {
 func (f *fakeExec) Snapshot(context.Context, bool) (*executor.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return &executor.Snapshot{Taken: time.Now(), SaveText: f.text}, nil
+	if f.snapshotErr != nil {
+		return nil, f.snapshotErr
+	}
+	return &executor.Snapshot{Taken: time.Now(), SaveText: f.text, NativeTables: f.native, NativeText: f.nativeText}, nil
 }
 
 func (f *fakeExec) Apply(_ context.Context, id, actor string, cs rules.ChangeSet, secs int) (*executor.ApplyResult, error) {
@@ -169,6 +186,17 @@ func (f *fakeExec) RewriteBootFile(_ context.Context, actor string) (*executor.O
 	return &executor.Outcome{ApplyID: "rewrite-1", Actor: actor, Result: "boot-file-rewritten", At: time.Now(), Persisted: true}, nil
 }
 
+func (f *fakeExec) RepairHooks(_ context.Context, actor string, hooks []string) (*executor.Outcome, error) {
+	f.mu.Lock()
+	f.repairCalls = append(f.repairCalls, repairCall{actor: actor, hooks: append([]string(nil), hooks...)})
+	fn := f.repairFn
+	f.mu.Unlock()
+	if fn == nil {
+		return &executor.Outcome{Actor: actor, Result: "hooks-repaired", At: time.Now()}, nil
+	}
+	return fn(actor, hooks) // without f.mu: fn may change the fake ruleset
+}
+
 type harness struct {
 	t    *testing.T
 	srv  *Server
@@ -228,6 +256,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.backoff.now = clk.Now
 	srv.bootstrapVersion(context.Background())
 	ts := httptest.NewTLSServer(srv.Handler())
 	t.Cleanup(ts.Close)

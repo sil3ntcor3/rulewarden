@@ -382,7 +382,7 @@ func (s *Server) auditReauthLock(r *http.Request, username string, res auth.Reau
 func (s *Server) reauth(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
 	next := r.PostFormValue("next")
-	if !strings.HasPrefix(next, "/admin/") || strings.HasPrefix(next, "//") {
+	if (!strings.HasPrefix(next, "/admin/") || strings.HasPrefix(next, "//")) && next != "/coexistence" {
 		next = "/admin/settings"
 	}
 	if res, err := s.Auth.Reauthenticate(r.Context(), sc.Token, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {

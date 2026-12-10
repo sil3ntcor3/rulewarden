@@ -1,0 +1,53 @@
+name: Docker hooks
+
+# Does a real Docker Engine 29 keep DOCKER-USER and rulewarden's hook across a daemon
+# restart, and does repair-hooks work against Docker's own chains? Informational only:
+# weekly and on demand, never required by branch protection. The test restarts Docker and
+# edits the firewall of this throwaway runner.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  docker-restart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install Docker Engine 29.10.1 from Docker's apt repository
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          sudo chmod a+r /etc/apt/keyrings/docker.asc
+          . /etc/os-release
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${UBUNTU_CODENAME:-$VERSION_CODENAME} stable" |
+            sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+          sudo apt-get update
+          VERSION_STRING=$(apt-cache madison docker-ce | awk '$3 ~ /^5:29\.10\.1-/ {print $3; exit}')
+          if [ -z "$VERSION_STRING" ]; then
+            echo "docker-ce 29.10.1 is not in the apt repository for this runner" >&2
+            exit 1
+          fi
+          sudo apt-get install -y --no-install-recommends --allow-downgrades \
+            "docker-ce=$VERSION_STRING" "docker-ce-cli=$VERSION_STRING" containerd.io
+          {
+            echo '### docker version'
+            echo '```text'
+            sudo docker version
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the test binary
+        run: go test -c -tags dockerhost -o bin/dockerhost.test ./internal/executor
+      - name: Restart Docker and check the hook
+        run: sudo RW_DOCKERHOST=1 GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" bin/dockerhost.test -test.v

@@ -492,6 +492,13 @@ func TestSocketRoundTrip(t *testing.T) {
 	if _, err := c.Confirm(ctx, res.ApplyID, "alice"); err == nil {
 		t.Fatal("double confirm accepted")
 	}
+	o, err := c.RepairHooks(ctx, "drift-scan", []string{"filter/INPUT→RW-INPUT"})
+	if err != nil || o.Result != "hooks-repaired" || len(o.Repairs) != 0 || len(o.Notes) != 1 {
+		t.Fatalf("repair-hooks %+v %v", o, err)
+	}
+	if _, err := c.RepairHooks(ctx, "drift-scan", nil); err == nil {
+		t.Fatal("empty repair-hooks accepted")
+	}
 	if _, err := c.do(ctx, Request{Op: "bogus"}); err == nil {
 		t.Fatal("bogus op accepted")
 	}
@@ -649,5 +656,203 @@ func TestStartupRestore(t *testing.T) {
 	}
 	if got := chainText(live(t), "filter", "FORWARD"); got != ":FORWARD DROP\n-A FORWARD -j RW-FORWARD\n" {
 		t.Fatalf("FORWARD without Docker:\n%s", got)
+	}
+}
+
+const (
+	repInput   = "filter/INPUT→RW-INPUT"
+	repForward = "filter/DOCKER-USER→RW-FORWARD"
+)
+
+func saveText(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("iptables-nft-save").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// repairSetup builds dockerBase with RW-INPUT hooked first in INPUT and RW-FORWARD hooked
+// first in DOCKER-USER, and records that as the confirmed state. hook is the INPUT hook's
+// spec. The engine denies tool-owned edits: repair must not need them.
+func repairSetup(t *testing.T, run Runner, hook ...string) (*Engine, string) {
+	t.Helper()
+	requireRoot(t)
+	reset(t, dockerBase)
+	if len(hook) == 0 {
+		hook = []string{"-j", "RW-INPUT"}
+	}
+	ipt(t, "-N", "RW-INPUT")
+	ipt(t, "-A", "RW-INPUT", "-s", "198.51.100.7/32", "-j", "ACCEPT")
+	ipt(t, "-N", "RW-FORWARD")
+	ipt(t, "-A", "RW-FORWARD", "-s", "203.0.113.0/24", "-j", "DROP")
+	ipt(t, append([]string{"-I", "INPUT", "1"}, hook...)...)
+	ipt(t, "-I", "DOCKER-USER", "1", "-j", "RW-FORWARD")
+	dir := t.TempDir()
+	confirmed := saveText(t)
+	if err := os.WriteFile(filepath.Join(dir, "last-confirmed.rules"), []byte(confirmed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if run == nil {
+		run = ExecRunner{Backend: BackendNFT}
+	}
+	e := NewEngine(Config{StateDir: dir, ForeignEdits: false, MinTimer: time.Second, MaxTimer: time.Minute,
+		Backend: BackendNFT, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, run)
+	return e, confirmed
+}
+
+// checkRepaired asserts a hooks-repaired outcome with exactly want, each verified, the
+// confirmed state left as it was and no repair journal left behind.
+func checkRepaired(t *testing.T, e *Engine, confirmed string, o *Outcome, err error, want ...Repair) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Result != "hooks-repaired" || len(o.Repairs) != len(want) {
+		t.Fatalf("outcome = %+v", o)
+	}
+	for i := range want {
+		want[i].Verified = true
+		if o.Repairs[i] != want[i] {
+			t.Errorf("repair %d = %+v, want %+v", i, o.Repairs[i], want[i])
+		}
+	}
+	if b, _ := os.ReadFile(e.lastConfirmedPath()); string(b) != confirmed {
+		t.Error("last-confirmed.rules changed")
+	}
+	if _, err := os.Stat(filepath.Join(e.cfg.StateDir, "repair.json")); !os.IsNotExist(err) {
+		t.Error("repair.json left behind")
+	}
+}
+
+func TestRepairMovedIntegration(t *testing.T) {
+	e, confirmed := repairSetup(t, nil)
+	ipt(t, "-I", "INPUT", "1", "-s", "192.0.2.1/32", "-j", "ACCEPT")
+	ipt(t, "-I", "DOCKER-USER", "1", "-s", "192.0.2.5/32", "-j", "RETURN")
+	ipt(t, "-I", "DOCKER-USER", "1", "-s", "192.0.2.6/32", "-j", "RETURN")
+	before := live(t)
+	o, err := e.RepairHooks(context.Background(), "drift-scan", []string{repInput, repForward})
+	checkRepaired(t, e, confirmed, o, err,
+		Repair{Hook: repForward, Parent: "DOCKER-USER", Wrong: "moved below 2 rules", Front: "-s 192.0.2.6/32 -j RETURN"},
+		Repair{Hook: repInput, Parent: "INPUT", Wrong: "moved below 1 rule", Front: "-s 192.0.2.1/32 -j ACCEPT"})
+	after := live(t)
+	if got, want := chainText(after, "filter", "INPUT"), ":INPUT ACCEPT\n-A INPUT -j RW-INPUT\n-A INPUT -s 192.0.2.1/32 -j ACCEPT\n-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT\n"; got != want {
+		t.Fatalf("INPUT:\n%s", got)
+	}
+	if got, want := chainText(after, "filter", "DOCKER-USER"), ":DOCKER-USER -\n-A DOCKER-USER -j RW-FORWARD\n-A DOCKER-USER -s 192.0.2.6/32 -j RETURN\n-A DOCKER-USER -s 192.0.2.5/32 -j RETURN\n"; got != want {
+		t.Fatalf("DOCKER-USER:\n%s", got)
+	}
+	assertUntouched(t, before, after, "filter/INPUT", "filter/DOCKER-USER")
+}
+
+func TestRepairHookWithMatches(t *testing.T) {
+	hook := []string{"-i", "eth0", "-s", "198.51.100.0/24", "-p", "tcp", "-m", "tcp", "--dport", "443",
+		"-m", "conntrack", "--ctstate", "NEW", "-m", "comment", "--comment", "web hook", "-j", "RW-INPUT"}
+	e, confirmed := repairSetup(t, nil, hook...)
+	spec := rules.RenderRule(live(t).Lookup("filter", "INPUT").Rules[0])
+	// A copy of the hook without its matches is a different rule and must stay.
+	ipt(t, "-I", "INPUT", "1", "-j", "RW-INPUT")
+	before := live(t)
+	o, err := e.RepairHooks(context.Background(), "drift-scan", []string{repInput})
+	checkRepaired(t, e, confirmed, o, err,
+		Repair{Hook: repInput, Parent: "INPUT", Wrong: "moved below 1 rule", Front: "-j RW-INPUT"})
+	after := live(t)
+	in := after.Lookup("filter", "INPUT")
+	if len(in.Rules) != 3 || rules.RenderRule(in.Rules[0]) != spec || rules.RenderRule(in.Rules[1]) != "-j RW-INPUT" {
+		t.Fatalf("INPUT:\n%s", chainText(after, "filter", "INPUT"))
+	}
+	assertUntouched(t, before, after, "filter/INPUT")
+}
+
+func TestRepairDuplicates(t *testing.T) {
+	e, confirmed := repairSetup(t, nil)
+	ipt(t, "-I", "INPUT", "1", "-s", "192.0.2.1/32", "-j", "ACCEPT")
+	ipt(t, "-A", "INPUT", "-j", "RW-INPUT")
+	ipt(t, "-A", "DOCKER-USER", "-j", "RW-FORWARD")
+	before := live(t)
+	o, err := e.RepairHooks(context.Background(), "drift-scan", []string{repInput, repForward})
+	checkRepaired(t, e, confirmed, o, err,
+		Repair{Hook: repForward, Parent: "DOCKER-USER", Wrong: "duplicated (2 copies)"},
+		Repair{Hook: repInput, Parent: "INPUT", Wrong: "moved below 1 rule", Front: "-s 192.0.2.1/32 -j ACCEPT"})
+	after := live(t)
+	if got, want := chainText(after, "filter", "INPUT"), ":INPUT ACCEPT\n-A INPUT -j RW-INPUT\n-A INPUT -s 192.0.2.1/32 -j ACCEPT\n-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT\n"; got != want {
+		t.Fatalf("INPUT:\n%s", got)
+	}
+	if got, want := chainText(after, "filter", "DOCKER-USER"), ":DOCKER-USER -\n-A DOCKER-USER -j RW-FORWARD\n"; got != want {
+		t.Fatalf("DOCKER-USER:\n%s", got)
+	}
+	assertUntouched(t, before, after, "filter/INPUT", "filter/DOCKER-USER")
+}
+
+// TestRepairRebootStray is the reboot case: the boot file put the hook first in FORWARD,
+// then Docker created DOCKER-USER and inserted its jumps above ours.
+func TestRepairRebootStray(t *testing.T) {
+	e, confirmed := repairSetup(t, nil)
+	ipt(t, "-D", "DOCKER-USER", "-j", "RW-FORWARD")
+	ipt(t, "-A", "FORWARD", "-j", "RW-FORWARD")
+	before := live(t)
+	o, err := e.RepairHooks(context.Background(), "drift-scan", []string{repForward})
+	checkRepaired(t, e, confirmed, o, err,
+		Repair{Hook: repForward, Parent: "DOCKER-USER", Wrong: "in FORWARD instead of DOCKER-USER"})
+	after := live(t)
+	if got, want := chainText(after, "filter", "DOCKER-USER"), ":DOCKER-USER -\n-A DOCKER-USER -j RW-FORWARD\n"; got != want {
+		t.Fatalf("DOCKER-USER:\n%s", got)
+	}
+	if got, want := chainText(after, "filter", "FORWARD"), ":FORWARD DROP\n-A FORWARD -j DOCKER-USER\n-A FORWARD -j DOCKER-FORWARD\n"; got != want {
+		t.Fatalf("FORWARD (Docker's jumps must be unchanged):\n%s", got)
+	}
+	assertUntouched(t, before, after, "filter/FORWARD", "filter/DOCKER-USER")
+}
+
+func TestRepairNoDockerUser(t *testing.T) {
+	e, confirmed := repairSetup(t, nil)
+	ipt(t, "-D", "FORWARD", "-j", "DOCKER-USER")
+	ipt(t, "-F", "DOCKER-USER")
+	ipt(t, "-X", "DOCKER-USER")
+	before := live(t)
+	o, err := e.RepairHooks(context.Background(), "drift-scan", []string{repForward})
+	checkRepaired(t, e, confirmed, o, err,
+		Repair{Hook: repForward, Parent: "FORWARD", Wrong: "missing", Front: "-j DOCKER-FORWARD"})
+	after := live(t)
+	if got, want := chainText(after, "filter", "FORWARD"), ":FORWARD DROP\n-A FORWARD -j RW-FORWARD\n-A FORWARD -j DOCKER-FORWARD\n"; got != want {
+		t.Fatalf("FORWARD:\n%s", got)
+	}
+	assertUntouched(t, before, after, "filter/FORWARD")
+}
+
+// deletingRunner removes the INPUT hook by hand right before the real restore, as if
+// someone ran iptables between the executor's snapshot and its transaction.
+type deletingRunner struct {
+	ExecRunner
+	t   *testing.T
+	mid *rules.Ruleset
+}
+
+func (r *deletingRunner) Restore(ctx context.Context, payload string, test bool) error {
+	if !test && r.mid == nil {
+		ipt(r.t, "-D", "INPUT", "-j", "RW-INPUT")
+		r.mid = live(r.t)
+	}
+	return r.ExecRunner.Restore(ctx, payload, test)
+}
+
+func TestRepairConcurrentDelete(t *testing.T) {
+	run := &deletingRunner{ExecRunner: ExecRunner{Backend: BackendNFT}, t: t}
+	e, _ := repairSetup(t, run)
+	ipt(t, "-I", "INPUT", "1", "-s", "192.0.2.1/32", "-j", "ACCEPT")
+	o, err := e.RepairHooks(context.Background(), "drift-scan", []string{repInput})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Result != "failed" || !strings.Contains(o.Reason, "kernel rejected") || len(o.Repairs) != 0 {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if run.mid == nil {
+		t.Fatal("the runner never reached the real restore")
+	}
+	assertUntouched(t, run.mid, live(t))
+	if _, err := os.Stat(filepath.Join(e.cfg.StateDir, "repair.json")); !os.IsNotExist(err) {
+		t.Error("repair.json left behind")
 	}
 }

@@ -17,7 +17,9 @@ anything in the apply, rollback, ownership or executor code.
    of web. Tool-owned edits are runtime-only and never persisted. New rules default to `RW-*`
    chains (the FORWARD hook lives in `DOCKER-USER` on Docker hosts).
 3. **Every apply is atomic and has a rollback timer** owned by the executor (15–600 s), with the
-   journal written before the kernel is touched. Only confirmed state is persisted.
+   journal written before the kernel is touched. Only confirmed state is persisted. Two
+   exceptions have no timer because they only re-establish confirmed state: the start-up
+   restore (ADR-0004) and hook repair (ADR-0005 §5).
 4. **`iptables-restore --test` checks syntax only.** Reference and semantic checks are our job.
    Delete chains in a separate phase-2 transaction.
 5. **Web has no capabilities.** Only the executor holds `CAP_NET_ADMIN`. Never use `--privileged`.

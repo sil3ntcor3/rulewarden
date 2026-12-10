@@ -27,7 +27,17 @@ type Pending struct {
 	AfterText string          `json:"after_text"` // B: observed state right after apply ("" until applied)
 }
 
-// Journal persists Pending atomically in a directory.
+// RepairRecord is the journal entry for a hook repair in progress. It is written before the
+// kernel is touched and deleted after verification; one left over at start-up means the
+// executor stopped mid-repair.
+type RepairRecord struct {
+	Started    time.Time `json:"started"`
+	Actor      string    `json:"actor"`
+	Hooks      []string  `json:"hooks"`       // hooks.Ref strings being repaired
+	BeforeText string    `json:"before_text"` // the touched parent chains before the repair
+}
+
+// Journal persists Pending (and RepairRecord) atomically in a directory.
 type Journal struct{ Dir string }
 
 func (j Journal) path() string { return filepath.Join(j.Dir, "pending.json") }
@@ -108,4 +118,40 @@ func syncDir(dir string) error {
 	}
 	defer d.Close()
 	return d.Sync()
+}
+
+func (j Journal) repairPath() string { return filepath.Join(j.Dir, "repair.json") }
+
+// WriteRepair stores r atomically.
+func (j Journal) WriteRepair(r *RepairRecord) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(j.repairPath(), b, 0o600)
+}
+
+// ReadRepair returns the repair record, or nil if none exists.
+func (j Journal) ReadRepair() (*RepairRecord, error) {
+	b, err := os.ReadFile(j.repairPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r RepairRecord
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("corrupt journal %s: %w", j.repairPath(), err)
+	}
+	return &r, nil
+}
+
+// DeleteRepair removes the repair record (durably).
+func (j Journal) DeleteRepair() error {
+	err := os.Remove(j.repairPath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDir(j.Dir)
 }

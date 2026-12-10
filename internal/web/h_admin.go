@@ -16,6 +16,7 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/lockout"
 	"github.com/sil3ntcor3/rulewarden/internal/owners"
+	"github.com/sil3ntcor3/rulewarden/internal/rules"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 	"github.com/sil3ntcor3/rulewarden/internal/syslog"
 )
@@ -217,6 +218,7 @@ type settingsPage struct {
 	StepUp        stepUpView
 	Backend       string
 	DriftInterval int
+	HookRepair    bool
 	Security      auth.Security
 	SecurityErrs  []auth.FieldError
 	Syslog        syslog.Config // the Syslog card's form values
@@ -245,7 +247,8 @@ func (s *Server) settingsView(w http.ResponseWriter, r *http.Request) {
 func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, status int, form settingsForm) {
 	sc := sess(r)
 	p := settingsPage{StepUp: s.stepUpFor(sc, "/admin/settings"), DriftInterval: s.driftIntervalSeconds(r.Context()),
-		Security: s.Auth.Security(r.Context()), SecurityErrs: form.secErrs, SyslogErrs: form.syslogErrs,
+		HookRepair: s.hookRepairOn(r.Context()),
+		Security:   s.Auth.Security(r.Context()), SecurityErrs: form.secErrs, SyslogErrs: form.syslogErrs,
 		SyslogMsg: form.syslogMsg, SyslogFail: form.syslogFail}
 	if form.sec != nil {
 		p.Security = *form.sec
@@ -400,13 +403,17 @@ func (s *Server) syslogTest(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) protectionSet(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
+	back := "/admin/settings"
+	if r.PostFormValue("back") == "/coexistence" { // exactly this page, nothing else
+		back = "/coexistence"
+	}
 	owner := strings.TrimSpace(r.PostFormValue("owner"))
 	unlock := r.PostFormValue("unlock") == "1"
 	if owner == "" || len(owner) > 64 || !chainNameRE.MatchString(owner) {
-		redirectFlash(w, r, "/admin/settings", "Unknown owner.")
+		redirectFlash(w, r, back, "Unknown owner.")
 		return
 	}
-	if unlock && !s.steppedUp(w, r, "/admin/settings") {
+	if unlock && !s.steppedUp(w, r, back) {
 		return
 	}
 	unl := s.unlockedOwners(r.Context())
@@ -426,11 +433,11 @@ func (s *Server) protectionSet(w http.ResponseWriter, r *http.Request) {
 	}
 	if unlock {
 		s.audit(r, audit.ProtectionUnlocked, owner, nil)
-		redirectFlash(w, r, "/admin/settings", owner+"'s rules are unlocked. Edits are runtime only: "+owner+" may overwrite them and they are not restored at boot.")
+		redirectFlash(w, r, back, owner+"'s rules are unlocked. Edits are runtime only: "+owner+" may overwrite them and they are not restored at boot.")
 		return
 	}
 	s.audit(r, audit.ProtectionLocked, owner, nil)
-	redirectFlash(w, r, "/admin/settings", owner+"'s rules are locked again.")
+	redirectFlash(w, r, back, owner+"'s rules are locked again.")
 }
 
 // ---- audit ----
@@ -645,12 +652,59 @@ type coexPage struct {
 	Tools        []string
 	Unlocked     map[string]bool
 	Native       []owners.NativeTable
+	NativeChains map[string][]owners.BaseChain // key "family name"
 	Bridges      []lockout.Bridge
 	Ports        []lockout.PublishedPort
 	ForeignEdits bool
 	Backend      string
+	Docker       string // "iptables", "nftables" or "" (not seen)
+	ForwardHook  string // where rulewarden's FORWARD hook is live: "DOCKER-USER", "FORWARD" or ""
 	Version      string
 	ReadOnly     string
+	Conflicts    []conflictBanner // active ufw/firewalld with their acknowledgements
+	Prefixes     []owners.Prefix  // extra first, then the defaults
+	IsAdmin      bool
+	StepUp       stepUpView
+}
+
+// Unacked reports an active ufw or firewalld nobody has acknowledged.
+func (p coexPage) Unacked() bool {
+	for _, c := range p.Conflicts {
+		if !c.Acked {
+			return true
+		}
+	}
+	return false
+}
+
+// Conflict returns the banner of an active tool, or nil when it is not seen.
+func (p coexPage) Conflict(tool string) *conflictBanner {
+	for i := range p.Conflicts {
+		if p.Conflicts[i].Tool == tool {
+			return &p.Conflicts[i]
+		}
+	}
+	return nil
+}
+
+// NeedsStepUp reports whether an admin can act on this page, so the password form is shown.
+func (p coexPage) NeedsStepUp() bool {
+	return p.IsAdmin && (p.Unacked() || (p.Docker == "iptables" && !p.Unlocked["docker"]))
+}
+
+// forwardHookLive returns the chain that holds rulewarden's FORWARD hook in the live filter
+// table (DOCKER-USER on Docker hosts, else FORWARD), or "".
+func forwardHookLive(rs *rules.Ruleset) string {
+	for _, parent := range []string{"DOCKER-USER", "FORWARD"} {
+		if c := rs.Lookup("filter", parent); c != nil {
+			for _, r := range c.Rules {
+				if r.Target != nil && r.Target.Name == "RW-FORWARD" {
+					return parent
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Server) coexistence(w http.ResponseWriter, r *http.Request) {
@@ -659,10 +713,19 @@ func (s *Server) coexistence(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadGateway, "Can't read the live ruleset.")
 		return
 	}
+	chains := map[string][]owners.BaseChain{}
+	for _, n := range ls.Snapshot.NativeTables {
+		key := n.Family + " " + n.Name
+		chains[key] = owners.ParseNftBaseChains(ls.Snapshot.NativeText[key])
+	}
+	prefixes := append(slices.Clone(ls.Status.ExtraPrefixes), owners.DefaultPrefixes...)
 	s.render(w, r, http.StatusOK, "coexistence", "Coexistence", coexPage{
-		Tools: ls.Tools, Unlocked: ls.Unlocked, Native: ls.Snapshot.NativeTables,
+		Tools: ls.Tools, Unlocked: ls.Unlocked, Native: ls.Snapshot.NativeTables, NativeChains: chains,
+		Docker: owners.DockerBackend(ls.RS, ls.Snapshot.NativeTables), ForwardHook: forwardHookLive(ls.RS),
+		Prefixes: prefixes, IsAdmin: sess(r).Role == auth.RoleAdmin,
 		Bridges: lockout.Bridges(ls.RS), Ports: lockout.PublishedPorts(ls.RS),
 		ForeignEdits: ls.Status.ForeignEdits, Backend: ls.Status.Backend, Version: ls.Status.IptablesVersion,
-		ReadOnly: ls.Status.ReadOnlyReason,
+		ReadOnly: ls.Status.ReadOnlyReason, Conflicts: s.conflictBanners(r.Context(), ls.ToolConflicts),
+		StepUp: s.stepUpFor(sess(r), "/coexistence"),
 	})
 }

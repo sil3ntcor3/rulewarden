@@ -1,11 +1,17 @@
 # ADR-0005: Coexistence with Docker, ufw, firewalld and native nftables
 
-- **Status:** Proposed (Checkpoint 2)
+- **Status:** Accepted
 - **Date:** 2026-12-04
 - **Revision:** 2026-12-04, after Checkpoint 2 review. rulewarden must **allow modification of
   all chains**, including Docker's and ufw's. The first draft made them strictly read-only.
   They are now *locked by default, unlockable per owner*, with impact analysis and
   runtime-only semantics.
+- **Revision:** 2026-12-10, when hook repair, the ufw and firewalld banners and the
+  redesigned Coexistence page were built. §5 and §6 now describe what was built, and the
+  status is Accepted.
+- **Revision:** 2026-12-10, after the final review: automatic repair only moves a hook that
+  still has a live copy; a hook deleted from every chain waits for Repair now (§5), so the
+  runbook's emergency unhook holds.
 
 ## Context
 
@@ -17,7 +23,7 @@ reference development host (Ubuntu 26.04) has:
   individual rules inside built-in chains: the FORWARD jumps, `nat PREROUTING/OUTPUT -j DOCKER`,
   the MASQUERADE rules in `POSTROUTING`, and direct-routing drops in `raw PREROUTING`.
 - **ufw** installed, with its systemd unit "active" but ufw itself disabled (`ENABLED=no`, no
-  chains). The systemd state alone is misleading.
+  chains). The systemd state alone is misleading, so rulewarden goes by the chains (§6).
 - **A VPN client** that manages its own native nftables table (`table inet <vendor>`) with
   `policy drop` on the input and forward hooks. `iptables-save` does not show it, yet it is the
   host's effective input filter.
@@ -44,7 +50,7 @@ satisfied by a lock that is on by default and can be lifted deliberately.
 | Docker | Chain names `DOCKER`, `DOCKER-*`. Rules in built-in chains that jump to `DOCKER*`, `-j MASQUERADE` with `-s <docker bridge subnet>`, raw `PREROUTING -d <container ip> ! -i <bridge> -j DROP`. Bridge subnets and interfaces come from the snapshot itself (`docker0`, `br-*`). | **Locked** (unlockable) |
 | ufw | Chains `ufw-*`, `ufw6-*`, plus rules jumping to them. **Active** only if those chains exist, not according to systemd. | **Locked** (unlockable) |
 | firewalld | `systemctl` is not visible from the container, so: native table `inet firewalld`, or iptables chains matching firewalld's legacy naming (`*_direct`, `IN_*`, `FWD_*`) | **Locked** (unlockable) |
-| fail2ban, Kubernetes, libvirt, CrowdSec, Tailscale, … | Prefix list (`f2b-`, `KUBE-`, `LIBVIRT_`, `CROWDSEC`, `ts-`), configurable in settings | **Locked** (unlockable) |
+| fail2ban, Kubernetes, libvirt, CrowdSec, Tailscale, … | Prefix list (`f2b-`, `KUBE-`, `LIBVIRT_`, `CROWDSEC`, `ts-`), extended through the executor's host setting `RULEWARDEN_EXTRA_TOOL_PREFIXES`, which is checked first. The list is host configuration, not a UI setting, so a compromised web service cannot change how the executor classifies chains. | **Locked** (unlockable) |
 | Native nft | Any table in `nft list tables` that is not one of iptables-nft's compatibility tables (`ip filter`, `ip nat`, `ip mangle`, `ip raw`, `ip security`) | **Read only.** Not iptables, so out of v1's scope. |
 
 ### 2. Unlocking tool-owned chains
@@ -91,9 +97,53 @@ rebuild.
 
 ### 5. Hooks stay first
 
-Docker may re-insert its own jumps on restart. Every drift scan verifies hook placement and
-moves the hook back if needed (delete and re-insert our own rule only, in one atomic transaction,
-audited). This can be turned off in settings.
+*As built (2026-12-10).* Docker may re-insert its own jumps on restart, which pushes a
+rulewarden hook down or removes it. Every drift scan (web) asks the executor to repair broken
+hooks, through the `repair-hooks` operation.
+
+- **Automatic repair needs a live copy.** A scan asks only for hooks that still exist live
+  somewhere: moved below other rules, duplicated, or left in the other FORWARD parent (the
+  reboot case). A hook with no live copy at all is not sent: it is most often deleted on
+  purpose, by the runbook's emergency unhook (`iptables -D INPUT -j RW-INPUT`), and putting it
+  back within one scan interval would lock the admin out again. It stays hook drift with the
+  note `# note: <hook>: hook is missing entirely; not re-inserted automatically (it may have
+  been removed on purpose, e.g. the emergency unhook). Use Repair now to put it back.` and a
+  **Repair now** button. The executor op itself still re-inserts a missing hook when asked;
+  only Repair now asks for one.
+
+- **The executor decides.** The request only names hooks. The executor checks each one itself,
+  comparing its last confirmed state with its own live snapshot, and repairs a requested hook
+  only when that check finds it broken. Every other requested hook gets a note. Only a hook
+  that was at position 1 of its parent in the confirmed state is repaired.
+- **Effective parent.** A hook's effective parent is its confirmed parent, with one exception:
+  a hook confirmed in `DOCKER-USER` falls back to FORWARD while `DOCKER-USER` doesn't exist
+  live (Docker not started yet, or on its nftables backend), and stray copies of it in FORWARD
+  are removed once `DOCKER-USER` is back. A hook confirmed in FORWARD stays in FORWARD.
+- **Payload.** One `iptables-restore --noflush` transaction holding only `-D` lines (extra
+  copies and stray copies of the hook) and one `-I <parent> 1` line per hook. No other rule is
+  written. It is syntax-checked with `--test`, journalled before the kernel is touched and
+  verified by reading the ruleset back.
+- **No rollback timer.** This is the second exception to the timer rule (invariant 3), after
+  the start-up restore (ADR-0004): the repair only puts rulewarden's own rule back where the
+  last confirmed version had it. `last-confirmed.rules` and the boot file are not touched.
+  `RULEWARDEN_FOREIGN_EDITS` does not apply, because the hook is rulewarden's rule even
+  inside `DOCKER-USER`. The executor refuses while it is read-only or an apply is pending.
+- **Backoff (web).** A hook repaired, or failing to repair, 3 times within 10 minutes is paused
+  until a person looks: its drift item shows the paused text, and operators get a **Repair
+  now** button. Repair now clears that hook's count and repairs it once. Adopting or discarding
+  the hook's drift, or switching the setting, also clears the counts. The counts are in
+  memory, so a web restart clears them.
+- **Audit and logs.** Each repair is audited as `hook.repaired` (actor `drift-scan` for scans,
+  the username for Repair now). A failed repair is logged, counts toward the backoff and adds
+  `# note: repair failed: <reason>` to the drift item; a paused hook keeps that note. A failed
+  repair isn't audited as `hook.repaired` unless the kernel took it: when the payload was
+  committed but the read-back check failed, the executor still reports the moves
+  (`verified: false`) and web audits each as `hook.repaired` with `"verified": false` and the
+  reason. A repair cut short by an executor restart is audited the same way, once, from the
+  executor's recent outcomes. Other executor errors are only logged; after `apply_pending`
+  the scan records no drift (the apply owns the kernel).
+- **Setting.** Settings → Drift, "Repair rulewarden's hooks automatically" (default on, admin,
+  step-up). Off, a moved hook is shown as drift only.
 
 ### 6. Warnings in the UI
 
@@ -101,12 +151,15 @@ audited). This can be turned off in settings.
 |---|---|
 | A tool-owned chain is locked | 🔒 badge with the owner's name. Hovering or focusing shows why it is locked and how an admin can unlock it. |
 | A tool-owned chain is unlocked | 🔓 amber badge. Every edit shows "runtime only, Docker may overwrite" inline. |
-| ufw active (chains present) | Red banner: "ufw is managing this firewall. Running `ufw reload`, `ufw enable` or `ufw disable` rewrites its chains and can conflict with rulewarden. Pick one tool for INPUT rules." Applies stay possible after an explicit acknowledgement in settings. |
-| firewalld active | Red banner with similar wording. firewalld reloads can flush iptables-nft tables on some versions. |
-| ufw installed but inactive | Info: "ufw is installed but disabled. Don't enable it while using rulewarden." |
+| ufw active (chains present) | Red banner on every page: "ufw is managing this firewall. Running `ufw reload`, `ufw enable` or `ufw disable` rewrites its chains and can conflict with rulewarden. Pick one tool for INPUT rules." Applies are refused until an admin acknowledges it on the Coexistence page (step-up, audited). The banner then turns amber and stays. The acknowledgement is dropped, and the drop audited, after the tool has been absent for 3 consecutive drift scans, so a `ufw reload` (which recreates its chains) doesn't lose it but a later re-enable asks again. The gate is web's alone: the executor doesn't enforce it. |
+| firewalld active | Same banner and acknowledgement gate. The text warns that a firewalld reload can reset policy and flush iptables rules on some versions. |
 | Native nft tables present | Amber panel: "These tables are managed by other software. Packets they drop are dropped even if an iptables rule accepts them." Includes a read-only `nft list table` view, and lockout analysis adds a note that it cannot see them. |
 | Docker present | Info panel explaining Docker's chains, the lock, and that the recommended place for container port filtering is FORWARD rules in rulewarden's own chain (hooked from `DOCKER-USER`), matched on the original destination with `-m conntrack --ctorigdstport`. The port-forward wizard does this automatically. |
 | Docker on the nftables backend (future) | Detected by the absence of `DOCKER*` iptables chains plus a native `docker` nft table. The FORWARD hook goes into FORWARD position 1. Info notes that Docker's nft rules are evaluated separately and can't be edited in v1. |
+
+The first draft's "ufw installed but disabled" row was removed. Seeing it needs `/etc/ufw`
+mounted into the executor, and a bind mount of a missing path makes Docker create that
+directory on the host. ufw is therefore reported only as active (its chains exist) or not seen.
 
 ## Consequences
 
@@ -122,4 +175,5 @@ audited). This can be turned off in settings.
   Docker impact analysis runs on any touched chain whatever its owner, the classifier has
   extensive fixtures from real `iptables-save` dumps, and rules matching Docker's interfaces or
   subnets are classified as Docker-owned.
-- **Follow-up:** verify Docker 29's handling of `DOCKER-USER` across restarts (see ADR-0004).
+- **Follow-up:** whether Docker 29 keeps `DOCKER-USER` and the hook across a daemon restart is
+  now checked weekly by CI (ADR-0004). Automatic repair is the fallback if it doesn't.

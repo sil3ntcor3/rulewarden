@@ -35,6 +35,19 @@
   {{if .Can "admin"}}<a href="/admin/settings#persistence">{{if .Persist.Rewrite}}Fix it{{else}}How to fix{{end}}</a>{{end}}
 </div>
 {{end}}
+{{if .Authed}}{{range .Conflicts}}{{if .Acked}}
+<div class="banner banner-warn" role="status">
+  <strong>⚠ {{.Tool}}</strong>
+  <span>{{.Tool}} is active alongside rulewarden; acknowledged by {{.By}} on {{ts .At}}</span>
+  <a href="/coexistence">Coexistence</a>
+</div>
+{{else}}
+<div class="banner banner-error" role="alert">
+  <strong>⛔ {{.Tool}}</strong>
+  <span>{{ticks .Text}}</span>
+  <a href="/coexistence">Coexistence</a>
+</div>
+{{end}}{{end}}{{end}}
 {{if .ExecErr}}<div class="banner banner-error" role="alert">⛔ {{.ExecErr}} See the operations runbook.</div>{{end}}
 {{if and .Exec .Exec.ReadOnly}}<div class="banner banner-warn" role="alert">⚠ Read-only mode: {{.Exec.ReadOnlyReason}}</div>{{end}}
 {{if .Authed}}

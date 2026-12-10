@@ -11,6 +11,7 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/drift"
 	"github.com/sil3ntcor3/rulewarden/internal/executor"
+	"github.com/sil3ntcor3/rulewarden/internal/hooks"
 	"github.com/sil3ntcor3/rulewarden/internal/persist"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
@@ -59,6 +60,16 @@ type driftResult struct {
 	Confirmed   store.Version  // zero ID if no confirmed version with a snapshot exists
 	ConfirmedRS *rules.Ruleset // nil in that case
 	Items       []drift.Item
+	Notes       map[string][]string // scope → "# note: …" lines (hook repair) appended to the item's text
+}
+
+// text is the recorded text of an item: its diff and any notes.
+func (d driftResult) text(it drift.Item) string {
+	t := it.Text()
+	for _, n := range d.Notes[it.Scope()] {
+		t += n + "\n"
+	}
+	return t
 }
 
 // Actionable returns the items that need a decision.
@@ -100,7 +111,7 @@ func (s *Server) syncDrift(ctx context.Context, d driftResult) {
 	}
 	current := map[string]string{}
 	for _, it := range d.Actionable() {
-		current[it.Scope()] = it.Text()
+		current[it.Scope()] = d.text(it)
 	}
 	seen := map[string]bool{}
 	for _, ev := range open {
@@ -123,13 +134,14 @@ func (s *Server) syncDrift(ctx context.Context, d driftResult) {
 		if seen[it.Scope()] {
 			continue
 		}
-		ev, err := s.Store.InsertDriftEvent(ctx, it.Scope(), it.Text())
+		text := d.text(it)
+		ev, err := s.Store.InsertDriftEvent(ctx, it.Scope(), text)
 		if err != nil {
 			s.Log.Warn("drift: record", "err", err)
 			continue
 		}
 		s.auditEvent(ctx, audit.Event{ActorName: "drift-scan", Type: audit.DriftDetected, Target: it.Table + "/" + it.Chain,
-			Details: map[string]any{"event": ev.ID, "class": string(it.Class), "since": "v" + strconv.FormatInt(d.Confirmed.ID, 10), "diff": it.Text()}})
+			Details: map[string]any{"event": ev.ID, "class": string(it.Class), "since": "v" + strconv.FormatInt(d.Confirmed.ID, 10), "diff": text}})
 	}
 }
 
@@ -139,6 +151,9 @@ func (s *Server) resolveDrift(ctx context.Context, ev store.DriftEvent, res stor
 			s.Log.Warn("drift: resolve", "err", err)
 		}
 		return
+	}
+	if res == store.DriftDiscarded {
+		s.backoff.ClearScope(ev.Scope)
 	}
 	details := map[string]any{"event": ev.ID, "scope": ev.Scope}
 	if version > 0 {
@@ -168,6 +183,7 @@ func (s *Server) ScanDrift(ctx context.Context) {
 		s.Log.Debug("drift scan skipped", "err", err)
 		return
 	}
+	s.trackAcks(ctx, ls.ToolConflicts)
 	if ls.Status.Pending != nil {
 		return
 	}
@@ -176,7 +192,12 @@ func (s *Server) ScanDrift(ctx context.Context) {
 		s.Log.Warn("drift scan", "err", err)
 		return
 	}
-	s.syncDrift(ctx, d)
+	d, ok := s.scanRepair(ctx, ls, d)
+	if !ok {
+		return
+	}
+	// A repair may have changed the kernel: record the result even if ctx ends meanwhile.
+	s.syncDrift(context.WithoutCancel(ctx), d)
 }
 
 // driftBanner is the layout's drift banner (spec §3.8).
@@ -202,16 +223,19 @@ func (s *Server) openDriftBanner(ctx context.Context) *driftBanner {
 // ---- drift page ----
 
 // itemsSeen pairs drift items with first-seen times for the "driftitems" template.
+// CanRepair shows the Repair now forms.
 type itemsSeen struct {
-	Items []drift.Item
-	Seen  map[string]time.Time
+	Items     []driftItemView
+	Seen      map[string]time.Time
+	CanRepair bool
 }
 
 type driftPage struct {
 	Confirmed   store.Version
-	Managed     []drift.Item // rulewarden-owned and unowned
-	Hooks       []drift.Item
+	Managed     []driftItemView // rulewarden-owned and unowned
+	Hooks       []driftItemView
 	Tool        []drift.Item
+	LastRepair  *recentRepair // the newest hook.repaired event
 	FirstSeen   map[string]time.Time
 	Resolved    []store.DriftEvent
 	Fingerprint string
@@ -231,27 +255,30 @@ func (s *Server) driftView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := driftPage{Confirmed: d.Confirmed, Pending: ls.Status.Pending != nil, FirstSeen: map[string]time.Time{},
-		Fingerprint: drift.Fingerprint(d.Actionable())}
-	for _, it := range d.Items {
-		switch it.Class {
-		case drift.ClassManaged:
-			p.Managed = append(p.Managed, it)
-		case drift.ClassHook:
-			p.Hooks = append(p.Hooks, it)
-		default:
-			p.Tool = append(p.Tool, it)
-		}
-	}
+		Fingerprint: drift.Fingerprint(d.Actionable()), LastRepair: s.lastHookRepair(r.Context())}
 	all, err := s.Store.ListDriftEvents(r.Context(), store.DriftFilter{Limit: 50})
 	if err != nil {
 		s.internal(w, r, err)
 		return
 	}
+	notes := map[string][]string{}
 	for _, ev := range all {
 		if ev.Resolution == store.DriftOpen {
 			p.FirstSeen[ev.Scope] = ev.DetectedAt
+			notes[ev.Scope] = noteLines(ev.DiffText)
 		} else if len(p.Resolved) < 20 {
 			p.Resolved = append(p.Resolved, ev)
+		}
+	}
+	ps, ds := hooks.Check(d.ConfirmedRS, ls.RS)
+	for _, v := range s.itemViews(d.Items, notes, ps, ds) {
+		switch v.Class {
+		case drift.ClassManaged:
+			p.Managed = append(p.Managed, v)
+		case drift.ClassHook:
+			p.Hooks = append(p.Hooks, v)
+		default:
+			p.Tool = append(p.Tool, v.Item)
 		}
 	}
 	if sc := sess(r); sc != nil {
@@ -332,6 +359,7 @@ func (s *Server) driftAdopt(w http.ResponseWriter, r *http.Request) {
 		if err := s.Store.ResolveDriftEvent(r.Context(), ev.ID, store.DriftAdopted, sc.User.ID, v.ID); err != nil && !errors.Is(err, store.ErrConflict) {
 			s.Log.Warn("drift: resolve adopted", "err", err)
 		}
+		s.backoff.ClearScope(ev.Scope)
 	}
 	s.audit(r, audit.DriftAdopted, "v"+strconv.FormatInt(v.ID, 10), map[string]any{
 		"scopes": scopes, "comment": comment, "since": "v" + strconv.FormatInt(d.Confirmed.ID, 10), "diff": text.String()})

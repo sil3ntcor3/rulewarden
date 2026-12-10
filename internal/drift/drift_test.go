@@ -177,3 +177,28 @@ func TestCompareNilRulesets(t *testing.T) {
 		t.Fatal("everything new should be drift")
 	}
 }
+
+func TestCompareForwardFallbackIsNotDrift(t *testing.T) {
+	// Boot fallback (ADR-0004): Docker has not created DOCKER-USER, so the FORWARD hook sits
+	// first in FORWARD. That matches the confirmed hook in DOCKER-USER.
+	live := strings.NewReplacer(
+		":DOCKER-USER - [0:0]\n", "",
+		"-A FORWARD -j DOCKER-USER\n", "-A FORWARD -j RW-FORWARD\n",
+		"-A DOCKER-USER -j RW-FORWARD\n", "",
+		"-A DOCKER-USER -j RETURN\n", "",
+	).Replace(base)
+	items := Compare(parse(t, base), parse(t, live))
+	for _, it := range items {
+		if it.Class != ClassTool {
+			t.Errorf("unexpected %s:\n%s", it.Scope(), it.Text())
+		}
+	}
+	if len(items) == 0 {
+		t.Error("Docker's chain going away is still tool drift")
+	}
+	// The hook anywhere but first in FORWARD is still hook drift.
+	lower := strings.Replace(live, "-A FORWARD -j RW-FORWARD\n", "-A FORWARD -i eth0 -j ACCEPT\n-A FORWARD -j RW-FORWARD\n", 1)
+	if got := scopes(Actionable(Compare(parse(t, base), parse(t, lower)))); len(got) == 0 {
+		t.Error("hook below a rule in FORWARD: expected drift")
+	}
+}
