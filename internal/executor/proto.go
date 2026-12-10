@@ -140,4 +140,8 @@ type Repair struct {
 	Parent string `json:"parent"`          // the chain the hook is now first in (its effective parent)
 	Wrong  string `json:"wrong"`           // "missing", "moved below N rules", ...
 	Front  string `json:"front,omitempty"` // the rule that had been first in Parent, if any
+	// Verified is true when the ruleset read back after the repair passed hooks.Verify. A
+	// repair the kernel took but that could not be verified is reported with false in a
+	// "failed" outcome.
+	Verified bool `json:"verified"`
 }

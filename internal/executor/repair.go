@@ -18,6 +18,8 @@ import (
 // and the payload is built from that check alone. Requested hooks that are not repaired get
 // a note. The transaction holds only -D and -I lines for the hook rules, is syntax-checked
 // with --test first, is journalled before the kernel is touched and is verified afterwards.
+// Once the kernel took the payload the outcome lists the moves in Repairs, each Verified
+// only when the read-back passed; a failed verification makes the outcome "failed".
 // There is no rollback timer: the repair only re-establishes confirmed placement (the same
 // grounds as the start-up restore), so last-confirmed.rules and the boot file are left as
 // they are. RULEWARDEN_FOREIGN_EDITS does not apply: the hook is rulewarden's own rule,
@@ -110,6 +112,11 @@ func (e *Engine) RepairHooks(ctx context.Context, actor string, refs []string) (
 	if err := e.run.Restore(ctx, payload, false); err != nil {
 		return fail("the kernel rejected the repair; nothing was modified: " + err.Error())
 	}
+	// The kernel took the repair: from here on the outcome names every move it sent, so web
+	// can audit them even when they cannot be verified.
+	for _, p := range todo {
+		o.Repairs = append(o.Repairs, Repair{Hook: p.String(), Parent: p.Effective, Wrong: repairWrong(p), Front: p.Front})
+	}
 	after, _, err := e.snapshot(ctx)
 	if err != nil {
 		return fail("cannot read the ruleset back after the repair: " + err.Error())
@@ -117,8 +124,8 @@ func (e *Engine) RepairHooks(ctx context.Context, actor string, refs []string) (
 	if err := hooks.Verify(after, live, todo); err != nil {
 		return fail(err.Error())
 	}
-	for _, p := range todo {
-		o.Repairs = append(o.Repairs, Repair{Hook: p.String(), Parent: p.Effective, Wrong: repairWrong(p), Front: p.Front})
+	for i := range o.Repairs {
+		o.Repairs[i].Verified = true
 	}
 	o.At = e.cfg.Now().UTC()
 	e.record(*o)
@@ -226,6 +233,10 @@ func touchedText(live *rules.Ruleset, ps []hooks.Problem) string {
 	return b.String()
 }
 
+// RepairInterrupted starts the reason of the failed outcome recoverRepair records. Web audits
+// failed outcomes whose reason starts with it as unverified hook repairs.
+const RepairInterrupted = "hook repair interrupted by an executor restart"
+
 // recoverRepair runs at start-up: a repair record left over means the executor stopped
 // mid-repair. Nothing is rolled back (the repair only re-establishes confirmed placement and
 // the kernel commit is atomic); the drift scan finds whatever is still broken. The outcome
@@ -239,12 +250,12 @@ func (e *Engine) recoverRepair() {
 	// interrupted repair keeps the actor that started it.
 	o := Outcome{ApplyID: newID(), Actor: "hook-repair", Result: "failed", At: e.cfg.Now().UTC()}
 	if err != nil {
-		o.Reason = "a hook repair was interrupted by an executor restart (unreadable record: " + err.Error() + ")"
+		o.Reason = RepairInterrupted + " (unreadable record: " + err.Error() + ")"
 	} else {
 		if r.Actor != "" && r.Actor != "executor" {
 			o.Actor = r.Actor
 		}
-		o.Reason = "hook repair interrupted by an executor restart: " + strings.Join(r.Hooks, ", ")
+		o.Reason = RepairInterrupted + ": " + strings.Join(r.Hooks, ", ")
 	}
 	e.cfg.Log.Warn("leftover hook repair found at start-up; the drift scan will check the hooks again", "reason", o.Reason)
 	if err := e.journal.DeleteRepair(); err != nil {

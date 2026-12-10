@@ -89,7 +89,7 @@ func TestRepairHooksMoved(t *testing.T) {
 	if o.Result != "hooks-repaired" || o.Actor != "drift-scan" || o.At.IsZero() || !validID(o.ApplyID) {
 		t.Fatalf("outcome = %+v", o)
 	}
-	wantRepair := Repair{Hook: inputRef, Parent: "INPUT", Wrong: "moved below 1 rule", Front: "-s 192.0.2.1/32 -j ACCEPT"}
+	wantRepair := Repair{Hook: inputRef, Parent: "INPUT", Wrong: "moved below 1 rule", Front: "-s 192.0.2.1/32 -j ACCEPT", Verified: true}
 	if len(o.Repairs) != 1 || o.Repairs[0] != wantRepair {
 		t.Fatalf("repairs = %+v", o.Repairs)
 	}
@@ -203,7 +203,7 @@ func TestRepairForeignDenyAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Repair{Hook: "filter/DOCKER-USER→RW-FORWARD", Parent: "DOCKER-USER", Wrong: "moved below 1 rule", Front: "-s 192.0.2.5/32 -j RETURN"}
+	want := Repair{Hook: "filter/DOCKER-USER→RW-FORWARD", Parent: "DOCKER-USER", Wrong: "moved below 1 rule", Front: "-s 192.0.2.5/32 -j RETURN", Verified: true}
 	if o.Result != "hooks-repaired" || len(o.Repairs) != 1 || o.Repairs[0] != want {
 		t.Fatalf("outcome = %+v", o)
 	}
@@ -263,7 +263,7 @@ func TestRecoverInterruptedRepair(t *testing.T) {
 				t.Fatal("repair.json left behind")
 			}
 			st := e.Status(ctx)
-			if len(st.Recent) != 1 || st.Recent[0].Result != "failed" || !strings.Contains(st.Recent[0].Reason, "interrupted") {
+			if len(st.Recent) != 1 || st.Recent[0].Result != "failed" || !strings.HasPrefix(st.Recent[0].Reason, RepairInterrupted) {
 				t.Fatalf("recent = %+v", st.Recent)
 			}
 			// Web audits executor-actor failures as failed start-up restores.
@@ -284,13 +284,15 @@ func TestRepairVerifyFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Result != "failed" || !strings.Contains(o.Reason, "filter/INPUT") || len(o.Repairs) != 0 {
+	// The kernel took the repair, so the outcome still names what was sent, unverified.
+	want := []Repair{{Hook: inputRef, Parent: "INPUT", Wrong: "moved below 1 rule", Front: "-s 192.0.2.1/32 -j ACCEPT"}}
+	if o.Result != "failed" || !strings.Contains(o.Reason, "filter/INPUT") || !reflect.DeepEqual(o.Repairs, want) {
 		t.Fatalf("outcome = %+v", o)
 	}
 	if repairJournalExists(t, e.cfg.StateDir) {
 		t.Fatal("repair.json left behind")
 	}
-	if st := e.Status(context.Background()); len(st.Recent) != 1 || st.Recent[0].Result != "failed" {
+	if st := e.Status(context.Background()); len(st.Recent) != 1 || st.Recent[0].Result != "failed" || len(st.Recent[0].Repairs) != 1 {
 		t.Fatalf("recent = %+v", st.Recent)
 	}
 }
@@ -322,7 +324,7 @@ func TestRepairFailures(t *testing.T) {
 		}}
 		e := repairEngine(t, f, managedState, nil)
 		o, err := e.RepairHooks(ctx, "drift-scan", []string{inputRef})
-		if err != nil || o.Result != "failed" || !strings.Contains(o.Reason, "kernel rejected") || len(f.calls) != 2 {
+		if err != nil || o.Result != "failed" || !strings.Contains(o.Reason, "kernel rejected") || len(f.calls) != 2 || len(o.Repairs) != 0 {
 			t.Fatalf("outcome = %+v, %v", o, err)
 		}
 		if repairJournalExists(t, e.cfg.StateDir) {
@@ -343,6 +345,9 @@ func TestRepairFailures(t *testing.T) {
 		o, err := e.RepairHooks(ctx, "drift-scan", []string{inputRef})
 		if err != nil || o.Result != "failed" || !strings.Contains(o.Reason, "iptables-save") {
 			t.Fatalf("outcome = %+v, %v", o, err)
+		}
+		if len(o.Repairs) != 1 || o.Repairs[0].Hook != inputRef || o.Repairs[0].Verified {
+			t.Fatalf("repairs = %+v", o.Repairs)
 		}
 	})
 	t.Run("corrupt last-confirmed", func(t *testing.T) {

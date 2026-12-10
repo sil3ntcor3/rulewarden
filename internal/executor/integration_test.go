@@ -702,8 +702,8 @@ func repairSetup(t *testing.T, run Runner, hook ...string) (*Engine, string) {
 	return e, confirmed
 }
 
-// checkRepaired asserts a hooks-repaired outcome with exactly want, the confirmed state left
-// as it was and no repair journal left behind.
+// checkRepaired asserts a hooks-repaired outcome with exactly want, each verified, the
+// confirmed state left as it was and no repair journal left behind.
 func checkRepaired(t *testing.T, e *Engine, confirmed string, o *Outcome, err error, want ...Repair) {
 	t.Helper()
 	if err != nil {
@@ -713,6 +713,7 @@ func checkRepaired(t *testing.T, e *Engine, confirmed string, o *Outcome, err er
 		t.Fatalf("outcome = %+v", o)
 	}
 	for i := range want {
+		want[i].Verified = true
 		if o.Repairs[i] != want[i] {
 			t.Errorf("repair %d = %+v, want %+v", i, o.Repairs[i], want[i])
 		}
