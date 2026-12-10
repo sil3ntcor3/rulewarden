@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
@@ -58,26 +59,30 @@ func (s *Server) persistRewrite(w http.ResponseWriter, r *http.Request) {
 const settingRestoresSeen = "persist.restores_seen"
 
 // auditRestores records the executor's start-up restores (and failed attempts) in the audit
-// log, once each. The caller holds s.reconcile.
+// log, once each, and the hook repairs it found interrupted at start-up (auditInterrupted).
+// The caller holds s.reconcile.
 func (s *Server) auditRestores(ctx context.Context, st *executor.Status) {
 	var seen time.Time
 	_ = s.Store.GetSetting(ctx, settingRestoresSeen, &seen)
 	newest := seen
 	for i := len(st.Recent) - 1; i >= 0; i-- { // oldest first
 		o := st.Recent[i]
-		if o.Actor != "executor" || !o.At.After(seen) {
+		if !o.At.After(seen) {
 			continue
 		}
-		typ := audit.PersistRestored
-		switch o.Result {
-		case "restored":
-		case "failed":
-			typ = audit.PersistRestoreFail
+		switch {
+		case o.Actor != "executor":
+			if o.Result != "failed" || !strings.HasPrefix(o.Reason, executor.RepairInterrupted) {
+				continue
+			}
+			s.auditInterrupted(ctx, o)
+		case o.Result == "restored":
+			s.auditRestore(ctx, audit.PersistRestored, o)
+		case o.Result == "failed":
+			s.auditRestore(ctx, audit.PersistRestoreFail, o)
 		default:
 			continue
 		}
-		s.auditEvent(ctx, audit.Event{ActorName: "executor", Type: typ, Target: o.ApplyID,
-			Details: map[string]any{"reason": o.Reason, "at": o.At.UTC().Format(time.RFC3339)}})
 		if o.At.After(newest) {
 			newest = o.At
 		}
@@ -87,6 +92,11 @@ func (s *Server) auditRestores(ctx context.Context, st *executor.Status) {
 			s.Log.Warn("persist: remember audited restores", "err", err)
 		}
 	}
+}
+
+func (s *Server) auditRestore(ctx context.Context, typ audit.Type, o executor.Outcome) {
+	s.auditEvent(ctx, audit.Event{ActorName: "executor", Type: typ, Target: o.ApplyID,
+		Details: map[string]any{"reason": o.Reason, "at": o.At.UTC().Format(time.RFC3339)}})
 }
 
 // persistedNote tells the user whether a confirmed state was written to the boot file.

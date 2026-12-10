@@ -17,11 +17,29 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 )
 
+// maxFlash is the longest flash message, in bytes, that flashDecode accepts.
+const maxFlash = 500
+
 func flashEncode(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+// flashFit returns prefix+body+suffix, with body cut short (at a rune boundary, ending in
+// "…") so the whole stays within maxFlash bytes.
+func flashFit(prefix, body, suffix string) string {
+	const ellipsis = "…"
+	room := maxFlash - len(prefix) - len(suffix)
+	if len(body) > room {
+		cut := max(room-len(ellipsis), 0)
+		for cut > 0 && !utf8.RuneStart(body[cut]) {
+			cut--
+		}
+		body = body[:cut] + ellipsis
+	}
+	return prefix + body + suffix
+}
 
 func flashDecode(s string) string {
 	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil || !utf8.Valid(b) || len(b) > 500 {
+	if err != nil || !utf8.Valid(b) || len(b) > maxFlash {
 		return ""
 	}
 	return string(b)

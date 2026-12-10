@@ -16,7 +16,7 @@
 {{else}}
 <p>Live ruleset compared with the last confirmed version, <a href="/history/{{.Confirmed.ID}}">v{{.Confirmed.ID}}</a> ({{.Confirmed.Kind}}, {{ago .Confirmed.CreatedAt}}). <span class="muted">Lines marked + are live but not in v{{.Confirmed.ID}}; − are in v{{.Confirmed.ID}} but gone; ~ moved.</span></p>
 {{if .Pending}}<p class="notice warn">⏱ An apply is pending. Until it is confirmed or rolled back, differences are expected and drift isn't recorded.</p>{{end}}
-{{with .LastRepair}}<p class="muted">Recent hook repairs: <code>{{.Hook}}</code> was put back first {{ago .At}} ({{ts .At}}).{{if $.Can "admin"}} <a href="/audit?q=hook.repaired">All hook repairs in the audit log</a>{{end}}</p>{{end}}
+{{with .LastRepair}}<p class="muted">Recent hook repairs: {{if not .Unverified}}<code>{{.Hook}}</code> was put back first{{else if .Hook}}the repair of <code>{{.Hook}}</code> could not be verified{{else}}a hook repair could not be verified{{end}} {{ago .At}} ({{ts .At}}).{{if $.Can "admin"}} <a href="/audit?q=hook.repaired">All hook repairs in the audit log</a>{{end}}</p>{{end}}
 
 {{if or .Managed .Hooks}}
 {{if .Managed}}

@@ -45,7 +45,7 @@
   <label class="inline"><input type="checkbox" name="enabled" value="1" {{if .Data.HookRepair}}checked{{end}}> Repair rulewarden's hooks automatically</label>
   <button type="submit" {{if not .Data.StepUp.Done}}disabled{{end}}>Save</button>
 </form>
-<p class="muted">When a scan finds a jump into a rulewarden chain missing or below other rules (for example after Docker restarts), the executor puts it back first, with no rollback timer, and the repair is audited. A hook repaired 3 times in 10 minutes is paused and shown as drift with a Repair now button. Turning this off shows moved hooks as drift only.</p>
+<p class="muted">When a scan finds a jump into a rulewarden chain below other rules or copied elsewhere (for example after Docker restarts), the executor puts it back first, with no rollback timer, and the repair is audited. A jump deleted from every chain is not put back automatically (it may be the emergency unhook): it shows as drift with a Repair now button. A hook repaired 3 times in 10 minutes is paused and shown as drift with a Repair now button. Turning this off shows moved hooks as drift only.</p>
 <h2 id="persistence">Persistence across reboots</h2>
 {{with .Exec}}
 <dl class="facts">
