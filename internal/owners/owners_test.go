@@ -2,6 +2,7 @@ package owners
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
@@ -285,5 +286,22 @@ func TestParseNftBaseChainsVariants(t *testing.T) {
 	}
 	if ParseNftBaseChains("") != nil {
 		t.Error("empty input should give nil")
+	}
+}
+
+// A long line (a big set, say) must not hide the base chains after it.
+func TestParseNftBaseChainsLongLine(t *testing.T) {
+	elems := strings.Repeat("192.0.2.1, ", 20000) // ~220 KB on one line
+	text := "table inet vpnclient {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t}\n" +
+		"\tset blocked {\n\t\ttype ipv4_addr\n\t\telements = { " + elems + "192.0.2.2 }\n\t}\n" +
+		"\tchain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n\t}\n}\n"
+	got := ParseNftBaseChains(text)
+	if len(got) != 2 || got[0].Name != "input" || got[1].Name != "forward" {
+		t.Fatalf("got %+v, want input and forward", got)
+	}
+	// A line past the scanner's limit stops the parse; what came before is kept.
+	huge := strings.Replace(text, elems, strings.Repeat("192.0.2.1, ", 500000), 1) // ~5.5 MB
+	if got := ParseNftBaseChains(huge); len(got) != 1 || got[0].Name != "input" {
+		t.Fatalf("got %+v, want input only", got)
 	}
 }

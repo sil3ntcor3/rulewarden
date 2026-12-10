@@ -67,12 +67,21 @@ func (b BaseChain) Drops() bool {
 	return b.Policy == "drop" && (b.Hook == "input" || b.Hook == "forward")
 }
 
+// Line limits for ParseNftBaseChains: a table's listing can hold long lines (a set's
+// elements are printed on one line).
+const (
+	nftLineStart = 64 * 1024
+	nftLineMax   = 4 * 1024 * 1024
+)
+
 // ParseNftBaseChains parses the output of `nft list table <family> <name>` for one table and
-// returns its base chains. Regular chains, rules and unknown lines are ignored.
+// returns its base chains. Regular chains, rules and unknown lines are ignored. A line longer
+// than nftLineMax ends the parse: the base chains found before it are returned.
 func ParseNftBaseChains(text string) []BaseChain {
 	var res []BaseChain
 	cur := ""
 	sc := bufio.NewScanner(strings.NewReader(text))
+	sc.Buffer(make([]byte, 0, nftLineStart), nftLineMax)
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
 		if len(f) == 0 {
@@ -112,6 +121,11 @@ func ParseNftBaseChains(text string) []BaseChain {
 			res = append(res, bc)
 		}
 		cur = ""
+	}
+	if err := sc.Err(); err != nil {
+		// Only bufio.ErrTooLong is possible on a string reader: the base chains found before
+		// the long line are still worth showing.
+		return res
 	}
 	return res
 }
