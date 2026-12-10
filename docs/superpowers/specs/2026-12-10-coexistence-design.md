@@ -227,7 +227,27 @@ Cards per ui-ux-spec §3.9, each with status, what rulewarden does, and why:
 - **Other tools:** owners present with lock state, and the full prefix list (defaults plus the
   executor's extra prefixes) with the env var that extends it.
 
-### 6. Docs
+### 6. Verification on the dev host (maintainer's decision)
+
+Repair is verified live **only with an INPUT hook**, never `DOCKER-USER` (the dev host's Docker
+chains stay untouched). Procedure, following CLAUDE.md's host-safety rules:
+
+1. Read-only first: save the current ruleset and confirm no rulewarden hook exists in FORWARD
+   or `DOCKER-USER`.
+2. When the maintainer is ready: fresh baseline (`iptables-save > ~/fw-baseline-<ts>.rules`) and
+   the 5-minute dead-man switch.
+3. Through the UI, give `RW-INPUT` a hook at INPUT position 1 (with no rules in `RW-INPUT`, or a
+   harmless LOG rule) and confirm the apply.
+4. Insert one harmless rule above the hook by hand (for example an ACCEPT for 192.0.2.1 from
+   TEST-NET-1), so the hook is no longer first; wait one scan; check the hook is back at
+   position 1, the hand-inserted rule is still there, and `hook.repaired` is in the audit log.
+5. Confirm SSH still works, cancel the dead-man switch, remove the test hook and rule through
+   the normal flows, and diff the live ruleset against the baseline for the maintainer.
+
+Until that session the stack runs with `drift.hook_repair` as deployed, which is harmless there
+because the dev host has no rulewarden hooks.
+
+### 7. Docs
 
 ADR-0005 (status Accepted, §5 hook repair as built, invariant exception, §6 ufw-installed row,
 prefix list), ADR-0004 (Docker 29 finding), CLAUDE.md invariant 3, architecture.md, ui-ux-spec
