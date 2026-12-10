@@ -653,6 +653,18 @@ type coexPage struct {
 	Backend      string
 	Version      string
 	ReadOnly     string
+	Conflicts    []conflictBanner // active ufw/firewalld with their acknowledgements
+	StepUp       stepUpView
+}
+
+// Unacked reports an active ufw or firewalld nobody has acknowledged.
+func (p coexPage) Unacked() bool {
+	for _, c := range p.Conflicts {
+		if !c.Acked {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) coexistence(w http.ResponseWriter, r *http.Request) {
@@ -665,6 +677,7 @@ func (s *Server) coexistence(w http.ResponseWriter, r *http.Request) {
 		Tools: ls.Tools, Unlocked: ls.Unlocked, Native: ls.Snapshot.NativeTables,
 		Bridges: lockout.Bridges(ls.RS), Ports: lockout.PublishedPorts(ls.RS),
 		ForeignEdits: ls.Status.ForeignEdits, Backend: ls.Status.Backend, Version: ls.Status.IptablesVersion,
-		ReadOnly: ls.Status.ReadOnlyReason,
+		ReadOnly: ls.Status.ReadOnlyReason, Conflicts: s.conflictBanners(r.Context(), ls.ToolConflicts),
+		StepUp: s.stepUpFor(sess(r), "/coexistence"),
 	})
 }

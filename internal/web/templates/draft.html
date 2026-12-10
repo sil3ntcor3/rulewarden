@@ -14,6 +14,13 @@
   <p><a href="/history/{{.VersionID}}">v{{.VersionID}}</a> was rolled back{{if .Reason}} ({{.Reason}}){{end}}{{if not .At.IsZero}} {{ago .At}}{{end}}. Your draft still holds the same changes to {{join .Chains ", "}}, so applying again retries them. Edit or discard the draft if you don't want them.</p>
 </div>
 {{end}}
+{{range .ToolConflicts}}
+<div class="caution-box" role="alert">
+  <h2>⛔ {{.Tool}} is managing this firewall</h2>
+  <p>{{ticks .Text}}</p>
+  <p>An admin must acknowledge this on the Coexistence page before changes can be applied. <a href="/coexistence">Open Coexistence</a></p>
+</div>
+{{end}}
 {{if .Drift}}
 <div class="caution-box" role="alert">
   <h2>⚠ Unresolved drift</h2>

@@ -52,7 +52,9 @@ type draftReview struct {
 	Pending     bool
 	Drift       []string      // chains with unresolved drift the draft would absorb
 	Leftover    *leftoverView // changes from the user's last apply, which was rolled back
-	drift       driftResult   // for draftApply, which records it before applying
+	// ToolConflicts are the active ufw/firewalld nobody has acknowledged: no apply until then.
+	ToolConflicts []conflictBanner
+	drift         driftResult // for draftApply, which records it before applying
 }
 
 // leftoverView tells the user that their draft still holds an apply that was rolled back.
@@ -65,7 +67,8 @@ type leftoverView struct {
 
 func (dr draftReview) CanApply() bool {
 	return len(dr.Draft.ChangeSet.Changes) > 0 && len(dr.Issues) == 0 && len(dr.Conflicts) == 0 &&
-		len(dr.LockedAcks) == 0 && !dr.ForeignDeny && !dr.Pending && len(dr.Drift) == 0
+		len(dr.LockedAcks) == 0 && !dr.ForeignDeny && !dr.Pending && len(dr.Drift) == 0 &&
+		len(dr.ToolConflicts) == 0
 }
 
 func revertKey(uid int64) string { return "draft.revert_of." + strconv.FormatInt(uid, 10) }
@@ -82,6 +85,7 @@ func (s *Server) review(r *http.Request, ls *liveState, d store.Draft) draftRevi
 		return dr
 	}
 	dr.Leftover = s.leftover(r.Context(), d)
+	dr.ToolConflicts = s.unackedConflicts(r.Context(), ls.ToolConflicts)
 	drs, issues := s.classifyDraft(ls, d.ChangeSet)
 	for _, is := range issues {
 		if strings.HasPrefix(is.Path, "conflict:") {

@@ -11,6 +11,18 @@
   {{range .Tools}}<p><span class="badge owner-tool">{{.}}</span> {{if index $.Data.Unlocked .}}🔓 unlocked{{else}}🔒 locked{{end}}</p>{{else}}<p>None detected.</p>{{end}}
   <p class="muted">ufw and firewalld are detected by their chain names. A tool that is installed but has no rules isn't listed.</p>
 </section>
+<section class="card"><h2>ufw and firewalld</h2>
+  {{range .Conflicts}}
+  <p><span class="badge owner-tool">{{.Tool}}</span> active · {{if .Acked}}acknowledged by {{.By}} on {{ts .At}}{{else}}<strong>not acknowledged</strong>: drafts can't be applied{{end}}</p>
+  {{if and (not .Acked) ($.Can "admin")}}
+  <form method="post" action="/coexistence/ack">
+    <input type="hidden" name="tool" value="{{.Tool}}">
+    <button type="submit" {{if not $.Data.StepUp.Done}}disabled{{end}} data-confirm="Acknowledge that {{.Tool}} manages this firewall alongside rulewarden? Applies are allowed again; the banner stays.">Acknowledge {{.Tool}}</button>
+  </form>
+  {{end}}
+  {{else}}<p>Neither is active.</p>{{end}}
+  {{if and .Unacked ($.Can "admin")}}{{template "stepup" .StepUp}}{{end}}
+</section>
 <section class="card"><h2>Native nftables tables</h2>
   {{range .Native}}<p>{{.Family}} {{.Name}} <span class="badge">{{.Owner}}</span></p>{{else}}<p>None.</p>{{end}}
   {{if .Native}}<p class="notice warn">⚠ They filter independently of iptables. <a href="/ruleset/nft">View them</a>.</p>{{end}}

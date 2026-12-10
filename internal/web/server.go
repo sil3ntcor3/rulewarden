@@ -67,6 +67,9 @@ type Server struct {
 	syslogMu sync.Mutex // serialises syslog setting changes
 
 	backoff *repairBackoff // automatic hook repairs per hook (in memory)
+
+	conflicts conflictCache // active ufw/firewalld for the banners (refreshed by every live read)
+	ackMu     sync.Mutex    // serialises changes to the coexistence.ack setting
 }
 
 // New parses the templates and returns the server.
@@ -215,6 +218,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /transfer/export", s.minRole(v, s.transferExport))
 	mux.HandleFunc("POST /transfer/import", s.minRole(o, s.transferImport))
 	mux.HandleFunc("GET /coexistence", s.minRole(v, s.coexistence))
+	mux.HandleFunc("POST /coexistence/ack", s.minRole(a, s.coexAckSet))
 	mux.HandleFunc("GET /wizards", s.minRole(o, s.wizardsIndex))
 	mux.HandleFunc("GET /wizards/{name}", s.minRole(o, s.wizardForm))
 	mux.HandleFunc("POST /wizards/{name}", s.minRole(o, s.wizardForm))
@@ -347,19 +351,22 @@ func (s *Server) auditEvent(ctx context.Context, ev audit.Event) {
 
 // pageData is passed to every template.
 type pageData struct {
-	Title    string
-	Nav      string
-	S        *sessionCtx
-	Cfg      Config
-	Exec     *executor.Status
-	ExecErr  string
-	Pending  *pendingView
-	Drift    *driftBanner
-	Persist  *persistNotice
-	Flash    string
-	FlashErr string
-	ReqID    string
-	Data     any
+	Title   string
+	Nav     string
+	S       *sessionCtx
+	Cfg     Config
+	Exec    *executor.Status
+	ExecErr string
+	Pending *pendingView
+	Drift   *driftBanner
+	Persist *persistNotice
+	// Conflicts are the ufw/firewalld banners (from the cache, so pages that don't read live
+	// state show them too).
+	Conflicts []conflictBanner
+	Flash     string
+	FlashErr  string
+	ReqID     string
+	Data      any
 }
 
 // Authed reports a fully authenticated session (chrome and navigation are shown).
@@ -396,6 +403,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, page
 			pd.Persist = persistNoticeFor(st)
 		}
 		pd.Drift = s.openDriftBanner(r.Context())
+		pd.Conflicts = s.conflictBanners(r.Context(), s.conflicts.get())
 	}
 	var buf strings.Builder
 	if err := t.ExecuteTemplate(&buf, "layout.html", pd); err != nil {

@@ -183,6 +183,7 @@ func (s *Server) ScanDrift(ctx context.Context) {
 		s.Log.Debug("drift scan skipped", "err", err)
 		return
 	}
+	s.trackAcks(ctx, ls.ToolConflicts)
 	if ls.Status.Pending != nil {
 		return
 	}

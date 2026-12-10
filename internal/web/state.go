@@ -21,6 +21,8 @@ type liveState struct {
 	RS       *rules.Ruleset
 	Tools    []string // tool owners present
 	Unlocked map[string]bool
+	// ToolConflicts are the firewall managers active alongside rulewarden (owners.Conflicts).
+	ToolConflicts []string
 }
 
 const settingUnlocked = "protection.unlocked_owners"
@@ -61,7 +63,10 @@ func (s *Server) live(ctx context.Context, counters bool) (*liveState, error) {
 		return nil, fmt.Errorf("cannot parse the live ruleset: %w", err)
 	}
 	tools := s.classifier(st).Classify(rs)
-	return &liveState{Snapshot: snap, Status: st, RS: rs, Tools: tools, Unlocked: s.unlockedOwners(ctx)}, nil
+	conflicts := owners.Conflicts(rs, snap.NativeTables)
+	s.conflicts.set(conflicts) // the layout's banners follow the newest live state
+	return &liveState{Snapshot: snap, Status: st, RS: rs, Tools: tools, Unlocked: s.unlockedOwners(ctx),
+		ToolConflicts: conflicts}, nil
 }
 
 // editable reports whether a chain or rule with this owner may be edited now.

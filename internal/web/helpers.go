@@ -41,7 +41,8 @@ var funcs = template.FuncMap{
 		}
 		return buf.String()
 	},
-	"join": strings.Join,
+	"join":  strings.Join,
+	"ticks": ticks,
 	"svcLabel": func(s string) string {
 		return map[string]string{"ssh": "SSH (22/tcp)", "http": "HTTP (80/tcp)", "https": "HTTPS (443/tcp)",
 			"dns": "DNS (53 tcp+udp)", "wireguard": "WireGuard (51820/udp)", "custom": "Custom"}[s]
