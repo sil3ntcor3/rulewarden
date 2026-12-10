@@ -195,6 +195,40 @@ func TestCheckNoDockerUser(t *testing.T) {
 	}
 }
 
+// A hook confirmed first in FORWARD stays in FORWARD even on a Docker host: only a hook
+// confirmed in DOCKER-USER falls back to FORWARD, and only it looks for strays in FORWARD.
+func TestCheckForwardHookStaysInForward(t *testing.T) {
+	both := []string{
+		":DOCKER", ":DOCKER-USER", ":RW-FORWARD", ":RW-FWD",
+		"-A FORWARD -j RW-FWD",
+		"-A FORWARD -j DOCKER-USER",
+		"-A FORWARD -o docker0 -j DOCKER",
+		"-A DOCKER-USER -j RW-FORWARD",
+		"-A RW-FORWARD -s 198.51.100.0/24 -j DROP",
+		"-A RW-FWD -s 203.0.113.0/24 -j DROP",
+	}
+	forwardOnly := replace(both, "-A DOCKER-USER -j RW-FORWARD")
+	forwardOnly = replace(forwardOnly, ":RW-FORWARD")
+	forwardOnly = replace(forwardOnly, "-A RW-FORWARD -s 198.51.100.0/24 -j DROP")
+	// (a) Confirmed at FORWARD 1, DOCKER-USER present live, hook still first in FORWARD.
+	if ps, ds := Check(parse(t, filter(forwardOnly...)), parse(t, filter(forwardOnly...))); len(ps) != 0 || len(ds) != 0 {
+		t.Fatalf("FORWARD hook in place: problems %+v, declined %+v", ps, ds)
+	}
+	// (b) Position-1 hooks in both FORWARD and DOCKER-USER, both in place live.
+	confirmed := parse(t, filter(both...))
+	if ps, ds := Check(confirmed, parse(t, filter(both...))); len(ps) != 0 || len(ds) != 0 {
+		t.Fatalf("both hooks in place: problems %+v, declined %+v", ps, ds)
+	}
+	// The FORWARD hook moved below Docker's jump is repaired in FORWARD, not DOCKER-USER.
+	moved := replace(both, "-A FORWARD -j RW-FWD")
+	moved = replace(moved, "-A FORWARD -j DOCKER-USER", "-A FORWARD -j DOCKER-USER", "-A FORWARD -j RW-FWD")
+	p := checkOne(t, confirmed, parse(t, filter(moved...)))
+	if p.Ref != (Ref{Table: "filter", Parent: "FORWARD", Target: "RW-FWD"}) || p.Effective != "FORWARD" ||
+		p.Below != 1 || p.Front != "-j DOCKER-USER" || !reflect.DeepEqual(p.Copies, []string{"FORWARD"}) {
+		t.Fatalf("problem %+v", p)
+	}
+}
+
 func TestCheckIgnoresLowerHooks(t *testing.T) {
 	confirmed := parse(t, filter(":RW-INPUT",
 		"-A INPUT -i lo -j ACCEPT",
@@ -277,7 +311,7 @@ func TestEffectiveParent(t *testing.T) {
 		{Ref{"filter", "DOCKER-USER", "RW-FORWARD"}, withDU, "DOCKER-USER"},
 		{Ref{"filter", "DOCKER-USER", "RW-FORWARD"}, without, "FORWARD"},
 		{Ref{"filter", "FORWARD", "RW-FORWARD"}, without, "FORWARD"},
-		{Ref{"filter", "FORWARD", "RW-FORWARD"}, withDU, "DOCKER-USER"},
+		{Ref{"filter", "FORWARD", "RW-FORWARD"}, withDU, "FORWARD"},
 		{Ref{"mangle", "FORWARD", "RW-MARK"}, withDU, "FORWARD"},
 		{Ref{"filter", "DOCKER-USER", "RW-FORWARD"}, nil, "FORWARD"},
 	}

@@ -7,9 +7,11 @@
 // lower is left to normal drift handling.
 //
 // The FORWARD hook needs care: on a Docker host it lives in DOCKER-USER, but the boot file
-// puts it first in FORWARD because DOCKER-USER does not exist yet at boot (ADR-0004). Its
-// effective parent is therefore DOCKER-USER when that chain exists live and FORWARD
-// otherwise, and a copy in the other of the two chains is a stray to remove.
+// puts it first in FORWARD because DOCKER-USER does not exist yet at boot (ADR-0004). A hook
+// confirmed in DOCKER-USER therefore has the effective parent DOCKER-USER when that chain
+// exists live and FORWARD otherwise, and a copy in the other of the two chains is a stray
+// to remove. Every other hook, including one confirmed in FORWARD, stays in its confirmed
+// parent.
 //
 // The package is pure: it reads rulesets and returns values. Rendering the repair payload is
 // rules.BuildHookRepair.
@@ -85,8 +87,10 @@ type Declined struct {
 
 // Check compares the hooks that are first in their parent in confirmed with live and
 // returns the ones to repair and the ones it declines, each sorted by Ref.String().
-// A hook is declined when its target chain or (for anything but the FORWARD hook) its
-// parent does not exist live.
+// A hook is looked for in its effective parent (EffectiveParent); a hook confirmed in
+// DOCKER-USER is also looked for in the other of DOCKER-USER and FORWARD, where any copy is
+// a stray. A hook is declined when its target chain or its effective parent does not exist
+// live.
 func Check(confirmed, live *rules.Ruleset) ([]Problem, []Declined) {
 	if confirmed == nil || live == nil {
 		return nil, nil
@@ -145,9 +149,9 @@ func check(ref Ref, hook *rules.Rule, live *rules.Ruleset) (*Problem, *Declined)
 	return p, nil
 }
 
-// EffectiveParent returns the chain ref's hook belongs in live: for the filter FORWARD hook
-// (confirmed parent FORWARD or DOCKER-USER) DOCKER-USER when it exists live, else FORWARD;
-// for every other hook its confirmed parent.
+// EffectiveParent returns the chain ref's hook belongs in live: for a hook confirmed in
+// filter DOCKER-USER, DOCKER-USER when it exists live, else FORWARD (the boot fallback);
+// for every other hook, including one confirmed in FORWARD, its confirmed parent.
 func EffectiveParent(ref Ref, live *rules.Ruleset) string {
 	if !forwardHook(ref) {
 		return ref.Parent
@@ -158,11 +162,14 @@ func EffectiveParent(ref Ref, live *rules.Ruleset) string {
 	return forward
 }
 
+// forwardHook reports whether ref is the FORWARD hook of a Docker host: confirmed in
+// filter DOCKER-USER.
 func forwardHook(ref Ref) bool {
-	return ref.Table == "filter" && (ref.Parent == forward || ref.Parent == dockerUser)
+	return ref.Table == "filter" && ref.Parent == dockerUser
 }
 
-// otherParent is the FORWARD parent that is not eff, or "" for any other hook.
+// otherParent is, for a hook confirmed in DOCKER-USER, whichever of DOCKER-USER and FORWARD
+// is not eff; "" for any other hook.
 func otherParent(ref Ref, eff string) string {
 	switch {
 	case !forwardHook(ref):
