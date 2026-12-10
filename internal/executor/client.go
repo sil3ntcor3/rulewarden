@@ -119,3 +119,13 @@ func (c Client) RewriteBootFile(ctx context.Context, actor string) (*Outcome, er
 	}
 	return r.Outcome, nil
 }
+
+// RepairHooks asks the executor to put the given hooks (hooks.Ref strings) back first in
+// their parent chains. The executor repairs only those its own check finds broken.
+func (c Client) RepairHooks(ctx context.Context, actor string, hooks []string) (*Outcome, error) {
+	r, err := c.do(ctx, Request{Op: OpRepairHooks, Actor: actor, Hooks: hooks})
+	if err != nil {
+		return nil, err
+	}
+	return r.Outcome, nil
+}

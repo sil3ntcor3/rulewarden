@@ -92,7 +92,8 @@ func (e *Engine) snapshot(ctx context.Context) (*rules.Ruleset, string, error) {
 	return rs, text, nil
 }
 
-// Recover must run at start-up: a pending apply that survived a restart was never confirmed,
+// Recover must run at start-up: a leftover hook repair record is recorded as an interrupted
+// repair (recoverRepair). A pending apply that survived a restart was never confirmed,
 // so it is rolled back unconditionally. Then, if rulewarden's chains are missing entirely, the
 // last confirmed state is restored (see restoreIfMissing).
 func (e *Engine) Recover(ctx context.Context) error {
@@ -101,6 +102,7 @@ func (e *Engine) Recover(ctx context.Context) error {
 		return err
 	}
 	e.loadOutcomes()
+	e.recoverRepair()
 	if p == nil {
 		e.restoreIfMissing(ctx)
 		return nil

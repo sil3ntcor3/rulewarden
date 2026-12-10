@@ -204,6 +204,12 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 			return asErr(err)
 		}
 		return Response{OK: true, Outcome: o}
+	case OpRepairHooks:
+		o, err := s.Engine.RepairHooks(ctx, req.Actor, req.Hooks)
+		if err != nil {
+			return asErr(err)
+		}
+		return Response{OK: true, Outcome: o}
 	default:
 		return Response{Error: errf(CodeBadRequest, "unknown op %q", req.Op)}
 	}

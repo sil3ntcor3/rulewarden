@@ -26,6 +26,8 @@ const (
 	OpRollback = "rollback"
 	OpPersist  = "persist"           // record the live state as confirmed (drift adopt)
 	OpRewrite  = "rewrite-boot-file" // write the boot file again from the last confirmed state
+	// OpRepairHooks puts rulewarden's hooks back first in their parent, with no timer.
+	OpRepairHooks = "repair-hooks"
 )
 
 // Request is one JSON request on the executor socket.
@@ -39,6 +41,7 @@ type Request struct {
 	RollbackSeconds int              `json:"rollback_seconds,omitempty"`
 	Counters        bool             `json:"counters,omitempty"`
 	ExpectHash      string           `json:"expect_hash,omitempty"` // persist: persist.StateHash of the reviewed state
+	Hooks           []string         `json:"hooks,omitempty"`       // repair-hooks: hooks.Ref strings to repair
 }
 
 // Error codes returned to the web service.
@@ -121,11 +124,20 @@ type ApplyResult struct {
 type Outcome struct {
 	ApplyID   string    `json:"apply_id"`
 	Actor     string    `json:"actor"`
-	Result    string    `json:"result"` // "confirmed", "rolled_back", "failed", "restored", "persisted", "boot-file-rewritten"
+	Result    string    `json:"result"` // "confirmed", "rolled_back", "failed", "restored", "persisted", "boot-file-rewritten", "hooks-repaired"
 	Reason    string    `json:"reason,omitempty"`
 	At        time.Time `json:"at"`
 	Conflicts []string  `json:"conflicts,omitempty"`
 	Fallback  string    `json:"fallback,omitempty"`  // "", "plain", "minimal-safe"
 	Persisted bool      `json:"persisted,omitempty"` // the boot file was written
-	Notes     []string  `json:"notes,omitempty"`     // rules left out of the boot file, persistence errors
+	Notes     []string  `json:"notes,omitempty"`     // rules left out of the boot file, persistence errors, declined hooks
+	Repairs   []Repair  `json:"repairs,omitempty"`   // repair-hooks: the hooks put back
+}
+
+// Repair describes one hook that repair-hooks put back first in its parent.
+type Repair struct {
+	Hook   string `json:"hook"`            // hooks.Ref string, for example "filter/INPUT→RW-INPUT"
+	Parent string `json:"parent"`          // the chain the hook is now first in (its effective parent)
+	Wrong  string `json:"wrong"`           // "missing", "moved below N rules", ...
+	Front  string `json:"front,omitempty"` // the rule that had been first in Parent, if any
 }
