@@ -21,6 +21,7 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/executor"
+	"github.com/sil3ntcor3/rulewarden/internal/owners"
 	"github.com/sil3ntcor3/rulewarden/internal/persist"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
@@ -76,6 +77,10 @@ type fakeExec struct {
 	repairFn    func(actor string, hooks []string) (*executor.Outcome, error)
 	repairCalls []repairCall
 	snapshotErr error // Snapshot fails while set
+	// native nftables tables, their `nft list table` text and the executor's extra prefixes
+	native     []owners.NativeTable
+	nativeText map[string]string
+	extra      []owners.Prefix
 }
 
 type repairCall struct {
@@ -88,7 +93,7 @@ func (f *fakeExec) Status(context.Context) (*executor.Status, error) {
 	defer f.mu.Unlock()
 	st := &executor.Status{Version: "test", Backend: "nft", IptablesVersion: "v1.8.11 (nf_tables)",
 		ForeignEdits: true, PersistMode: f.status.PersistMode, PersistDetected: f.status.PersistDetected,
-		PersistFile: f.status.PersistFile, HasConfirmed: f.status.HasConfirmed, MinTimer: 15, MaxTimer: 600, Recent: f.recent}
+		PersistFile: f.status.PersistFile, ExtraPrefixes: f.extra, HasConfirmed: f.status.HasConfirmed, MinTimer: 15, MaxTimer: 600, Recent: f.recent}
 	if st.PersistMode == "" {
 		st.PersistMode = executor.PersistNone
 	}
@@ -105,7 +110,7 @@ func (f *fakeExec) Snapshot(context.Context, bool) (*executor.Snapshot, error) {
 	if f.snapshotErr != nil {
 		return nil, f.snapshotErr
 	}
-	return &executor.Snapshot{Taken: time.Now(), SaveText: f.text}, nil
+	return &executor.Snapshot{Taken: time.Now(), SaveText: f.text, NativeTables: f.native, NativeText: f.nativeText}, nil
 }
 
 func (f *fakeExec) Apply(_ context.Context, id, actor string, cs rules.ChangeSet, secs int) (*executor.ApplyResult, error) {
