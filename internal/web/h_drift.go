@@ -191,8 +191,12 @@ func (s *Server) ScanDrift(ctx context.Context) {
 		s.Log.Warn("drift scan", "err", err)
 		return
 	}
-	d = s.scanRepair(ctx, ls, d)
-	s.syncDrift(ctx, d)
+	d, ok := s.scanRepair(ctx, ls, d)
+	if !ok {
+		return
+	}
+	// A repair may have changed the kernel: record the result even if ctx ends meanwhile.
+	s.syncDrift(context.WithoutCancel(ctx), d)
 }
 
 // driftBanner is the layout's drift banner (spec §3.8).
@@ -265,8 +269,8 @@ func (s *Server) driftView(w http.ResponseWriter, r *http.Request) {
 			p.Resolved = append(p.Resolved, ev)
 		}
 	}
-	ps, _ := hooks.Check(d.ConfirmedRS, ls.RS)
-	for _, v := range s.itemViews(d.Items, notes, ps) {
+	ps, ds := hooks.Check(d.ConfirmedRS, ls.RS)
+	for _, v := range s.itemViews(d.Items, notes, ps, ds) {
 		switch v.Class {
 		case drift.ClassManaged:
 			p.Managed = append(p.Managed, v)

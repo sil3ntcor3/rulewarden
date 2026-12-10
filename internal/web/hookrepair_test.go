@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"html"
 	"net/http"
 	"net/url"
@@ -489,5 +490,84 @@ func TestBackoffClearsOnDiscard(t *testing.T) {
 	}
 	if h.srv.backoff.Paused(inputRef) {
 		t.Fatal("discarding the hook's drift should clear its backoff")
+	}
+}
+
+func TestScanRescanFailsRecordsNoDrift(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.onRepair(func(actor string, _ []string) (*executor.Outcome, error) {
+		h.mutate(hookFirst)
+		h.exec.mu.Lock()
+		h.exec.snapshotErr = errors.New("executor busy")
+		h.exec.mu.Unlock()
+		return &executor.Outcome{Actor: actor, Result: "hooks-repaired",
+			Repairs: []executor.Repair{{Hook: inputRef, Parent: "INPUT", Wrong: "moved below 2 rules", Front: inputFront}}}, nil
+	})
+	h.mutate(moveHookDown)
+	h.srv.ScanDrift(context.Background())
+	if n := h.auditCount(audit.HookRepaired); n != 1 {
+		t.Fatalf("%d hook.repaired events", n)
+	}
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("a repaired hook was recorded as drift when the rescan failed: %+v", evs)
+	}
+	if n := h.auditCount(audit.DriftDetected); n != 0 {
+		t.Fatalf("%d drift.detected events for a repaired hook", n)
+	}
+}
+
+func TestScanWebDeclinedNoted(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.repairWorks()
+	// RW-INPUT is gone live, and with it the jump into it.
+	h.mutate(func(s string) string {
+		for _, l := range []string{":RW-INPUT - [0:0]\n", "-A RW-INPUT -s 203.0.113.0/24 -j DROP\n", inputHook} {
+			s = strings.Replace(s, l, "", 1)
+		}
+		return s
+	})
+	h.srv.ScanDrift(context.Background())
+	if calls := h.repairCalls(); len(calls) != 0 {
+		t.Fatalf("a hook web declines reached the executor: %+v", calls)
+	}
+	const note = "# note: " + inputRef + ": target chain RW-INPUT does not exist live"
+	var found bool
+	for _, ev := range h.openDrift() {
+		if strings.HasSuffix(ev.Scope, ":filter/INPUT") {
+			found = strings.Contains(ev.DiffText, note+"\n")
+		}
+	}
+	if !found {
+		t.Fatalf("no INPUT drift event with the note: %+v", h.openDrift())
+	}
+	body := html.UnescapeString(h.get("/drift", http.StatusOK))
+	if strings.Count(body, "note: "+inputRef+": target chain RW-INPUT does not exist live") != 1 {
+		t.Fatalf("drift page should show the note once\n%s", excerpt(body))
+	}
+}
+
+// Once the executor has answered, the repair is audited and the scan's drift recorded even
+// if the caller's context ends.
+func TestRepairAuditedAfterCancel(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.onRepair(func(actor string, _ []string) (*executor.Outcome, error) {
+		h.mutate(hookFirst)
+		cancel() // the request ends while the executor works
+		return &executor.Outcome{Actor: actor, Result: "hooks-repaired",
+			Repairs: []executor.Repair{{Hook: inputRef, Parent: "INPUT", Wrong: "moved below 2 rules", Front: inputFront}}}, nil
+	})
+	h.mutate(func(s string) string { return moveHookDown(addHandRule(s)) })
+	h.srv.ScanDrift(ctx)
+	if n := h.auditCount(audit.HookRepaired); n != 1 {
+		t.Fatalf("%d hook.repaired events after the context ended", n)
+	}
+	// The hand-made rule is still drift after the repair, and is recorded.
+	if evs := h.openDrift(); len(evs) != 1 || evs[0].Scope != "managed:filter/INPUT" {
+		t.Fatalf("open drift = %+v", evs)
 	}
 }

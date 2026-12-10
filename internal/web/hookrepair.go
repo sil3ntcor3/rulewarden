@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -163,13 +165,22 @@ type repairRun struct {
 // executor declined gets its note. Executor errors are only logged. The caller holds
 // s.reconcile. Actors must not be "executor": auditRestores reads failed outcomes with that
 // actor as start-up restores.
+//
+// Only the executor call has the timeout. Once it answers the kernel may have changed, so
+// the audit writes must not be cut short by the caller's context ending.
 func (s *Server) repairHooks(ctx context.Context, base audit.Event, refs []string) repairRun {
 	run := repairRun{Notes: map[string][]string{}}
-	ctx, cancel := context.WithTimeout(ctx, repairTimeout)
-	defer cancel()
-	o, err := s.Exec.RepairHooks(ctx, base.ActorName, refs)
+	execCtx, cancel := context.WithTimeout(ctx, repairTimeout)
+	o, err := s.Exec.RepairHooks(execCtx, base.ActorName, refs)
+	cancel()
+	ctx = context.WithoutCancel(ctx)
 	if err != nil {
-		s.Log.Warn("hook repair not done", "hooks", refs, "err", err)
+		if isExecCode(err, executor.CodePending) {
+			// An apply started between the scan's check and the request; the next scan retries.
+			s.Log.Info("hook repair not done", "hooks", refs, "err", err)
+		} else {
+			s.Log.Warn("hook repair not done", "hooks", refs, "err", err)
+		}
 		run.Err = err
 		return run
 	}
@@ -223,50 +234,80 @@ func (d *driftResult) attachNotes(notes map[string][]string) {
 			d.Notes = map[string][]string{}
 		}
 		scope := d.Items[i].Scope()
-		d.Notes[scope] = append(d.Notes[scope], lines...)
+		d.Notes[scope] = addNotes(d.Notes[scope], lines)
 	}
+}
+
+// addNotes appends the lines to notes that are not in it yet.
+func addNotes(notes, lines []string) []string {
+	for _, l := range lines {
+		if !slices.Contains(notes, l) {
+			notes = append(notes, l)
+		}
+	}
+	return notes
 }
 
 // scanRepair runs between computeDrift and syncDrift in a drift scan: when the setting is on
 // it asks the executor to repair the broken hooks that are not paused and, if any was
-// repaired, reads the live ruleset again. It returns the drift to record. The caller holds
-// s.reconcile and has checked that no apply is pending.
-func (s *Server) scanRepair(ctx context.Context, ls *liveState, d driftResult) driftResult {
+// repaired, reads the live ruleset again. Hooks web's own check declines get its reason as a
+// note. It returns the drift to record, and false when drift must not be recorded in this
+// scan: a hook was repaired but the ruleset could not be read again, so d would show it as
+// drift. The caller holds s.reconcile and has checked that no apply is pending.
+func (s *Server) scanRepair(ctx context.Context, ls *liveState, d driftResult) (driftResult, bool) {
 	if d.ConfirmedRS == nil || !s.hookRepairOn(ctx) {
-		return d
+		return d, true
 	}
-	ps, _ := hooks.Check(d.ConfirmedRS, ls.RS)
+	ps, ds := hooks.Check(d.ConfirmedRS, ls.RS)
+	notes := declinedNotes(ds)
 	var refs []string
 	for _, p := range ps {
 		if key := p.String(); !s.backoff.Paused(key) {
 			refs = append(refs, key)
 		}
 	}
-	if len(refs) == 0 {
-		return d
+	if len(refs) > 0 {
+		run := s.repairHooks(ctx, audit.Event{ActorName: "drift-scan"}, refs)
+		if len(run.Repaired) > 0 {
+			nd, err := s.redrift(context.WithoutCancel(ctx))
+			if err != nil {
+				s.Log.Warn("drift after hook repair; drift is recorded at the next scan", "err", err)
+				return d, false
+			}
+			d = nd
+		}
+		for k, v := range run.Notes {
+			notes[k] = append(notes[k], v...)
+		}
 	}
-	run := s.repairHooks(ctx, audit.Event{ActorName: "drift-scan"}, refs)
-	if len(run.Repaired) > 0 {
-		d = s.redrift(ctx, d)
-	}
-	d.attachNotes(run.Notes)
-	return d
+	d.attachNotes(notes)
+	return d, true
 }
 
-// redrift reads the live ruleset again after a repair and returns the new drift, or d if
-// that fails.
-func (s *Server) redrift(ctx context.Context, d driftResult) driftResult {
+// declinedNotes turns hooks.Check's declined hooks into note lines, by hook. They read like
+// the executor's notes for the same hooks.
+func declinedNotes(ds []hooks.Declined) map[string][]string {
+	notes := map[string][]string{}
+	for _, dc := range ds {
+		key := dc.String()
+		notes[key] = append(notes[key], notePrefix+key+": "+dc.Reason)
+	}
+	return notes
+}
+
+// redrift reads the live ruleset again after a repair and returns the new drift.
+func (s *Server) redrift(ctx context.Context) (driftResult, error) {
 	ls, err := s.live(ctx, false)
 	if err != nil {
-		s.Log.Warn("drift after hook repair", "err", err)
-		return d
+		return driftResult{}, err
 	}
-	nd, err := s.computeDrift(ctx, ls)
-	if err != nil {
-		s.Log.Warn("drift after hook repair", "err", err)
-		return d
-	}
-	return nd
+	return s.computeDrift(ctx, ls)
+}
+
+// isExecCode reports whether err is an executor error with code.
+func isExecCode(err error, code string) bool {
+	var ee *executor.Error
+	return errors.As(err, &ee) && ee.Code == code
 }
 
 // hookRepairNow clears a hook's backoff and repairs it once (operator, "Repair now").
@@ -286,10 +327,14 @@ func (s *Server) hookRepairNow(w http.ResponseWriter, r *http.Request) {
 	s.backoff.Clear(key)
 	run := s.repairHooks(r.Context(), requestEvent(r, audit.HookRepaired, "", nil), []string{key})
 	if run.Err == nil {
-		if ls, err := s.live(r.Context(), false); err == nil && ls.Status.Pending == nil {
-			if d, err := s.computeDrift(r.Context(), ls); err == nil {
+		// The kernel may have changed: finish the bookkeeping even if the client went away.
+		ctx := context.WithoutCancel(r.Context())
+		if ls, err := s.live(ctx, false); err == nil && ls.Status.Pending == nil {
+			if d, err := s.computeDrift(ctx, ls); err == nil {
+				_, ds := hooks.Check(d.ConfirmedRS, ls.RS)
+				d.attachNotes(declinedNotes(ds))
 				d.attachNotes(run.Notes)
-				s.syncDrift(r.Context(), d)
+				s.syncDrift(ctx, d)
 			}
 		}
 	}
@@ -365,10 +410,18 @@ func noteLines(text string) []string {
 }
 
 // itemViews pairs items with the notes of their open events and the broken hooks they show.
-func (s *Server) itemViews(items []drift.Item, notes map[string][]string, ps []hooks.Problem) []driftItemView {
+// Hooks web's own check declines get their reason as a note too, so it shows before a scan
+// has recorded it.
+func (s *Server) itemViews(items []drift.Item, notes map[string][]string, ps []hooks.Problem, ds []hooks.Declined) []driftItemView {
 	out := make([]driftItemView, len(items))
 	for i, it := range items {
 		out[i] = driftItemView{Item: it, Notes: notes[it.Scope()]}
+	}
+	for key, lines := range declinedNotes(ds) {
+		ref, _ := hooks.ParseRef(key)
+		if i := hookItem(items, ref); i >= 0 {
+			out[i].Notes = addNotes(out[i].Notes, lines)
+		}
 	}
 	for _, p := range ps {
 		i := hookItem(items, p.Ref)

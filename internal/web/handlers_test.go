@@ -72,9 +72,10 @@ type fakeExec struct {
 	status     executor.Status // PersistMode, PersistDetected, PersistFile, HasConfirmed
 	persistErr error
 	persisted  int
-	// hook repair: repairFn answers RepairHooks (nil: an error); calls are recorded.
+	// hook repair: repairFn answers RepairHooks (nil: nothing repaired); calls are recorded.
 	repairFn    func(actor string, hooks []string) (*executor.Outcome, error)
 	repairCalls []repairCall
+	snapshotErr error // Snapshot fails while set
 }
 
 type repairCall struct {
@@ -101,6 +102,9 @@ func (f *fakeExec) Status(context.Context) (*executor.Status, error) {
 func (f *fakeExec) Snapshot(context.Context, bool) (*executor.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.snapshotErr != nil {
+		return nil, f.snapshotErr
+	}
 	return &executor.Snapshot{Taken: time.Now(), SaveText: f.text}, nil
 }
 
@@ -183,7 +187,7 @@ func (f *fakeExec) RepairHooks(_ context.Context, actor string, hooks []string) 
 	fn := f.repairFn
 	f.mu.Unlock()
 	if fn == nil {
-		return nil, &executor.Error{Code: executor.CodeBadRequest, Message: "repair-hooks is not set up in this test"}
+		return &executor.Outcome{Actor: actor, Result: "hooks-repaired", At: time.Now()}, nil
 	}
 	return fn(actor, hooks) // without f.mu: fn may change the fake ruleset
 }
