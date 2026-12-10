@@ -38,6 +38,7 @@ type Executor interface {
 	Rollback(ctx context.Context, applyID, actor, reason string) (*executor.Outcome, error)
 	Persist(ctx context.Context, actor, expectHash string) (*executor.Outcome, error)
 	RewriteBootFile(ctx context.Context, actor string) (*executor.Outcome, error)
+	RepairHooks(ctx context.Context, actor string, hooks []string) (*executor.Outcome, error)
 }
 
 // Deps are the services the web server needs.
@@ -64,6 +65,8 @@ type Server struct {
 
 	fwd      *forwarder // syslog sender; nil without a store
 	syslogMu sync.Mutex // serialises syslog setting changes
+
+	backoff *repairBackoff // automatic hook repairs per hook (in memory)
 }
 
 // New parses the templates and returns the server.
@@ -71,7 +74,7 @@ func New(d Deps) (*Server, error) {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	s := &Server{Deps: d, pages: map[string]*template.Template{}}
+	s := &Server{Deps: d, pages: map[string]*template.Template{}, backoff: &repairBackoff{now: time.Now}}
 	layout, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html")
 	if err != nil {
 		return nil, err
@@ -226,6 +229,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /drift", s.minRole(v, s.driftView))
 	mux.HandleFunc("POST /drift/adopt", s.minRole(o, s.driftAdopt))
 	mux.HandleFunc("POST /drift/discard", s.minRole(o, s.driftDiscard))
+	mux.HandleFunc("POST /drift/hooks/repair", s.minRole(o, s.hookRepairNow))
 
 	mux.HandleFunc("GET /audit", s.minRole(a, s.auditList))
 	mux.HandleFunc("GET /audit/export", s.minRole(a, s.auditExport))
@@ -235,6 +239,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/settings", s.minRole(a, s.settingsView))
 	mux.HandleFunc("POST /admin/settings/protection", s.minRole(a, s.protectionSet))
 	mux.HandleFunc("POST /admin/settings/drift", s.minRole(a, s.driftSettingSet))
+	mux.HandleFunc("POST /admin/settings/hook-repair", s.minRole(a, s.hookRepairSet))
 	mux.HandleFunc("POST /admin/settings/security", s.minRole(a, s.securitySet))
 	mux.HandleFunc("POST /admin/settings/syslog", s.minRole(a, s.syslogSet))
 	mux.HandleFunc("POST /admin/settings/syslog/test", s.minRole(a, s.syslogTest))

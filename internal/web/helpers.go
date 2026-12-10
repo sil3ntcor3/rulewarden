@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/sil3ntcor3/rulewarden/internal/diff"
-	"github.com/sil3ntcor3/rulewarden/internal/drift"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 )
 
@@ -50,7 +49,9 @@ var funcs = template.FuncMap{
 	"dirLabel": func(s string) string {
 		return map[string]string{"in": "Incoming", "out": "Outgoing", "both": "Both", "forward": "Forwarded through this host"}[s]
 	},
-	"itemsSeen":  func(items []drift.Item, seen map[string]time.Time) itemsSeen { return itemsSeen{items, seen} },
+	"itemsSeen": func(items []driftItemView, seen map[string]time.Time, canRepair bool) itemsSeen {
+		return itemsSeen{items, seen, canRepair}
+	},
 	"lines":      func(s string) []string { return strings.Split(strings.TrimRight(s, "\n"), "\n") },
 	"lower":      strings.ToLower,
 	"upper":      strings.ToUpper,

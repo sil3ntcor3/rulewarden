@@ -72,6 +72,14 @@ type fakeExec struct {
 	status     executor.Status // PersistMode, PersistDetected, PersistFile, HasConfirmed
 	persistErr error
 	persisted  int
+	// hook repair: repairFn answers RepairHooks (nil: an error); calls are recorded.
+	repairFn    func(actor string, hooks []string) (*executor.Outcome, error)
+	repairCalls []repairCall
+}
+
+type repairCall struct {
+	actor string
+	hooks []string
 }
 
 func (f *fakeExec) Status(context.Context) (*executor.Status, error) {
@@ -169,6 +177,17 @@ func (f *fakeExec) RewriteBootFile(_ context.Context, actor string) (*executor.O
 	return &executor.Outcome{ApplyID: "rewrite-1", Actor: actor, Result: "boot-file-rewritten", At: time.Now(), Persisted: true}, nil
 }
 
+func (f *fakeExec) RepairHooks(_ context.Context, actor string, hooks []string) (*executor.Outcome, error) {
+	f.mu.Lock()
+	f.repairCalls = append(f.repairCalls, repairCall{actor: actor, hooks: append([]string(nil), hooks...)})
+	fn := f.repairFn
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, &executor.Error{Code: executor.CodeBadRequest, Message: "repair-hooks is not set up in this test"}
+	}
+	return fn(actor, hooks) // without f.mu: fn may change the fake ruleset
+}
+
 type harness struct {
 	t    *testing.T
 	srv  *Server
@@ -228,6 +247,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.backoff.now = clk.Now
 	srv.bootstrapVersion(context.Background())
 	ts := httptest.NewTLSServer(srv.Handler())
 	t.Cleanup(ts.Close)

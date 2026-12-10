@@ -2,6 +2,11 @@
 {{define "driftitems"}}{{range .Items}}
 {{with index $.Seen .Scope}}<p class="muted">First seen {{ago .}}.</p>{{end}}
 {{template "driftitem" .}}
+{{range .Hooks}}{{with .Paused}}<p class="notice warn">{{.}}</p>{{end}}
+{{if $.CanRepair}}<form method="post" action="/drift/hooks/repair" class="inline-form">
+  <input type="hidden" name="hook" value="{{.Ref}}">
+  <button type="submit">Repair now</button> <span class="muted">Put <code>{{.Ref}}</code> back first in its chain, with no rollback timer.</span>
+</form>{{end}}{{end}}
 {{end}}{{end}}
 {{define "content"}}
 {{with .Data}}
@@ -11,17 +16,18 @@
 {{else}}
 <p>Live ruleset compared with the last confirmed version, <a href="/history/{{.Confirmed.ID}}">v{{.Confirmed.ID}}</a> ({{.Confirmed.Kind}}, {{ago .Confirmed.CreatedAt}}). <span class="muted">Lines marked + are live but not in v{{.Confirmed.ID}}; − are in v{{.Confirmed.ID}} but gone; ~ moved.</span></p>
 {{if .Pending}}<p class="notice warn">⏱ An apply is pending. Until it is confirmed or rolled back, differences are expected and drift isn't recorded.</p>{{end}}
+{{with .LastRepair}}<p class="muted">Recent hook repairs: <code>{{.Hook}}</code> was put back first {{ago .At}} ({{ts .At}}).{{if $.Can "admin"}} <a href="/audit?q=hook.repaired">All hook repairs in the audit log</a>{{end}}</p>{{end}}
 
 {{if or .Managed .Hooks}}
 {{if .Managed}}
 <h2>Changed outside rulewarden</h2>
 <p>Rules in rulewarden's chains or in unowned chains were added, removed or changed by something else, for example <code>iptables</code> run by hand.</p>
-{{template "driftitems" (itemsSeen .Managed .FirstSeen)}}
+{{template "driftitems" (itemsSeen .Managed .FirstSeen (and ($.Can "operator") (not .Pending)))}}
 {{end}}
 {{if .Hooks}}
 <h2>rulewarden hooks</h2>
 <p>A jump into a rulewarden chain is missing, new, or has other rules in front of it now (for example after a Docker restart). Until it is fixed, rulewarden's rules in that chain may not run first, or at all.</p>
-{{template "driftitems" (itemsSeen .Hooks .FirstSeen)}}
+{{template "driftitems" (itemsSeen .Hooks .FirstSeen (and ($.Can "operator") (not .Pending)))}}
 {{end}}
 {{if $.Can "operator"}}
 <h2>Resolve</h2>

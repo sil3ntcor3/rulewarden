@@ -217,6 +217,7 @@ type settingsPage struct {
 	StepUp        stepUpView
 	Backend       string
 	DriftInterval int
+	HookRepair    bool
 	Security      auth.Security
 	SecurityErrs  []auth.FieldError
 	Syslog        syslog.Config // the Syslog card's form values
@@ -245,7 +246,8 @@ func (s *Server) settingsView(w http.ResponseWriter, r *http.Request) {
 func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, status int, form settingsForm) {
 	sc := sess(r)
 	p := settingsPage{StepUp: s.stepUpFor(sc, "/admin/settings"), DriftInterval: s.driftIntervalSeconds(r.Context()),
-		Security: s.Auth.Security(r.Context()), SecurityErrs: form.secErrs, SyslogErrs: form.syslogErrs,
+		HookRepair: s.hookRepairOn(r.Context()),
+		Security:   s.Auth.Security(r.Context()), SecurityErrs: form.secErrs, SyslogErrs: form.syslogErrs,
 		SyslogMsg: form.syslogMsg, SyslogFail: form.syslogFail}
 	if form.sec != nil {
 		p.Security = *form.sec
