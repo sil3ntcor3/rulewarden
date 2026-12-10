@@ -28,8 +28,8 @@ All notable changes to this project are documented here. The format follows
   while it would silently absorb unresolved drift.
 - Hook repair: each drift scan asks the executor (`repair-hooks`) to put rulewarden's hooks back
   first in their parent chains when Docker or another tool moved or removed them. Repairs run
-  without a rollback timer, are audited as `hook.repaired`, and a hook repaired 3 times in 10
-  minutes is paused until an operator presses Repair now. A hook confirmed in `DOCKER-USER`
+  without a rollback timer, are audited as `hook.repaired`, and a hook repaired (or failing to
+  repair) 3 times in 10 minutes is paused until an operator presses Repair now. A hook confirmed in `DOCKER-USER`
   falls back to FORWARD while `DOCKER-USER` doesn't exist. Settings → Drift can turn it off.
 - ufw and firewalld banners on every page, and an apply gate: while one is active, an admin
   must acknowledge it on the Coexistence page (step-up, audited) before changes can be applied.

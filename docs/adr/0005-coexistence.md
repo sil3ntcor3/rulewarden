@@ -100,7 +100,8 @@ hooks, through the `repair-hooks` operation.
 
 - **The executor decides.** The request only names hooks. The executor checks each one itself,
   comparing its last confirmed state with its own live snapshot, and repairs a requested hook
-  only when that check finds it broken. Every other requested hook gets a note.
+  only when that check finds it broken. Every other requested hook gets a note. Only a hook
+  that was at position 1 of its parent in the confirmed state is repaired.
 - **Effective parent.** A hook's effective parent is its confirmed parent, with one exception:
   a hook confirmed in `DOCKER-USER` falls back to FORWARD while `DOCKER-USER` doesn't exist
   live (Docker not started yet, or on its nftables backend), and stray copies of it in FORWARD
