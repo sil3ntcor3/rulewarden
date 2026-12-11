@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,7 +27,7 @@ type fakePeer struct {
 
 func (f fakePeer) Status(context.Context) (*executor.Status, error) { return f.st, f.err }
 
-var downPeer = fakePeer{err: errors.New("connect: no such file or directory")}
+var downPeer = fakePeer{err: fmt.Errorf("cannot reach executor: %w", &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", syscall.ENOENT)})}
 
 // makeArchive builds a backup archive from a store holding alice, a confirmed version, a
 // draft and a session.
@@ -257,4 +260,105 @@ func TestRestoreWebRejectsGarbage(t *testing.T) {
 		t.Fatal("want error")
 	}
 	noRestoreTemp(t, dir)
+}
+
+// shortSocketDir returns a directory short enough for a Unix socket path.
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("", "rwsock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(d) })
+	return d
+}
+
+// Only a socket that is missing or refuses connections means the executor is stopped. Any
+// other outcome of the status call (permission denied, a timeout, a malformed reply, any
+// other error) might be a running executor, so the restore refuses: it fails closed.
+func TestRestoreWebFailsClosedUnlessExecutorIsClearlyDown(t *testing.T) {
+	ctx := context.Background()
+
+	// A socket file nobody listens on: connection refused.
+	refusedPath := filepath.Join(shortSocketDir(t), "executor.sock")
+	l, err := net.Listen("unix", refusedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	_ = l.Close()
+
+	// A listener that answers with something that is not a response.
+	garbagePath := filepath.Join(shortSocketDir(t), "executor.sock")
+	gl, err := net.Listen("unix", garbagePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = gl.Close() })
+	go func() {
+		for {
+			c, err := gl.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.Copy(io.Discard, c)
+			_, _ = c.Write([]byte("not json"))
+			_ = c.Close()
+		}
+	}()
+
+	// A listener that accepts and never answers.
+	silentPath := filepath.Join(shortSocketDir(t), "executor.sock")
+	sl, err := net.Listen("unix", silentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := make(chan net.Conn, 4)
+	t.Cleanup(func() {
+		_ = sl.Close()
+		close(held)
+		for c := range held {
+			_ = c.Close()
+		}
+	})
+	go func() {
+		for {
+			c, err := sl.Accept()
+			if err != nil {
+				return
+			}
+			held <- c
+		}
+	}()
+
+	cases := []struct {
+		name    string
+		peer    Peer
+		running bool
+	}{
+		{"socket missing", executor.Client{Path: filepath.Join(shortSocketDir(t), "executor.sock")}, false},
+		{"connection refused", executor.Client{Path: refusedPath}, false},
+		{"malformed reply", executor.Client{Path: garbagePath, Timeout: 5 * time.Second}, true},
+		{"timeout", executor.Client{Path: silentPath, Timeout: 100 * time.Millisecond}, true},
+		{"permission denied", fakePeer{err: fmt.Errorf("cannot reach executor: %w", &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", syscall.EACCES)})}, true},
+		{"other error", fakePeer{err: errors.New("something else")}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			_, err := RestoreWeb(ctx, bytes.NewReader(makeArchive(t)), dir, false, c.peer)
+			if c.running {
+				if !errors.Is(err, ErrPeerRunning) {
+					t.Fatalf("err = %v, want ErrPeerRunning", err)
+				}
+				if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+					t.Errorf("dir not empty: %v", ents)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v, want the restore to go ahead", err)
+			}
+		})
+	}
 }

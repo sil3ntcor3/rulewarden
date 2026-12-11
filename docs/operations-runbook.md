@@ -530,8 +530,10 @@ is done, 1 when it refuses or fails, and 2 for a usage error.
 Other refusals:
 
 - **"the executor is running: stop the stack first"**: the executor's restore cannot take the
-  state-directory lock, or web's restore got an answer on the socket. Run `docker compose down`
-  and use `--no-deps`. The web restore can tell that the executor is up, but not that the web
+  state-directory lock, or web's restore could not confirm that the executor is stopped. Web's
+  restore goes ahead only when the socket is missing or refuses connections; an answer, a
+  permission error, a timeout or a garbled reply all refuse, and the message names the cause.
+  Run `docker compose down` and use `--no-deps`. The web restore can tell that the executor is up, but not that the web
   container is, so make sure the whole stack is stopped.
 - **"an unconfirmed apply or hook repair is journalled in the state directory"**: the executor
   restore refuses while `pending.json` or `repair.json` exists, **even with `--replace`**.
