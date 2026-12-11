@@ -95,15 +95,25 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		UserAgent: r.UserAgent(), PreviousToken: auth.SessionTokenFromRequest(r),
 	})
 	if err != nil {
-		ev := audit.Event{ActorID: res.User.ID, ActorName: user, ActorIP: clientIP(r).String(), Type: audit.AuthLoginFailed, Target: user}
-		s.auditEvent(r.Context(), ev)
-		if res.LockedNow {
-			ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
+		var te *auth.ThrottledError
+		switch ipRefused := errors.As(err, &te) && !te.Account; {
+		case ipRefused && te.Report:
+			// The per-IP limit refused before any password check: one event for the client
+			// per window, with the refusals since the last one, never one per request.
+			s.auditEvent(r.Context(), audit.Event{ActorIP: clientIP(r).String(), Type: audit.AuthLoginThrottled,
+				Details: map[string]any{"refused": te.Refused}})
+		case ipRefused:
+			// Already reported in this window; the next report carries the count.
+		default:
+			ev := audit.Event{ActorID: res.User.ID, ActorName: user, ActorIP: clientIP(r).String(), Type: audit.AuthLoginFailed, Target: user}
 			s.auditEvent(r.Context(), ev)
+			if res.LockedNow {
+				ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
+				s.auditEvent(r.Context(), ev)
+			}
 		}
 		msg := "Wrong username or password."
-		var te *auth.ThrottledError
-		if errors.As(err, &te) || errors.Is(err, auth.ErrTooManyAttempts) {
+		if te != nil || errors.Is(err, auth.ErrTooManyAttempts) {
 			msg = "Too many attempts. Wait a few minutes and try again."
 		} else if errors.Is(err, auth.ErrBusy) {
 			msg = "The server is busy. Try again in a moment."

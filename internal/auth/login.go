@@ -67,8 +67,8 @@ type LoginResult struct {
 // TOTP enabled, the failure counter is only reset once the second factor succeeds.
 func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, error) {
 	var res LoginResult
-	if ok, retry := s.ipLimit.Allow(req.IP); !ok {
-		return res, &ThrottledError{RetryAfter: retry}
+	if d := s.ipLimit.take(req.IP); !d.ok {
+		return res, &ThrottledError{RetryAfter: d.retry, Report: d.report, Refused: d.refused}
 	}
 	// No account has a longer name: fail before the name reaches a lookup or a lockout key.
 	if utf8.RuneCountInString(req.Username) > MaxUsernameLength {

@@ -73,6 +73,12 @@ type ThrottledError struct {
 	// Account is true for an account lockout, false for the per-IP limit. Lockouts of
 	// unknown usernames are simulated, so this does not reveal whether a user exists.
 	Account bool
+	// Report is true, for the per-IP limit only, when this refusal should be audited: the
+	// first refusal of a client, and then at most one per refill period (burst/rate) while
+	// the client stays throttled. Refused counts the refusals since the last report,
+	// this one included; it is zero when Report is false.
+	Report  bool
+	Refused int
 }
 
 func (e *ThrottledError) Error() string {

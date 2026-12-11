@@ -185,6 +185,49 @@ func TestLoginRateLimitedBeforeHashing(t *testing.T) {
 	}
 }
 
+// A throttled client is reported once when its bucket runs dry and at most once per refill
+// period (burst/rate) after that, with the number of attempts refused since the last report.
+func TestLoginThrottleReportedOncePerWindow(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.LoginBurst = 2 }) // 5/min, so the window is 24 s
+	e.user(t, "alice", alicePassword, RoleAdmin)
+	try := func(ip string) error {
+		t.Helper()
+		_, err := e.svc.Login(e.ctx, LoginRequest{Username: "alice", Password: "nope-nope-nope", IP: ip})
+		return err
+	}
+	refused := func(ip string, report bool, n int) {
+		t.Helper()
+		var te *ThrottledError
+		if err := try(ip); !errors.As(err, &te) || te.Account {
+			t.Fatalf("err = %v, want an IP ThrottledError", err)
+		}
+		if te.Report != report || te.Refused != n {
+			t.Fatalf("Report=%v Refused=%d, want %v %d", te.Report, te.Refused, report, n)
+		}
+	}
+	failed := func(ip string) {
+		t.Helper()
+		if err := try(ip); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("err = %v, want ErrInvalidCredentials", err)
+		}
+	}
+	failed("192.0.2.40")
+	failed("192.0.2.40")
+	refused("192.0.2.40", true, 1) // first refusal: reported
+	refused("192.0.2.40", false, 0)
+	refused("192.0.2.40", false, 0)
+	e.clock.Advance(12 * time.Second) // one token
+	failed("192.0.2.40")
+	refused("192.0.2.40", false, 0) // 12 s after the report: still in the window
+	e.clock.Advance(13 * time.Second)
+	failed("192.0.2.40")
+	refused("192.0.2.40", true, 4) // 25 s: reported again, with the three held back
+	// Another client has its own report.
+	failed("198.51.100.40")
+	failed("198.51.100.40")
+	refused("198.51.100.40", true, 1)
+}
+
 func TestLoginLockoutEscalation(t *testing.T) {
 	e := newEnv(t, func(c *Config) { c.LoginBurst = 10000 })
 	alice := e.user(t, "alice", alicePassword, RoleAdmin)

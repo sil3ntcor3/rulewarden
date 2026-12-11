@@ -47,17 +47,47 @@ func TestOversizedLoginIsThrottledAndAudited(t *testing.T) {
 			t.Fatalf("attempt %d: want the generic failure\n%s", i+1, excerpt(body))
 		}
 	}
-	if body := post(); !strings.Contains(body, "Too many attempts") {
-		t.Fatalf("attempt 11: want the rate limit\n%s", excerpt(body))
+	for i := 0; i < 5; i++ {
+		if body := post(); !strings.Contains(body, "Too many attempts") {
+			t.Fatalf("attempt %d: want the rate limit\n%s", 11+i, excerpt(body))
+		}
 	}
+	// Every attempt that reached the password check is audited; the refused ones are not,
+	// one by one: the client is reported once for the window.
 	recs := h.auditRecords(audit.AuthLoginFailed)
-	if len(recs) != 11 {
-		t.Fatalf("auth.login_failed events = %d, want 11", len(recs))
+	if len(recs) != 10 {
+		t.Fatalf("auth.login_failed events = %d, want 10", len(recs))
 	}
 	for _, r := range recs {
 		if r.ActorIP != "127.0.0.1" || r.ActorID != 0 || r.Target != "" {
 			t.Fatalf("login_failed event = %+v, want IP 127.0.0.1, no actor and no target", r)
 		}
+	}
+	thr := h.auditRecords(audit.AuthLoginThrottled)
+	if len(thr) != 1 || thr[0].ActorIP != "127.0.0.1" || thr[0].ActorID != 0 || thr[0].Target != "" {
+		t.Fatalf("auth.login_throttled events = %+v, want one for 127.0.0.1", thr)
+	}
+	if d := details(t, thr[0]); d["refused"] != float64(1) {
+		t.Fatalf("first throttled event details = %v, want refused 1", d)
+	}
+	// After the window (burst/rate = 2 min) the next refusal is reported with the count held back.
+	h.clk.advance(2 * time.Minute)
+	for i := 0; i < 10; i++ {
+		post()
+	}
+	if body := post(); !strings.Contains(body, "Too many attempts") {
+		t.Fatalf("after the window: want the rate limit\n%s", excerpt(body))
+	}
+	thr = h.auditRecords(audit.AuthLoginThrottled)
+	if len(thr) != 2 {
+		t.Fatalf("auth.login_throttled events = %d, want 2", len(thr))
+	}
+	refusedTotal := details(t, thr[0])["refused"].(float64) + details(t, thr[1])["refused"].(float64)
+	if refusedTotal != 6 {
+		t.Fatalf("refused counts add up to %v, want 6", refusedTotal)
+	}
+	if n := len(h.auditRecords(audit.AuthLoginFailed)); n != 20 {
+		t.Fatalf("auth.login_failed events = %d, want 20", n)
 	}
 	u, err := h.st.GetUserByUsername(context.Background(), "alice")
 	if err != nil {
