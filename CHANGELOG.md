@@ -136,11 +136,15 @@ All notable changes to this project are documented here. The format follows
   page and audit events keep at most 64 characters of what was typed, and the setup and Users
   pages say "Usernames are 1–64 characters." (they no longer claim a character rule that was
   never checked).
-- Sign-in attempts refused by the per-IP limit are no longer audited one row each. A client is
-  audited as `auth.login_throttled`, with the number of refused attempts, when the limit first
-  refuses it and then at most once per refill period (2 minutes with the defaults). Every
-  attempt that reaches the password check is still audited as `auth.login_failed`. Syslog
-  forwards the new type at severity 4.
+- Sign-in attempts refused before any password or code check are no longer audited one row
+  each. They are counted and audited as `auth.login_throttled`, with a `reason` and the number
+  of refused attempts, at most once per refill period (2 minutes with the defaults). The
+  per-IP limit (`ip_limit`) counts per client. A request that ended while waiting for a
+  hashing slot (`busy`) and an attempt on a locked account at sign-in (`locked`) count for the
+  whole process. A pending count is written by the next refusal after the period ends. Every
+  attempt that does a password check is still audited as `auth.login_failed`; a name over 64
+  characters is now checked against the dummy hash like an unknown name. Syslog forwards the
+  new type at severity 4.
 - First-run setup checks the setup token before it hashes the password.
 - The access log and the internal-error log keep at most 512 bytes of the request path and 32
   of the method.
