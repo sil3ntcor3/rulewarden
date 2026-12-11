@@ -1,9 +1,16 @@
 package executor
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 )
@@ -91,4 +98,160 @@ COMMIT
 	if r := s.dispatch(ctx, second); r.Error == nil || r.Error.Code != CodePending {
 		t.Errorf("second apply: %+v", r)
 	}
+}
+
+// decodeBodies are the TestDecodeRequest bodies; FuzzDecodeRequest seeds from them too.
+var decodeBodies = []struct {
+	name string
+	body string
+	msg  string // substring of the error; "" when the body is accepted
+}{
+	{"empty", "", "invalid JSON"},
+	{"truncated", "{", "invalid JSON"},
+	{"unknown field", `{"v":1,"op":"status","extra":true}`, "invalid JSON"},
+	{"two values", `{"v":1,"op":"status"}{"v":1,"op":"apply"}`, "trailing"},
+	{"trailing junk", `{"v":1,"op":"status"} x`, "trailing"},
+	{"trailing newline", "{\"v\":1,\"op\":\"status\"}\n", ""},
+	{"no trailing newline", `{"v":1,"op":"status"}`, ""},
+	{"too large", strings.Repeat(" ", MaxRequestBytes+1), "too large"},
+}
+
+func TestDecodeRequest(t *testing.T) {
+	for _, tc := range decodeBodies {
+		req, err := decodeRequest([]byte(tc.body))
+		switch {
+		case tc.msg == "" && err != nil:
+			t.Errorf("%s: refused: %v", tc.name, err)
+		case tc.msg == "" && (req.V != 1 || req.Op != OpStatus):
+			t.Errorf("%s: decoded %+v", tc.name, req)
+		case tc.msg != "" && (err == nil || err.Code != CodeBadRequest || !strings.Contains(err.Message, tc.msg)):
+			t.Errorf("%s: err = %v, want bad_request containing %q", tc.name, err, tc.msg)
+		}
+	}
+}
+
+func TestExportStateIgnoresRequestFields(t *testing.T) {
+	_, after := change(t)
+	state := t.TempDir()
+	e := unitEngine(t, &fakeRunner{saves: []string{after}}, func(c *Config) { c.StateDir = state })
+	s := &Server{Engine: e, Log: quietLog()}
+	if err := os.WriteFile(filepath.Join(state, "last-confirmed.rules"), []byte(after), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listing := func() map[string]time.Time {
+		m := map[string]time.Time{}
+		ents, err := os.ReadDir(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, de := range ents {
+			fi, err := de.Info()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m[de.Name()] = fi.ModTime()
+		}
+		return m
+	}
+	before := listing()
+	ctx := context.Background()
+	plain := s.dispatch(ctx, Request{V: 1, Op: OpExportState})
+	hostile := s.dispatch(ctx, Request{V: 1, Op: OpExportState, ApplyID: "../../etc/shadow", Reason: "x", Hooks: []string{"filter/INPUT→RW-INPUT"}})
+	if plain.Error != nil || hostile.Error != nil || plain.Export == nil {
+		t.Fatalf("plain %+v hostile %+v", plain.Error, hostile.Error)
+	}
+	if !reflect.DeepEqual(plain.Export, hostile.Export) {
+		t.Errorf("export differs: %+v vs %+v", plain.Export, hostile.Export)
+	}
+	if got := listing(); !reflect.DeepEqual(before, got) {
+		t.Errorf("state dir changed: %v -> %v", before, got)
+	}
+}
+
+func TestServeConnOverUnixSocket(t *testing.T) {
+	// A short path: the t.TempDir() of a long test name can exceed the sun_path limit.
+	dir, err := os.MkdirTemp("", "rw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	s := &Server{Engine: unitEngine(t, &fakeRunner{saves: []string{unitBase}}, nil), Log: quietLog(), PeerUID: os.Getuid()}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go s.handle(context.Background(), c)
+		}
+	}()
+	send := func(body string) Response {
+		t.Helper()
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		go func() {
+			_, _ = c.Write([]byte(body))
+			_ = c.(*net.UnixConn).CloseWrite()
+		}()
+		var r Response
+		if err := json.NewDecoder(c).Decode(&r); err != nil {
+			t.Fatalf("response: %v", err)
+		}
+		return r
+	}
+	if r := send(`{"v":1,"op":"status"}`); !r.OK || r.Status == nil {
+		t.Errorf("status: %+v", r)
+	}
+	if r := send("{\"v\":1,\"op\":\"status\"}\n"); !r.OK {
+		t.Errorf("status with newline: %+v", r)
+	}
+	if r := send(string(bytes.Repeat([]byte(" "), MaxRequestBytes+1))); r.Error == nil || !strings.Contains(r.Error.Message, "too large") {
+		t.Errorf("oversized: %+v", r)
+	}
+	if r := send(`{"v":1,"op":"status"}{"v":1,"op":"status"}`); r.Error == nil || !strings.Contains(r.Error.Message, "trailing") {
+		t.Errorf("two values: %+v", r)
+	}
+	if os.Getuid() != 0 {
+		s.PeerUID = os.Getuid() + 1
+		if r := send(`{"v":1,"op":"status"}`); r.Error == nil || !strings.Contains(r.Error.Message, "peer not allowed") {
+			t.Errorf("other peer: %+v", r)
+		}
+	}
+}
+
+func FuzzDecodeRequest(f *testing.F) {
+	for _, tc := range decodeBodies {
+		f.Add([]byte(tc.body))
+	}
+	f.Add([]byte(`{"v":1,"op":"apply","rollback_seconds":9223372037}`))
+	f.Fuzz(func(t *testing.T, body []byte) {
+		req, err := decodeRequest(body)
+		if err != nil {
+			return
+		}
+		if len(body) > MaxRequestBytes {
+			t.Fatalf("accepted %d bytes", len(body))
+		}
+		b, merr := json.Marshal(req)
+		if merr != nil {
+			t.Fatal(merr)
+		}
+		again, err := decodeRequest(b)
+		if err != nil {
+			t.Fatalf("re-decode: %v", err)
+		}
+		if !reflect.DeepEqual(req, again) {
+			t.Fatalf("round trip: %+v != %+v", req, again)
+		}
+	})
 }
