@@ -58,7 +58,7 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, &pe):
 			f.Error = pe.Error()
 		case errors.Is(err, store.ErrInvalid):
-			f.Error = "Usernames are 1–64 characters: letters, digits, . _ -"
+			f.Error = "Usernames are 1–64 characters."
 		case errors.Is(err, auth.ErrSetupNotAvailable):
 			f.Error = "The setup token is wrong, expired or already used. Check the container log (docker compose logs web) for the current token."
 		default:

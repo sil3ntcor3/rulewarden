@@ -99,7 +99,7 @@ func (s *Server) userCreate(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, store.ErrUsernameTaken):
 			msg = "That username is taken."
 		case errors.As(err, &pe), errors.Is(err, store.ErrInvalid):
-			msg = "Usernames are 1–64 characters: letters, digits, . _ -"
+			msg = "Usernames are 1–64 characters."
 		default:
 			s.internal(w, r, err)
 			return

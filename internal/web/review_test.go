@@ -122,9 +122,17 @@ func TestLoginUsernameIsBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The message names only what is checked: the length (no character rule exists).
+	const lengthMsg = "Usernames are 1–64 characters."
 	body = h2.post("/setup", url.Values{"token": {tok}, "username": {strings.Repeat("a", 65)}, "password": {pw}, "password2": {pw}}, http.StatusUnprocessableEntity)
-	if !strings.Contains(body, "Usernames are 1–64 characters") {
+	if !strings.Contains(body, lengthMsg) || strings.Contains(body, "letters, digits") {
 		t.Fatalf("setup with a long name: unexpected page\n%s", excerpt(body))
+	}
+	// So does creating a user.
+	h2.setup()
+	body = h2.post("/admin/users", url.Values{"username": {strings.Repeat("b", 65)}, "role": {"viewer"}}, http.StatusUnprocessableEntity)
+	if !strings.Contains(body, lengthMsg) || strings.Contains(body, "letters, digits") {
+		t.Fatalf("create user with a long name: unexpected page\n%s", excerpt(body))
 	}
 }
 
