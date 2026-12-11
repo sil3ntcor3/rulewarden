@@ -4,8 +4,13 @@ Playwright tests that drive the real rulewarden stack in a browser. They run in 
 `.github/workflows/ci.yml`, on a GitHub-hosted runner, and nowhere else.
 
 **Never run them on a real host.** The specs apply firewall rules to the machine they run on.
-The helpers refuse to run unless `CI=true` and `RW_E2E_HOST_OK=1` are both set, and the CI job
-is the only place that sets them. Do not set them on a workstation or a server.
+Playwright's global setup (`lib/global-setup.ts`) refuses to start the suite, before any spec or
+browser runs, unless all four of these are set: `CI=true`, `RW_E2E_HOST_OK=1`,
+`GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`. GitHub sets the last two on its
+hosted runners, and the CI job's Playwright step sets the first two. The helpers that read the
+live ruleset check the same four again. Do not set them on a workstation, a server or a
+self-hosted runner. `npx playwright test --list` does not run the global setup, so it works
+anywhere.
 
 ## What the job does
 

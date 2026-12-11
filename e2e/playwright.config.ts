@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: 'specs',
+  // Refuses to run the suite anywhere but a disposable GitHub-hosted runner (lib/host.ts).
+  globalSetup: './lib/global-setup.ts',
   workers: 1,
   fullyParallel: false,
   retries: 0,

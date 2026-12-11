@@ -137,6 +137,9 @@ jobs:
           npm run unit
       - name: Playwright
         working-directory: e2e
+        # The suite's global setup refuses to start unless CI=true, RW_E2E_HOST_OK=1,
+        # GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted. GitHub sets the last two on
+        # its hosted runners; this step sets the first two.
         env:
           CI: "true"
           RW_E2E_HOST_OK: "1"

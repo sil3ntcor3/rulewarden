@@ -1,14 +1,29 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertRunnerHost, liveChain } from './host.ts';
+import globalSetup from './global-setup.ts';
 
-const saved = { CI: process.env.CI, OK: process.env.RW_E2E_HOST_OK };
+// Every variable the guard requires, with the value a GitHub-hosted e2e job has.
+const runner = {
+  CI: 'true',
+  RW_E2E_HOST_OK: '1',
+  GITHUB_ACTIONS: 'true',
+  RUNNER_ENVIRONMENT: 'github-hosted',
+} as const;
+type Key = keyof typeof runner;
+const keys = Object.keys(runner) as Key[];
+
+const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
 afterEach(() => {
-  for (const [k, v] of [['CI', saved.CI], ['RW_E2E_HOST_OK', saved.OK]] as const) {
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
+  for (const k of keys) {
+    if (saved[k] === undefined) delete process.env[k];
+    else process.env[k] = saved[k];
   }
 });
+
+function onRunner() {
+  for (const k of keys) process.env[k] = runner[k];
+}
 
 function stub() {
   const calls: unknown[][] = [];
@@ -19,26 +34,44 @@ function stub() {
   return { calls, run };
 }
 
-test('refuses when CI is unset, without spawning', () => {
-  delete process.env.CI;
-  process.env.RW_E2E_HOST_OK = '1';
-  const s = stub();
-  assert.throws(() => liveChain('filter', 'INPUT', s.run), /runner/i);
-  assert.equal(s.calls.length, 0);
+for (const k of keys) {
+  test(`refuses when ${k} is unset, without spawning`, () => {
+    onRunner();
+    delete process.env[k];
+    const s = stub();
+    assert.throws(() => liveChain('filter', 'INPUT', s.run), new RegExp(`runner.*${k}`, 's'));
+    assert.equal(s.calls.length, 0);
+    assert.throws(() => assertRunnerHost(), new RegExp(k));
+    assert.throws(() => globalSetup(), new RegExp(k));
+  });
+}
+
+for (const [k, wrong] of [
+  ['CI', '1'],
+  ['RW_E2E_HOST_OK', 'true'],
+  ['GITHUB_ACTIONS', 'false'],
+  ['RUNNER_ENVIRONMENT', 'self-hosted'],
+] as const) {
+  test(`refuses when ${k}=${wrong}`, () => {
+    onRunner();
+    process.env[k] = wrong;
+    assert.throws(() => assertRunnerHost(), new RegExp(k));
+    assert.throws(() => globalSetup(), new RegExp(k));
+  });
+}
+
+test('refuses with every variable unset, naming all of them', () => {
+  for (const k of keys) delete process.env[k];
+  assert.throws(() => globalSetup(), (err: Error) => keys.every((k) => err.message.includes(k)));
 });
 
-test('refuses when CI=true but RW_E2E_HOST_OK is unset, without spawning', () => {
-  process.env.CI = 'true';
-  delete process.env.RW_E2E_HOST_OK;
-  const s = stub();
-  assert.throws(() => liveChain('filter', 'INPUT', s.run), /runner/i);
-  assert.equal(s.calls.length, 0);
-  assert.throws(() => assertRunnerHost());
+test('global setup passes on a GitHub-hosted runner that opted in', () => {
+  onRunner();
+  assert.doesNotThrow(() => globalSetup());
 });
 
 test('runs sudo iptables with a fixed argv on a runner', () => {
-  process.env.CI = 'true';
-  process.env.RW_E2E_HOST_OK = '1';
+  onRunner();
   const s = stub();
   assert.equal(liveChain('filter', 'INPUT', s.run), '-P INPUT ACCEPT\n');
   assert.deepEqual(s.calls[0].slice(0, 2), ['sudo', ['iptables', '-t', 'filter', '-S', 'INPUT']]);
