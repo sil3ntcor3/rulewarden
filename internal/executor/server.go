@@ -175,6 +175,11 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 		if req.ChangeSet == nil {
 			return Response{Error: errf(CodeBadRequest, "change_set required")}
 		}
+		// Check the bounds in whole seconds, before the conversion to a Duration can overflow.
+		lo, hi := int64(s.Engine.cfg.MinTimer/time.Second), int64(s.Engine.cfg.MaxTimer/time.Second)
+		if secs := int64(req.RollbackSeconds); secs < lo || secs > hi {
+			return Response{Error: errf(CodeBadRequest, "rollback_seconds must be between %d and %d", lo, hi)}
+		}
 		res, err := s.Engine.Apply(ctx, req.ApplyID, req.Actor, *req.ChangeSet, time.Duration(req.RollbackSeconds)*time.Second)
 		if err != nil {
 			return asErr(err)
