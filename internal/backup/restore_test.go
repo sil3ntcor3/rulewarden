@@ -1,0 +1,244 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sil3ntcor3/rulewarden/internal/archive"
+	"github.com/sil3ntcor3/rulewarden/internal/executor"
+	"github.com/sil3ntcor3/rulewarden/internal/rules"
+	"github.com/sil3ntcor3/rulewarden/internal/store"
+)
+
+type fakePeer struct {
+	st  *executor.Status
+	err error
+}
+
+func (f fakePeer) Status(context.Context) (*executor.Status, error) { return f.st, f.err }
+
+var downPeer = fakePeer{err: errors.New("connect: no such file or directory")}
+
+// makeArchive builds a backup archive from a store holding alice, a confirmed version, a
+// draft and a session.
+func makeArchive(t *testing.T) []byte {
+	t.Helper()
+	ctx := context.Background()
+	s := openStore(t)
+	alice, err := s.CreateUser(ctx, store.NewUser{Username: "alice", PasswordHash: "$argon2id$x", Role: store.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.InsertVersion(ctx, store.NewVersion{Kind: store.KindApply, Status: store.StatusConfirmed, AuthorID: alice.ID, Comment: "open 192.0.2.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveDraft(ctx, alice.ID, v.ID, rules.ChangeSet{Family: rules.FamilyIPv4}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession(ctx, store.Session{IDHash: []byte("s1"), UserID: alice.ID, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if _, err := Create(ctx, deps(t, s, &fakeExporter{exports: []*executor.ExportState{goodExport()}}), &buf); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func noRestoreTemp(t *testing.T, dir string) {
+	t.Helper()
+	m, _ := filepath.Glob(filepath.Join(dir, ".restore-*"))
+	if len(m) != 0 {
+		t.Errorf("temp files left: %v", m)
+	}
+}
+
+func TestRestoreWebRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "tls"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tls", "cert.pem"), []byte("cert"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := RestoreWeb(ctx, bytes.NewReader(makeArchive(t)), dir, false, downPeer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m == nil || m.RulewardenVersion != "v-test" {
+		t.Errorf("manifest = %+v", m)
+	}
+	db := filepath.Join(dir, "rulewarden.db")
+	fi, err := os.Stat(db)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("db stat = %v, %v", fi, err)
+	}
+	s, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	alice, err := s.GetUserByUsername(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.LatestVersion(ctx, store.StatusConfirmed); err != nil || v.Comment != "open 192.0.2.0/24" {
+		t.Errorf("version = %+v, %v", v, err)
+	}
+	if _, err := s.GetDraft(ctx, alice.ID); err != nil {
+		t.Errorf("draft: %v", err)
+	}
+	if ss, err := s.ListUserSessions(ctx, alice.ID); err != nil || len(ss) != 0 {
+		t.Errorf("sessions = %v, %v", ss, err)
+	}
+	if got := readFile(t, filepath.Join(dir, "tls", "cert.pem")); got != "cert" {
+		t.Errorf("tls changed: %q", got)
+	}
+	noRestoreTemp(t, dir)
+}
+
+func TestRestoreWebRefusesNonEmpty(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "rulewarden.db")
+	if err := os.WriteFile(db, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := RestoreWeb(context.Background(), bytes.NewReader(makeArchive(t)), dir, false, downPeer)
+	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), "--replace") {
+		t.Fatalf("err = %v", err)
+	}
+	if readFile(t, db) != "old" {
+		t.Error("db changed")
+	}
+	noRestoreTemp(t, dir)
+}
+
+func TestRestoreWebRefusesWalOnly(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "rulewarden.db-wal"), []byte("w"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := RestoreWeb(context.Background(), bytes.NewReader(makeArchive(t)), dir, false, downPeer)
+	if !errors.Is(err, ErrNotEmpty) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRestoreWebReplace(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"rulewarden.db", "rulewarden.db-wal", "rulewarden.db-shm"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("stale"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := RestoreWeb(context.Background(), bytes.NewReader(makeArchive(t)), dir, true, downPeer); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"rulewarden.db-wal", "rulewarden.db-shm"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); !os.IsNotExist(err) {
+			t.Errorf("%s still there: %v", n, err)
+		}
+	}
+	s, err := store.Open(filepath.Join(dir, "rulewarden.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if _, err := s.GetUserByUsername(context.Background(), "alice"); err != nil {
+		t.Error(err)
+	}
+	noRestoreTemp(t, dir)
+}
+
+func TestRestoreWebRefusesWhileExecutorAnswers(t *testing.T) {
+	dir := t.TempDir()
+	_, err := RestoreWeb(context.Background(), bytes.NewReader(makeArchive(t)), dir, true, fakePeer{st: &executor.Status{}})
+	if !errors.Is(err, ErrPeerRunning) {
+		t.Fatalf("err = %v", err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Errorf("dir not empty: %v", ents)
+	}
+}
+
+// dbArchive writes an archive of a fresh database with the given manifest schema.
+func dbArchive(t *testing.T, schema int) []byte {
+	t.Helper()
+	s := openStore(t)
+	p := filepath.Join(t.TempDir(), "copy.db")
+	if err := s.Backup(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	_, err := archive.Write(&buf, archive.Manifest{CreatedAt: time.Now(), RulewardenVersion: "v-test", SchemaVersion: schema},
+		[]archive.Member{{Name: archive.MemberDB, Open: func() (io.ReadCloser, error) { return os.Open(p) }}}) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestRestoreWebRefusesNewerSchema(t *testing.T) {
+	latest, err := store.LatestSchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	_, err = RestoreWeb(context.Background(), bytes.NewReader(dbArchive(t, latest+1)), dir, false, downPeer)
+	if !errors.Is(err, ErrTooNew) {
+		t.Fatalf("err = %v", err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Errorf("dir not empty: %v", ents)
+	}
+}
+
+func TestRestoreWebSchemaMismatch(t *testing.T) {
+	dir := t.TempDir()
+	_, err := RestoreWeb(context.Background(), bytes.NewReader(dbArchive(t, 1)), dir, false, downPeer)
+	if !errors.Is(err, archive.ErrCorrupt) {
+		t.Fatalf("err = %v", err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Errorf("dir not empty: %v", ents)
+	}
+}
+
+func TestRestoreWebFailureLeavesExistingDB(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "rulewarden.db")
+	if err := os.WriteFile(db, []byte("existing database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := makeArchive(t)
+	i := bytes.Index(data, []byte("SQLite format 3"))
+	if i < 0 {
+		t.Fatal("no database in archive")
+	}
+	data[i+200] ^= 0xff
+	_, err := RestoreWeb(context.Background(), bytes.NewReader(data), dir, true, downPeer)
+	if !errors.Is(err, archive.ErrCorrupt) {
+		t.Fatalf("err = %v", err)
+	}
+	if readFile(t, db) != "existing database" {
+		t.Error("existing db changed")
+	}
+	noRestoreTemp(t, dir)
+}
+
+func TestRestoreWebRejectsGarbage(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := RestoreWeb(context.Background(), strings.NewReader("not a tar"), dir, false, downPeer); err == nil {
+		t.Fatal("want error")
+	}
+	noRestoreTemp(t, dir)
+}
