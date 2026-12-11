@@ -7,6 +7,7 @@ import { auditRowCount, loadUpgradeState, upgradeRuleLine } from '../lib/upgrade
 // Run after the upgrade and after each restore. RW_EXPECT_RESTORED is the number of
 // persist.restored events the audit log must hold: '0' after the upgrade or a same-host
 // restore, '1' after a restore onto a rebuilt host.
+// Assumes the default 30 s drift interval plus a margin; a changed setting needs a longer wait.
 const driftScanWaitMs = 35_000; // the default scan interval is 30 s (internal/web driftInterval)
 
 test('the confirmed state survived', async ({ page }) => {
@@ -29,7 +30,10 @@ test('the confirmed state survived', async ({ page }) => {
 
   await gotoSettled(page, '/audit');
   await expect(page.getByText(/Chain verified/)).toBeVisible();
-  expect(await auditRowCount(page, 'apply.')).toBe(state.applyEvents);
+  // A non-zero count keeps the comparison from passing vacuously (0 == 0).
+  const applyEvents = await auditRowCount(page, 'apply.');
+  expect(applyEvents, 'audit search for apply. found nothing').toBeGreaterThan(0);
+  expect(applyEvents).toBe(state.applyEvents);
   expect(await auditRowCount(page, 'persist.restored')).toBe(Number(expected));
 
   // /drift recomputes the live ruleset against the last confirmed version on every request;
