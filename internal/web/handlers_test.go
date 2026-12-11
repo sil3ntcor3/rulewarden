@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -181,16 +182,23 @@ func (f *fakeExec) finish(id, actor, result string) (*executor.Outcome, error) {
 }
 
 // keepFlushed puts chain back into next, empty and at its position in base, the way the
-// executor's phase 1 leaves a chain the change set deletes.
+// executor's phase 1 leaves a chain the change set deletes. The position is right after the
+// nearest chain before it in base that next still has, so several deletes, in any order and
+// next to chains the change set created, all land where base had them.
 func keepFlushed(base, next *rules.Ruleset, table, chain string) {
 	bt, nt := base.Table(table), next.Table(table)
 	if bt == nil || nt == nil {
 		return
 	}
-	pos := len(nt.Chains)
-	for i, c := range bt.Chains {
-		if c.Name == chain {
-			pos = min(i, pos)
+	at := slices.IndexFunc(bt.Chains, func(c *rules.Chain) bool { return c.Name == chain })
+	if at < 0 {
+		return
+	}
+	pos := 0
+	for i := at - 1; i >= 0; i-- {
+		name := bt.Chains[i].Name
+		if j := slices.IndexFunc(nt.Chains, func(c *rules.Chain) bool { return c.Name == name }); j >= 0 {
+			pos = j + 1
 			break
 		}
 	}
@@ -279,6 +287,12 @@ var cheap = auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessText(t, fixture)
+}
+
+// newHarnessText is newHarness with live as the fake kernel's ruleset at bootstrap.
+func newHarnessText(t *testing.T, live string) *harness {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "rw.db"))
 	if err != nil {
@@ -296,7 +310,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fe := &fakeExec{text: fixture}
+	fe := &fakeExec{text: live}
 	cfg := Config{Listen: "127.0.0.1:9473", DataDir: dir, SSHPorts: []uint16{22}, HostLabel: "test", Version: "test"}
 	srv, err := New(Deps{Cfg: cfg, Store: st, Auth: as, Audit: audit.New(st, clk), Exec: fe,
 		Log: slog.New(slog.NewTextHandler(tWriter{t}, &slog.HandlerOptions{Level: slog.LevelWarn}))})
