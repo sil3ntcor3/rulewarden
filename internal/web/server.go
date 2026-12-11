@@ -177,7 +177,8 @@ type route struct {
 	h       http.Handler
 }
 
-// routes mounts every entry of the route table.
+// routes mounts every entry of the route table. Register routes only through routeTable:
+// the role and security-header tests walk it, so a route added here directly is untested.
 func (s *Server) routes(mux *http.ServeMux) {
 	for _, rt := range s.routeTable() {
 		mux.Handle(rt.pattern, rt.h)

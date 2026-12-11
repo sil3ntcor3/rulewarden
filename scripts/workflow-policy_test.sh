@@ -40,7 +40,7 @@ expect_pass image-expr.yml
 # GitHub also runs *.yaml.
 expect_fail yaml-ext.yaml "pinned to a 40-character commit SHA" 9
 
-# Only *.yaml present still counts as workflows; an empty directory is an error.
+# A directory with no *.yml or *.yaml workflow at all is an error (exit 2), not a pass.
 rm -rf "$TMP/e"; mkdir "$TMP/e"; rc=0
 sh "$SUT" "$TMP/e" >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 2 ] || fail "empty dir: expected exit 2, saw $rc"
