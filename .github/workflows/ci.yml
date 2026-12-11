@@ -46,8 +46,8 @@ jobs:
           go-version-file: go.mod
       - name: Unit tests
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
-      - name: Coverage gate (archive, backup, parsing, validation, diff, lockout, drift, hooks, persist, syslog)
-        run: sh scripts/coverage-gate.sh coverage.out 80 internal/archive internal/backup internal/rules internal/diff internal/lockout internal/drift internal/hooks internal/persist internal/syslog
+      - name: Coverage gate (archive, backup, executor, parsing, validation, diff, lockout, drift, hooks, persist, syslog)
+        run: sh scripts/coverage-gate.sh coverage.out 80 internal/archive internal/backup internal/executor internal/rules internal/diff internal/lockout internal/drift internal/hooks internal/persist internal/syslog
 
   fuzz:
     runs-on: ubuntu-latest
