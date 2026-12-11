@@ -326,9 +326,9 @@ one.
    while an apply is pending (§6.4).
 
 2. **Take a backup**, as in §6.1, and check that the file is not empty. This is also your way
-   back. An install running a version without the `backup` command (anything before this
-   change, such as an older `edge`) cannot take this backup, and so cannot be rolled back this
-   way. For that first upgrade, stop the stack (`docker compose down`) and copy the
+   back. If the web service answers `unknown command "backup"`, this install is too old to
+   have the command. It cannot take this backup, and so cannot be rolled back this way. For
+   that first upgrade, stop the stack (`docker compose down`) and copy the
    `rulewarden_web-data` and `rulewarden_executor-state` volumes with your usual volume backup
    method.
 
@@ -384,6 +384,11 @@ The backup holds the database and the confirmed ruleset as they were before the 
 Anything done in the UI after the backup is lost. If the old version refuses the archive as
 "made by a newer rulewarden", you took the backup with the wrong version: use the one from
 step 2.
+
+If step 2 had to be a volume copy (the install had no `backup` command), roll back by stopping
+the stack, putting the copied `rulewarden_web-data` and `rulewarden_executor-state` volumes
+back, setting the old `RULEWARDEN_VERSION` and compose files as above, and running
+`docker compose up -d`. There is no restore command in that case.
 
 ## 6. Backup and restore
 
@@ -462,8 +467,9 @@ escaped:
 0 3 * * * umask 077; ts=$(date +\%F); cd /opt/rulewarden && docker compose exec -T web rulewarden backup > "/var/backups/rulewarden/rulewarden-$ts.tar" || rm -f "/var/backups/rulewarden/rulewarden-$ts.tar"
 ```
 
-The user whose crontab holds the line must be able to run `docker`. Create `/var/backups/rulewarden` first, mode `0700`, and replace `/opt/rulewarden` with your
-checkout. Prune old files yourself, and copy them off the host to somewhere that is not next to
+The user whose crontab holds the line must be able to run `docker`. Create
+`/var/backups/rulewarden` first, mode `0700`, and replace `/opt/rulewarden` with your checkout.
+Prune old files yourself, and copy them off the host to somewhere that is not next to
 `.env`. Cron sends mail on failure only if the host has a mailer; check the newest file's size
 now and then.
 
@@ -621,8 +627,8 @@ Worth watching:
   and applies are off. The `reason` says which.
 - `apply rolled back`, `post-apply verification failed; rolling back`, and `CRITICAL: plain
   rollback failed` (executor): an apply did not stick. See §1.
-- `confirmed, but not persisted` (an error) and `boot file:` (warnings) from the executor: the confirm worked but
-  the boot file did not.
+- `confirmed, but not persisted` (an error) and `boot file:` (warnings) from the executor: the
+  confirm worked but the boot file did not.
 - `hook repair failed` and `hook repair not done`: see §1.5.
 - `rulewarden's chains were missing; restored the last confirmed state`: the start-up restore
   ran (§6.7).
