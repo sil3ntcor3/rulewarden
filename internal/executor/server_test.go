@@ -231,6 +231,9 @@ func TestServeConnOverUnixSocket(t *testing.T) {
 
 func FuzzDecodeRequest(f *testing.F) {
 	for _, tc := range decodeBodies {
+		if len(tc.body) > 1<<10 {
+			continue // the size cap is covered by TestDecodeRequest; a 1 MiB seed stalls mutation
+		}
 		f.Add([]byte(tc.body))
 	}
 	f.Add([]byte(`{"v":1,"op":"apply","rollback_seconds":9223372037}`))
