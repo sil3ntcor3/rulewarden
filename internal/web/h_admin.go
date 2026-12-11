@@ -574,8 +574,8 @@ const chainCacheTTL = 60 * time.Second
 func (s *Server) chainStatus(ctx context.Context, force bool) (chainStatus, error) {
 	s.chainMu.Lock()
 	defer s.chainMu.Unlock()
-	if !force && s.chainSeen && time.Since(s.chain.CheckedAt) < chainCacheTTL {
-		return s.chain, nil
+	if !force && s.chainSeen && time.Since(s.chainStat.CheckedAt) < chainCacheTTL {
+		return s.chainStat, nil
 	}
 	ok, broken, err := s.Audit.Verify(ctx)
 	if err != nil {
@@ -590,10 +590,10 @@ func (s *Server) chainStatus(ctx context.Context, force bool) (chainStatus, erro
 		return chainStatus{}, err
 	}
 	st := chainStatus{OK: ok, BrokenAt: broken, Count: int64(all.Total), NewestID: head.ID, NewestAt: head.TS, CheckedAt: time.Now().UTC()}
-	if !ok && (!s.chainSeen || s.chain.OK) {
+	if !ok && (!s.chainSeen || s.chainStat.OK) {
 		s.Log.Error("audit chain verification failed", "broken_at", broken)
 	}
-	s.chain, s.chainSeen = st, true
+	s.chainStat, s.chainSeen = st, true
 	return st, nil
 }
 

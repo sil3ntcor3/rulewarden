@@ -60,7 +60,7 @@ type Server struct {
 	reconcile sync.Mutex // serialises apply bookkeeping
 
 	chainMu   sync.Mutex // guards chain and chainSeen
-	chain     chainStatus
+	chainStat chainStatus
 	chainSeen bool
 
 	fwd      *forwarder // syslog sender; nil without a store
@@ -120,11 +120,16 @@ func New(d Deps) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.routes(mux)
+	return s.chain(mux)
+}
+
+// chain wraps h in the middleware chain: security headers, request ID, client IP, access log
+// and panic recovery, body limit, session lookup, then CSRF protection.
+func (s *Server) chain(h http.Handler) http.Handler {
 	cop := http.NewCrossOriginProtection()
 	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusForbidden, "This request came from another site and was blocked (CSRF protection).")
 	}))
-	var h http.Handler = mux
 	h = cop.Handler(h)
 	h = s.withSession(h)
 	h = limitBody(1<<20, h)
@@ -164,98 +169,123 @@ func (s *Server) minRole(min auth.Role, h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// route is one entry of the route table. access is "public" (no session needed), "session" (the
+// handler checks the session itself), or "viewer", "operator" or "admin" (mounted through minRole).
+type route struct {
+	pattern string
+	access  string
+	h       http.Handler
+}
+
+// routes mounts every entry of the route table.
 func (s *Server) routes(mux *http.ServeMux) {
+	for _, rt := range s.routeTable() {
+		mux.Handle(rt.pattern, rt.h)
+	}
+}
+
+// routeTable lists every route with its access level, in registration order.
+func (s *Server) routeTable() []route {
 	static, _ := fs.Sub(staticFS, "static")
 	fileServer := http.FileServerFS(static)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		fileServer.ServeHTTP(w, r)
-	})))
-	mux.HandleFunc("GET /healthz", s.healthz)
+	pub := func(p string, h http.HandlerFunc) route { return route{p, "public", h} }
+	// ses is for handlers that look at the session themselves.
+	ses := func(p string, h http.HandlerFunc) route { return route{p, "session", h} }
+	role := func(r auth.Role, name string) func(string, http.HandlerFunc) route {
+		return func(p string, h http.HandlerFunc) route { return route{p, name, s.minRole(r, h)} }
+	}
+	v, o, a := role(auth.RoleViewer, "viewer"), role(auth.RoleOperator, "operator"), role(auth.RoleAdmin, "admin")
+	return []route{
+		{"GET /static/", "public", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			fileServer.ServeHTTP(w, r)
+		}))},
 
-	// Authentication (no role).
-	mux.HandleFunc("GET /setup", s.setupForm)
-	mux.HandleFunc("POST /setup", s.setupSubmit)
-	mux.HandleFunc("GET /login", s.loginForm)
-	mux.HandleFunc("POST /login", s.loginSubmit)
-	mux.HandleFunc("GET /login/2fa", s.mfaForm)
-	mux.HandleFunc("POST /login/2fa", s.mfaSubmit)
-	mux.HandleFunc("GET /account/2fa/enroll", s.enrollForm) // also for sessions that must enrol
-	mux.HandleFunc("POST /account/2fa/enroll", s.enrollSubmit)
-	mux.HandleFunc("POST /account/reauth", s.accountReauth)
-	mux.HandleFunc("POST /logout", s.logout)
+		pub("GET /healthz", s.healthz),
 
-	v, o, a := auth.RoleViewer, auth.RoleOperator, auth.RoleAdmin
-	mux.HandleFunc("GET /{$}", s.minRole(v, s.dashboard))
-	mux.HandleFunc("GET /ruleset", s.minRole(v, s.rulesetRedirect))
-	mux.HandleFunc("GET /ruleset/nft", s.minRole(v, s.nftView))
-	mux.HandleFunc("GET /ruleset/{table}", s.minRole(v, s.tableView))
-	mux.HandleFunc("GET /ruleset/{table}/{chain}", s.minRole(v, s.chainView))
-	mux.HandleFunc("POST /ruleset/{table}/chains", s.minRole(o, s.chainCreate))
-	mux.HandleFunc("POST /ruleset/{table}/{chain}/delete", s.minRole(o, s.chainDelete))
-	mux.HandleFunc("POST /ruleset/{table}/{chain}/policy", s.minRole(o, s.chainPolicy))
-	mux.HandleFunc("GET /ruleset/{table}/{chain}/rules/new", s.minRole(o, s.ruleNew))
-	mux.HandleFunc("GET /ruleset/{table}/{chain}/rules/{n}/edit", s.minRole(o, s.ruleEdit))
-	mux.HandleFunc("POST /ruleset/{table}/{chain}/rules/preview", s.minRole(o, s.rulePreview))
-	mux.HandleFunc("POST /ruleset/{table}/{chain}/rules", s.minRole(o, s.ruleSave))
-	mux.HandleFunc("POST /ruleset/{table}/{chain}/rules/{n}/delete", s.minRole(o, s.ruleDelete))
-	mux.HandleFunc("POST /ruleset/{table}/{chain}/rules/{n}/move", s.minRole(o, s.ruleMove))
+		// Authentication (no role).
+		pub("GET /setup", s.setupForm),
+		pub("POST /setup", s.setupSubmit),
+		pub("GET /login", s.loginForm),
+		pub("POST /login", s.loginSubmit),
+		ses("GET /login/2fa", s.mfaForm), // needs a session in the needs-TOTP state
+		ses("POST /login/2fa", s.mfaSubmit),
+		ses("GET /account/2fa/enroll", s.enrollForm), // also for sessions that must enrol
+		ses("POST /account/2fa/enroll", s.enrollSubmit),
+		ses("POST /account/reauth", s.accountReauth), // authenticated or enrolling sessions
+		ses("POST /logout", s.logout),                // clears the cookie and works with or without a session
 
-	mux.HandleFunc("GET /draft", s.minRole(o, s.draftView))
-	mux.HandleFunc("POST /draft/discard", s.minRole(o, s.draftDiscard))
-	mux.HandleFunc("POST /draft/rebase", s.minRole(o, s.draftRebase))
-	mux.HandleFunc("POST /draft/apply", s.minRole(o, s.draftApply))
-	mux.HandleFunc("GET /apply", s.minRole(v, s.applyPage))
-	mux.HandleFunc("GET /apply/status", s.minRole(v, s.applyStatus))
-	mux.HandleFunc("POST /apply/confirm", s.minRole(o, s.applyConfirm))
-	mux.HandleFunc("POST /apply/rollback", s.minRole(o, s.applyRollback))
+		v("GET /{$}", s.dashboard),
+		v("GET /ruleset", s.rulesetRedirect),
+		v("GET /ruleset/nft", s.nftView),
+		v("GET /ruleset/{table}", s.tableView),
+		v("GET /ruleset/{table}/{chain}", s.chainView),
+		o("POST /ruleset/{table}/chains", s.chainCreate),
+		o("POST /ruleset/{table}/{chain}/delete", s.chainDelete),
+		o("POST /ruleset/{table}/{chain}/policy", s.chainPolicy),
+		o("GET /ruleset/{table}/{chain}/rules/new", s.ruleNew),
+		o("GET /ruleset/{table}/{chain}/rules/{n}/edit", s.ruleEdit),
+		o("POST /ruleset/{table}/{chain}/rules/preview", s.rulePreview),
+		o("POST /ruleset/{table}/{chain}/rules", s.ruleSave),
+		o("POST /ruleset/{table}/{chain}/rules/{n}/delete", s.ruleDelete),
+		o("POST /ruleset/{table}/{chain}/rules/{n}/move", s.ruleMove),
 
-	mux.HandleFunc("GET /history", s.minRole(v, s.historyList))
-	mux.HandleFunc("GET /history/{id}", s.minRole(v, s.historyView))
-	mux.HandleFunc("POST /history/{id}/revert", s.minRole(o, s.historyRevert))
-	mux.HandleFunc("GET /history/{id}/export", s.minRole(v, s.historyExport))
-	mux.HandleFunc("GET /transfer", s.minRole(v, s.transferView))
-	mux.HandleFunc("GET /transfer/export", s.minRole(v, s.transferExport))
-	mux.HandleFunc("POST /transfer/import", s.minRole(o, s.transferImport))
-	mux.HandleFunc("GET /coexistence", s.minRole(v, s.coexistence))
-	mux.HandleFunc("POST /coexistence/ack", s.minRole(a, s.coexAckSet))
-	mux.HandleFunc("GET /wizards", s.minRole(o, s.wizardsIndex))
-	mux.HandleFunc("GET /wizards/{name}", s.minRole(o, s.wizardForm))
-	mux.HandleFunc("POST /wizards/{name}", s.minRole(o, s.wizardForm))
-	mux.HandleFunc("GET /templates", s.minRole(v, s.templatesIndex))
-	mux.HandleFunc("GET /templates/new", s.minRole(o, s.templateNew))
-	mux.HandleFunc("POST /templates", s.minRole(o, s.templateCreate))
-	mux.HandleFunc("GET /templates/{id}/edit", s.minRole(o, s.templateEdit))
-	mux.HandleFunc("POST /templates/{id}", s.minRole(o, s.templateUpdate))
-	mux.HandleFunc("POST /templates/{id}/delete", s.minRole(o, s.templateDelete))
-	mux.HandleFunc("GET /templates/{id}/use", s.minRole(o, s.templateUse))
-	mux.HandleFunc("POST /templates/{id}/use", s.minRole(o, s.templateUse))
-	mux.HandleFunc("GET /drift", s.minRole(v, s.driftView))
-	mux.HandleFunc("POST /drift/adopt", s.minRole(o, s.driftAdopt))
-	mux.HandleFunc("POST /drift/discard", s.minRole(o, s.driftDiscard))
-	mux.HandleFunc("POST /drift/hooks/repair", s.minRole(o, s.hookRepairNow))
+		o("GET /draft", s.draftView),
+		o("POST /draft/discard", s.draftDiscard),
+		o("POST /draft/rebase", s.draftRebase),
+		o("POST /draft/apply", s.draftApply),
+		v("GET /apply", s.applyPage),
+		v("GET /apply/status", s.applyStatus),
+		o("POST /apply/confirm", s.applyConfirm),
+		o("POST /apply/rollback", s.applyRollback),
 
-	mux.HandleFunc("GET /audit", s.minRole(a, s.auditList))
-	mux.HandleFunc("GET /audit/export", s.minRole(a, s.auditExport))
-	mux.HandleFunc("GET /admin/users", s.minRole(a, s.usersList))
-	mux.HandleFunc("POST /admin/users", s.minRole(a, s.userCreate))
-	mux.HandleFunc("POST /admin/users/{id}/{action}", s.minRole(a, s.userAction))
-	mux.HandleFunc("GET /admin/settings", s.minRole(a, s.settingsView))
-	mux.HandleFunc("POST /admin/settings/protection", s.minRole(a, s.protectionSet))
-	mux.HandleFunc("POST /admin/settings/drift", s.minRole(a, s.driftSettingSet))
-	mux.HandleFunc("POST /admin/settings/hook-repair", s.minRole(a, s.hookRepairSet))
-	mux.HandleFunc("POST /admin/settings/security", s.minRole(a, s.securitySet))
-	mux.HandleFunc("POST /admin/settings/syslog", s.minRole(a, s.syslogSet))
-	mux.HandleFunc("POST /admin/settings/syslog/test", s.minRole(a, s.syslogTest))
-	mux.HandleFunc("POST /admin/persist/rewrite", s.minRole(a, s.persistRewrite))
-	mux.HandleFunc("POST /admin/reauth", s.minRole(a, s.reauth))
+		v("GET /history", s.historyList),
+		v("GET /history/{id}", s.historyView),
+		o("POST /history/{id}/revert", s.historyRevert),
+		v("GET /history/{id}/export", s.historyExport),
+		v("GET /transfer", s.transferView),
+		v("GET /transfer/export", s.transferExport),
+		o("POST /transfer/import", s.transferImport),
+		v("GET /coexistence", s.coexistence),
+		a("POST /coexistence/ack", s.coexAckSet),
+		o("GET /wizards", s.wizardsIndex),
+		o("GET /wizards/{name}", s.wizardForm),
+		o("POST /wizards/{name}", s.wizardForm),
+		v("GET /templates", s.templatesIndex),
+		o("GET /templates/new", s.templateNew),
+		o("POST /templates", s.templateCreate),
+		o("GET /templates/{id}/edit", s.templateEdit),
+		o("POST /templates/{id}", s.templateUpdate),
+		o("POST /templates/{id}/delete", s.templateDelete),
+		o("GET /templates/{id}/use", s.templateUse),
+		o("POST /templates/{id}/use", s.templateUse),
+		v("GET /drift", s.driftView),
+		o("POST /drift/adopt", s.driftAdopt),
+		o("POST /drift/discard", s.driftDiscard),
+		o("POST /drift/hooks/repair", s.hookRepairNow),
 
-	mux.HandleFunc("GET /account", s.minRole(v, s.accountView))
-	mux.HandleFunc("GET /account/password", s.passwordForm)
-	mux.HandleFunc("POST /account/password", s.passwordSubmit)
-	mux.HandleFunc("POST /account/2fa/disable", s.minRole(v, s.twoFADisable))
-	mux.HandleFunc("POST /account/2fa/recovery", s.minRole(v, s.recoveryRegenerate))
-	mux.HandleFunc("POST /account/sessions/revoke", s.minRole(v, s.sessionsRevoke))
+		a("GET /audit", s.auditList),
+		a("GET /audit/export", s.auditExport),
+		a("GET /admin/users", s.usersList),
+		a("POST /admin/users", s.userCreate),
+		a("POST /admin/users/{id}/{action}", s.userAction),
+		a("GET /admin/settings", s.settingsView),
+		a("POST /admin/settings/protection", s.protectionSet),
+		a("POST /admin/settings/drift", s.driftSettingSet),
+		a("POST /admin/settings/hook-repair", s.hookRepairSet),
+		a("POST /admin/settings/security", s.securitySet),
+		a("POST /admin/settings/syslog", s.syslogSet),
+		a("POST /admin/settings/syslog/test", s.syslogTest),
+		a("POST /admin/persist/rewrite", s.persistRewrite),
+		a("POST /admin/reauth", s.reauth),
+
+		v("GET /account", s.accountView),
+		ses("GET /account/password", s.passwordForm), // minRole would loop the forced password change
+		ses("POST /account/password", s.passwordSubmit),
+		v("POST /account/2fa/disable", s.twoFADisable),
+		v("POST /account/2fa/recovery", s.recoveryRegenerate),
+		v("POST /account/sessions/revoke", s.sessionsRevoke),
+	}
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
