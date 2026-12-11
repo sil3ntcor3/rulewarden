@@ -1,12 +1,11 @@
 import { expect, test } from '@playwright/test';
 import {
-  chainExists,
+  liveChainOrEmpty,
   cleanupAfterEach,
   removeRwInputViaUi,
   revertToBootstrap,
   rwInputLeftover,
 } from '../lib/draft.js';
-import { liveChain } from '../lib/host.js';
 import { loadCreds, login } from '../lib/session.js';
 
 test.afterEach(cleanupAfterEach);
@@ -15,7 +14,10 @@ test('revert to the bootstrap version', async ({ page }) => {
   await login(page, loadCreds());
 
   // Spec 02 left its rule in place.
-  expect(liveChain('filter', 'RW-INPUT')).toContain('198.51.100.7');
+  expect(
+    liveChainOrEmpty('RW-INPUT'),
+    'spec 02 did not leave its 198.51.100.7 rule in RW-INPUT; 05 depends on it',
+  ).toContain('198.51.100.7');
 
   await revertToBootstrap(page);
 
@@ -26,5 +28,5 @@ test('revert to the bootstrap version', async ({ page }) => {
     await removeRwInputViaUi(page);
   }
   expect(rwInputLeftover()).toBe(false);
-  expect(chainExists('RW-INPUT') ? liveChain('filter', 'RW-INPUT') : '').not.toContain('198.51.100.7');
+  expect(liveChainOrEmpty('RW-INPUT')).not.toContain('198.51.100.7');
 });

@@ -80,7 +80,7 @@ export async function applyDraft(page: Page, opts: { comment: string; timer: num
   await page.getByLabel('Roll back automatically after (seconds)').fill(String(opts.timer));
   await page.getByRole('button', { name: 'Apply with rollback timer' }).click();
   await expect(page).toHaveURL(/\/apply$/);
-  await expect(page.getByText(/unless confirmed/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirm: keep the change' })).toBeVisible();
 }
 
 /** Confirms the pending apply and returns the new version's id. */
@@ -117,6 +117,11 @@ export function chainExists(chain: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Live `-S` text of a chain, or '' when the chain does not exist. */
+export function liveChainOrEmpty(chain: string, table = 'filter'): string {
+  return chainExists(chain) ? liveChain(table, chain) : '';
 }
 
 /** True while the live ruleset still has RW-INPUT or the INPUT hook to it. */

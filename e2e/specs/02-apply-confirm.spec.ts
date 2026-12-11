@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addRule, applyDraft, confirmApply, cleanupAfterEach, ensureRwInput } from '../lib/draft.js';
-import { liveChain } from '../lib/host.js';
+import { addRule, applyDraft, confirmApply, cleanupAfterEach, ensureRwInput, liveChainOrEmpty } from '../lib/draft.js';
 import { loadCreds, login } from '../lib/session.js';
 
 test.afterEach(cleanupAfterEach);
@@ -19,7 +18,7 @@ test('apply and confirm a rule', async ({ page }) => {
   const versionId = await confirmApply(page);
 
   await expect
-    .poll(() => liveChain('filter', 'RW-INPUT'))
+    .poll(() => liveChainOrEmpty('RW-INPUT'))
     .toContain('-A RW-INPUT -s 198.51.100.7/32 -j ACCEPT');
 
   await page.goto(`/history/${versionId}`);
