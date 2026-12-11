@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,5 +63,29 @@ func TestTimerBounds(t *testing.T) {
 				t.Fatalf("got [%s, %s] %v, want [%s, %s]", lo, hi, err, c.min, c.max)
 			}
 		})
+	}
+}
+
+// A bad timer window never blocks recovery: rollback-pending ignores it, and serve gets the
+// defaults for start-up recovery plus an error it returns only after recovery has run.
+func TestTimerConfigNeverBlocksRecovery(t *testing.T) {
+	bad := func(k string) string {
+		return map[string]string{"RULEWARDEN_MIN_TIMER": "1", "RULEWARDEN_MAX_TIMER": "99999"}[k]
+	}
+	for _, cmd := range []string{"serve", "rollback-pending"} {
+		lo, hi, refuse := timerConfig(cmd, bad)
+		if lo != 15*time.Second || hi != 600*time.Second {
+			t.Fatalf("%s: window [%s, %s], want the defaults", cmd, lo, hi)
+		}
+		if cmd == "rollback-pending" && refuse != nil {
+			t.Fatalf("rollback-pending: %v, want no error", refuse)
+		}
+		if cmd == "serve" && (refuse == nil || !strings.Contains(refuse.Error(), "RULEWARDEN_MIN_TIMER")) {
+			t.Fatalf("serve: %v, want an error naming the variable", refuse)
+		}
+	}
+	good := func(k string) string { return map[string]string{"RULEWARDEN_MAX_TIMER": "300"}[k] }
+	if lo, hi, refuse := timerConfig("serve", good); refuse != nil || lo != 15*time.Second || hi != 300*time.Second {
+		t.Fatalf("serve, good window: [%s, %s] %v", lo, hi, refuse)
 	}
 }

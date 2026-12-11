@@ -75,6 +75,21 @@ func timerBounds(getenv func(string) string) (minTimer, maxTimer time.Duration, 
 	return time.Duration(minS) * time.Second, time.Duration(maxS) * time.Second, nil
 }
 
+// timerConfig returns the timer window for the engine and, separately, an error that stops
+// serve after start-up recovery. A bad window must never block recovery: rollback-pending arms
+// no timer and ignores the variables, and serve recovers with the defaults before it refuses.
+func timerConfig(cmd string, getenv func(string) string) (minTimer, maxTimer time.Duration, refuse error) {
+	const lo, hi = 15 * time.Second, 600 * time.Second
+	if cmd == "rollback-pending" {
+		return lo, hi, nil
+	}
+	minTimer, maxTimer, err := timerBounds(getenv)
+	if err != nil {
+		return lo, hi, fmt.Errorf("refusing to serve (start-up recovery has run): %w", err)
+	}
+	return minTimer, maxTimer, nil
+}
+
 func parsePrefixes(s string) ([]owners.Prefix, error) {
 	var out []owners.Prefix
 	for _, part := range strings.Split(s, ",") {
@@ -155,10 +170,7 @@ func run(cmd, socket string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	minTimer, maxTimer, err := timerBounds(os.Getenv)
-	if err != nil {
-		return err
-	}
+	minTimer, maxTimer, timerErr := timerConfig(cmd, os.Getenv)
 
 	backend, warnings, err := executor.DetectBackend(ctx, env("RULEWARDEN_BACKEND", "auto"),
 		env("RULEWARDEN_HOST_ALTERNATIVES", "/host/etc/alternatives"),
@@ -201,6 +213,9 @@ func run(cmd, socket string, log *slog.Logger) error {
 	if cmd == "rollback-pending" {
 		log.Info("rollback-pending complete")
 		return nil
+	}
+	if timerErr != nil {
+		return timerErr
 	}
 
 	srv := &executor.Server{
