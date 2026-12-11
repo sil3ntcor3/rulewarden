@@ -103,6 +103,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Script fixture tests
+        run: |
+          sh scripts/e2e-ruleset_test.sh
+          sh scripts/e2e-inspect_test.sh
       - name: Build images
         run: |
           docker build --target executor -t sil3ntcor3/rulewarden-executor:dev .
