@@ -7,6 +7,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 FAILED=0
 
+# normcaps: read capability names (one per line) on stdin, strip a leading CAP_ (Docker reports
+# HostConfig.CapAdd/CapDrop with it, compose files do not), print them space-separated, no
+# trailing space.
+normcaps() {
+  sed -e 's/^CAP_//' -e '/^$/d' | tr '\n' ' ' | sed -e 's/ $//'
+}
+if [ "${1:-}" = "normcaps" ]; then
+  normcaps
+  exit 0
+fi
+
 check() { # <label> <expected> <actual>
   if [ "$2" = "$3" ]; then
     echo "ok   $1"
@@ -34,9 +45,9 @@ for svc in executor web; do
     *" no-new-privileges:true "*) echo "ok   $svc no-new-privileges" ;;
     *) echo "FAIL $svc no-new-privileges: SecurityOpt is '$secopt'" >&2; FAILED=1 ;;
   esac
-  capadd="$(insp "$id" '{{range .HostConfig.CapAdd}}{{.}} {{end}}')"
-  capdrop="$(insp "$id" '{{range .HostConfig.CapDrop}}{{.}} {{end}}')"
-  case " $capdrop" in
+  capadd="$(insp "$id" '{{range .HostConfig.CapAdd}}{{.}}{{"\n"}}{{end}}' | normcaps)"
+  capdrop="$(insp "$id" '{{range .HostConfig.CapDrop}}{{.}}{{"\n"}}{{end}}' | normcaps)"
+  case " $capdrop " in
     *" ALL "*) echo "ok   $svc cap_drop ALL" ;;
     *) echo "FAIL $svc cap_drop ALL: CapDrop is '$capdrop'" >&2; FAILED=1 ;;
   esac
@@ -46,7 +57,7 @@ for svc in executor web; do
       check "web CapAdd empty" "" "$capadd"
       ;;
     executor)
-      check "executor CapAdd" "NET_ADMIN " "$capadd"
+      check "executor CapAdd" NET_ADMIN "$capadd"
       ;;
   esac
 done
