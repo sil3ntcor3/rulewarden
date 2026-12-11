@@ -283,7 +283,8 @@ jobs:
           rm -rf "$dir"
           mkdir -p "$dir"
           tar -C "$dir" -xf "$RUNNER_TEMP/rw.tar"
-          printf x >> "$dir/executor/outcomes.json"
+          # Flip the first byte in place (the file starts with "["): same size, so the hash check fires.
+          printf '{' | dd of="$dir/executor/outcomes.json" bs=1 seek=0 count=1 conv=notrunc status=none
           tar -C "$dir" -cf "$RUNNER_TEMP/rw-tampered.tar" manifest.json web/rulewarden.db executor/last-confirmed.rules executor/outcomes.json
       - name: Save the pre-wipe ruleset
         run: |
