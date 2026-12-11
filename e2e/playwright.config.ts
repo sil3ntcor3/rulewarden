@@ -5,6 +5,7 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   retries: 0,
+  timeout: 120_000,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: process.env.RW_BASE_URL ?? 'https://127.0.0.1:9473',

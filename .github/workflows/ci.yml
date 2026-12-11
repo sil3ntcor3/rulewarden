@@ -114,11 +114,11 @@ jobs:
           sed -i "s|^RULEWARDEN_LISTEN=.*|RULEWARDEN_LISTEN=127.0.0.1:9473|" .env
           sed -i "s|^RULEWARDEN_VERSION=.*|RULEWARDEN_VERSION=dev|" .env
       - name: Start the stack
-        id: start
         run: RULEWARDEN_VERSION=dev docker compose up -d --wait
       - name: Inspect the host and stack
         run: sh scripts/e2e-inspect.sh
       - name: Save the baseline ruleset
+        id: baseline
         run: sh scripts/e2e-ruleset.sh save "$RUNNER_TEMP/baseline.rules"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -139,7 +139,7 @@ jobs:
           RW_BASE_URL: https://127.0.0.1:9473
         run: npx playwright test
       - name: Compare the ruleset with the baseline
-        if: ${{ always() && steps.start.conclusion == 'success' }}
+        if: ${{ always() && steps.baseline.conclusion == 'success' }}
         run: sudo iptables-save | sh scripts/e2e-ruleset.sh compare "$RUNNER_TEMP/baseline.rules"
       - name: Collect compose logs
         if: failure()
