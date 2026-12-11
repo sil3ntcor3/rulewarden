@@ -1,0 +1,15 @@
+{
+  "name": "rulewarden-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Playwright end-to-end tests for rulewarden. Run only on a disposable CI runner.",
+  "scripts": {
+    "test": "playwright test",
+    "unit": "node --test lib/"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.0"
+  }
+}

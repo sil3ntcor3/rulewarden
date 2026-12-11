@@ -36,3 +36,8 @@ coverage.html
 *.swp
 .DS_Store
 node_modules/
+
+# --- E2E (Playwright) ---
+e2e/test-results/
+e2e/playwright-report/
+e2e/.auth/
