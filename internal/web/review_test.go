@@ -1,0 +1,203 @@
+package web
+
+import (
+	"context"
+	"crypto/tls"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sil3ntcor3/rulewarden/internal/audit"
+	"github.com/sil3ntcor3/rulewarden/internal/owners"
+)
+
+// Tests added by the security review (docs/security-review.md) as lasting evidence for
+// threat-model controls that had no direct test.
+
+// S1, D2: a login whose body is over the 1 MiB limit is still a failed login. It costs a
+// token from the per-IP bucket, is audited, and is charged to no real account.
+func TestOversizedLoginIsThrottledAndAudited(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	anon := newClient(h)
+	big := "username=alice&password=" + strings.Repeat("a", 2<<20)
+	post := func() string {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, h.ts.URL+"/login", strings.NewReader(big))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := anon.Do(req)
+		return h.check(resp, err, http.StatusUnauthorized)
+	}
+	for i := 0; i < 10; i++ { // the default burst
+		if body := post(); !strings.Contains(body, "Wrong username or password.") {
+			t.Fatalf("attempt %d: want the generic failure\n%s", i+1, excerpt(body))
+		}
+	}
+	if body := post(); !strings.Contains(body, "Too many attempts") {
+		t.Fatalf("attempt 11: want the rate limit\n%s", excerpt(body))
+	}
+	recs := h.auditRecords(audit.AuthLoginFailed)
+	if len(recs) != 11 {
+		t.Fatalf("auth.login_failed events = %d, want 11", len(recs))
+	}
+	for _, r := range recs {
+		if r.ActorIP != "127.0.0.1" || r.ActorID != 0 || r.Target != "" {
+			t.Fatalf("login_failed event = %+v, want IP 127.0.0.1, no actor and no target", r)
+		}
+	}
+	u, err := h.st.GetUserByUsername(context.Background(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.FailedLogins != 0 || !u.LockedUntil.IsZero() {
+		t.Fatalf("alice was charged: failed=%d locked=%v", u.FailedLogins, u.LockedUntil)
+	}
+}
+
+// S4: X-Forwarded-For is honoured only from a trusted peer, and the right-most untrusted hop
+// wins.
+func TestClientIPFromTrustedProxies(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
+	cases := []struct {
+		name, peer, xff, want string
+	}{
+		{"no proxy header", "203.0.113.5:4000", "", "203.0.113.5"},
+		{"untrusted peer cannot spoof", "203.0.113.5:4000", "198.51.100.9", "203.0.113.5"},
+		{"trusted peer, one hop", "192.0.2.10:4000", "198.51.100.9", "198.51.100.9"},
+		{"right-most untrusted hop wins", "192.0.2.10:4000", "203.0.113.66, 198.51.100.9, 192.0.2.11", "198.51.100.9"},
+		{"garbage hop stops the walk", "192.0.2.10:4000", "198.51.100.9, not-an-ip", "192.0.2.10"},
+		{"IPv4-mapped peer is unmapped", "[::ffff:203.0.113.5]:4000", "198.51.100.9", "203.0.113.5"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var got netip.Addr
+			h := clientIPMiddleware(trusted)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = clientIP(r) }))
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = c.peer
+			if c.xff != "" {
+				req.Header.Set("X-Forwarded-For", c.xff)
+			}
+			h.ServeHTTP(httptest.NewRecorder(), req)
+			if got.String() != c.want {
+				t.Fatalf("client IP = %s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+// T7: text written by other tools (nft tables, rule comments) is escaped, and htmx runs with
+// eval and script tags off.
+func TestUntrustedTextIsEscaped(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	const payload = `<script>alert(1)</script>`
+	h.native([]owners.NativeTable{{Family: "inet", Name: "vpnclient", Owner: "vpnclient"}},
+		map[string]string{"inet vpnclient": "table inet vpnclient {\n\tcomment \"" + payload + "\"\n}\n"})
+	h.mutate(func(s string) string {
+		return strings.Replace(s, "-A RW-INPUT -s 203.0.113.0/24 -j DROP\n",
+			"-A RW-INPUT -s 203.0.113.0/24 -j DROP\n-A RW-INPUT -s 192.0.2.7/32 -m comment --comment \""+payload+"\" -j DROP\n", 1)
+	})
+	for _, p := range []string{"/ruleset/nft", "/ruleset/filter/RW-INPUT"} {
+		body := h.get(p, http.StatusOK)
+		if strings.Contains(body, payload) {
+			t.Fatalf("%s: the payload is in the page unescaped", p)
+		}
+		if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+			t.Fatalf("%s: the escaped payload is missing\n%s", p, excerpt(body))
+		}
+	}
+	body := h.get("/", http.StatusOK)
+	if !strings.Contains(body, `<meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,`) {
+		t.Fatalf("layout lacks the htmx-config with allowEval and allowScriptTags off\n%s", body[:min(len(body), 800)])
+	}
+}
+
+// D4, E1, R1: only the requester or an admin may confirm an apply; any operator may roll it
+// back. The apply is audited with the actor, source IP and session.
+func TestOnlyRequesterOrAdminConfirms(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	bob := h.operator()
+
+	h.post("/ruleset/filter/RW-INPUT/rules", url.Values{"mode": {"form"}, "proto": {"tcp"}, "dport": {"443"}, "target": {"ACCEPT"}, "comment": {"web"}}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {"allow https"}, "timer": {"60"}}, http.StatusOK)
+	h.exec.mu.Lock()
+	pending := h.exec.pending
+	h.exec.mu.Unlock()
+	if pending == nil {
+		t.Fatal("apply did not reach the executor")
+	}
+
+	resp, err := bob.PostForm(h.ts.URL+"/apply/confirm", url.Values{"apply_id": {pending.ApplyID}})
+	if body := h.check(resp, err, http.StatusForbidden); !strings.Contains(body, "Only the person who applied the change, or an admin, can confirm it.") {
+		t.Fatalf("bob's confirm: unexpected page\n%s", excerpt(body))
+	}
+	if !h.pending() {
+		t.Fatal("bob's refused confirm ended the apply")
+	}
+	resp, err = bob.PostForm(h.ts.URL+"/apply/rollback", url.Values{"apply_id": {pending.ApplyID}})
+	h.check(resp, err, http.StatusOK)
+	if h.pending() {
+		t.Fatal("bob's rollback did not end the apply")
+	}
+
+	req := h.auditRecords(audit.ApplyRequested)
+	if len(req) != 1 || req[0].ActorName != "alice" || req[0].ActorIP != "127.0.0.1" || req[0].Session == "" {
+		t.Fatalf("apply.requested = %+v, want one by alice with IP and session", req)
+	}
+	if d := details(t, req[0]); d["apply_id"] != pending.ApplyID || d["chains"] == nil {
+		t.Fatalf("apply.requested details = %v", d)
+	}
+	rb := h.auditRecords(audit.ApplyRolledBack)
+	if len(rb) != 1 || rb[0].ActorName != "bob" || rb[0].Session == "" {
+		t.Fatalf("apply.rolled_back = %+v, want one by bob with a session", rb)
+	}
+	if n := h.auditCount(audit.ApplyConfirmed); n != 0 {
+		t.Fatalf("apply.confirmed events = %d, want 0", n)
+	}
+}
+
+// S6, A6: the self-signed certificate is generated once with a private key only its owner can
+// read, is reused (same fingerprint) while valid, and is renewed 30 days before it expires.
+func TestLoadOrCreateCert(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{DataDir: dir}
+	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	c1, self, err := LoadOrCreateCert(cfg, now)
+	if err != nil || !self {
+		t.Fatalf("first run: self=%v err=%v", self, err)
+	}
+	fp := Fingerprint(c1)
+	if len(fp) != 32*3-1 {
+		t.Fatalf("fingerprint %q is not 32 colon-separated bytes", fp)
+	}
+	for _, name := range []string{"tls", "tls/key.pem"} {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("%s mode = %v, want no group or other access", name, fi.Mode().Perm())
+		}
+	}
+	c2, _, err := LoadOrCreateCert(cfg, now.Add(24*time.Hour))
+	if err != nil || Fingerprint(c2) != fp {
+		t.Fatalf("second run: fingerprint changed or err=%v", err)
+	}
+	c3, _, err := LoadOrCreateCert(cfg, now.Add(selfSignedValidity-renewBefore+time.Hour))
+	if err != nil || Fingerprint(c3) == fp {
+		t.Fatalf("near expiry: want a new certificate, err=%v", err)
+	}
+	if tc := TLSConfig(c3); tc.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("TLS minimum = %x, want TLS 1.2", tc.MinVersion)
+	}
+}
