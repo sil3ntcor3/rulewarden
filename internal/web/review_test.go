@@ -19,6 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp"
+	"github.com/pquerna/otp/totp"
+
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/owners"
@@ -438,5 +441,71 @@ func TestLoginEndingDuringHashIsBusy(t *testing.T) {
 	}
 	if d := details(t, thr[0]); d["reason"] != "busy" || d["refused"] != float64(1) {
 		t.Fatalf("details = %v, want reason busy, refused 1", d)
+	}
+}
+
+// S1, D3: a sign-in lockout and a second-factor lockout are each audited as auth.locked.
+func TestLoginAndSecondFactorLockoutsAreAudited(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	ctx := context.Background()
+	// alice enrols TOTP through the service, on her own session.
+	h.post("/account/reauth", url.Values{"password": {pw}}, http.StatusOK)
+	base, _ := url.Parse(h.ts.URL)
+	var tok string
+	for _, c := range h.c.Jar.Cookies(base) {
+		if c.Name == auth.SessionCookieName {
+			tok = c.Value
+		}
+	}
+	en, err := h.auth.BeginTOTPEnrollment(ctx, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totpOpts := totp.ValidateOpts{Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1}
+	code, err := totp.GenerateCodeCustom(en.Secret, h.clk.Now(), totpOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.auth.ConfirmTOTPEnrollment(ctx, tok, code); err != nil {
+		t.Fatal(err)
+	}
+	// Ten wrong codes at the second step lock alice.
+	anon := newClient(h)
+	resp, err := anon.PostForm(h.ts.URL+"/login", url.Values{"username": {"alice"}, "password": {pw}})
+	h.check(resp, err, http.StatusOK)
+	if resp.Request.URL.Path != "/login/2fa" {
+		t.Fatalf("landed on %s, want /login/2fa", resp.Request.URL.Path)
+	}
+	wrong := "000000"
+	if valid, _ := totp.ValidateCustom(wrong, en.Secret, h.clk.Now(), totp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1}); valid {
+		wrong = "999999"
+	}
+	for i := 0; i < 10; i++ {
+		resp, err = anon.PostForm(h.ts.URL+"/login/2fa", url.Values{"code": {wrong}})
+		if i < 9 {
+			h.check(resp, err, http.StatusUnauthorized)
+		} else if err != nil {
+			t.Fatal(err)
+		} else {
+			resp.Body.Close()
+		}
+	}
+	locked := h.auditRecords(audit.AuthLocked)
+	if len(locked) != 1 || locked[0].Target != "alice" {
+		t.Fatalf("auth.locked after the second-factor lockout = %+v, want one for alice", locked)
+	}
+	// Ten wrong passwords lock bob.
+	if _, err := h.auth.CreateUser(ctx, auth.NewUserRequest{Username: "bob", Password: "tangerine-submarine-42", Role: auth.RoleViewer}); err != nil {
+		t.Fatal(err)
+	}
+	h.clk.advance(2 * time.Minute) // refill the per-IP bucket
+	for i := 0; i < 10; i++ {
+		resp, err := anon.PostForm(h.ts.URL+"/login", url.Values{"username": {"bob"}, "password": {"wrong-password-here"}})
+		h.check(resp, err, http.StatusUnauthorized)
+	}
+	locked = h.auditRecords(audit.AuthLocked)
+	if len(locked) != 2 || locked[1].Target != "bob" {
+		t.Fatalf("auth.locked after the sign-in lockout = %+v, want a second one, for bob", locked)
 	}
 }
