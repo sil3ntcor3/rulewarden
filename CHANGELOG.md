@@ -150,7 +150,10 @@ All notable changes to this project are documented here. The format follows
 - First-run setup checks the setup token before it hashes the password.
 - A sign-in request that ends while its password is being hashed is answered and counted as
   busy, the same for every name. Before, a known name answered with an internal error and the
-  attempt was neither counted towards the lockout nor audited.
+  attempt was neither counted towards the lockout nor audited. A finished check is counted
+  under the configured lockout policy for unknown names too, and audit rows are written even
+  when the client has hung up (a sign-in, a recovery-code use or a failed step-up could lose
+  its row).
 - The access log and the internal-error log keep at most 512 bytes of the request path and 32
   of the method.
 - The vendored htmx and SortableJS files have their SHA-256 recorded in

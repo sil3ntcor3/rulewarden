@@ -52,7 +52,7 @@ Tests marked *(new)* were added by this review.
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| S1 | Per-IP bucket before any hashing `internal/auth/login.go:77`; names over 64 characters fail next, before any lookup or lockout key, after a dummy-hash check `internal/auth/login.go:83`; defaults 5/min, burst 10 `internal/auth/service.go:69`; lockout 10 failures `internal/auth/service.go:60`; hashing bounded `internal/auth/password.go:146`; every attempt whose password check finishes (one hash through the two-slot limiter) is counted and audited one row each, even if the client has gone since, with the name cut to 64 characters `internal/auth/login.go:166`, `internal/web/h_auth.go:93`, `internal/web/h_auth.go:105`; a request that ends before its check finishes is a busy refusal for every name alike, and the hash result is dropped (F11) `internal/auth/password.go:173`, `internal/auth/login.go:186`; attempts refused before any check are counted and audited as `auth.login_throttled` once per reason and refill period `internal/auth/throttle.go:46`, `internal/web/h_auth.go:146`: the per-IP limit per client `internal/auth/throttle.go:115`, and a request that ended waiting for a hashing slot or an attempt on a locked account (at login or the second factor) for the whole process `internal/auth/service.go:175`, `internal/auth/service.go:184` | `TestLoginRateLimitedBeforeHashing`, `TestLoginLockoutEscalation`, `TestLoginLockoutUnknownUserLooksTheSame`, `TestLoginSuccessAndGenericFailures`, `TestTOTPFailuresLockAccount`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginThrottleReportedOncePerWindow` *(new)*, `TestLoginBusyReportedOncePerWindow` *(new)*, `TestLockedRefusalsReportedOncePerWindow` *(new)*, `TestBusyLoginsAuditedOncePerWindow` *(new)*, `TestRequestEndingDuringHashIsBusy` *(new)*, `TestLoginEndingDuringHashIsBusy` *(new)*, `TestLoginAndSecondFactorLockoutsAreAudited` *(new)*, `TestLoginRejectsOverLongUsername` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestUsernameLength` *(new)* | Fixed (F5, F7, F11) |
+| S1 | Per-IP bucket before any hashing `internal/auth/login.go:77`; names over 64 characters fail next, before any lookup or lockout key, after a dummy-hash check `internal/auth/login.go:83`; defaults 5/min, burst 10 `internal/auth/service.go:69`; lockout 10 failures `internal/auth/service.go:60`; hashing bounded `internal/auth/password.go:146`; every attempt whose password check finishes (one hash through the two-slot limiter) is counted and audited one row each, even if the client has gone since, with the name cut to 64 characters `internal/auth/login.go:161`, `internal/web/h_auth.go:92`, `internal/web/h_auth.go:103`; a request that ends before its check finishes is a busy refusal for every name alike, and the hash result is dropped (F11) `internal/auth/password.go:173`, `internal/auth/login.go:187`; attempts refused before any check are counted and audited as `auth.login_throttled` once per reason and refill period `internal/auth/throttle.go:46`, `internal/web/h_auth.go:144`: the per-IP limit per client `internal/auth/throttle.go:115`, and a request that ended waiting for a hashing slot or an attempt on a locked account (at login or the second factor) for the whole process `internal/auth/service.go:175`, `internal/auth/service.go:184` | `TestLoginRateLimitedBeforeHashing`, `TestLoginLockoutEscalation`, `TestLoginLockoutUnknownUserLooksTheSame`, `TestLoginSuccessAndGenericFailures`, `TestTOTPFailuresLockAccount`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginThrottleReportedOncePerWindow` *(new)*, `TestLoginBusyReportedOncePerWindow` *(new)*, `TestLockedRefusalsReportedOncePerWindow` *(new)*, `TestBusyLoginsAuditedOncePerWindow` *(new)*, `TestRequestEndingDuringHashIsBusy` *(new)*, `TestRecoveryCodeEndingDuringHashIsBusy` *(new)*, `TestFailureAfterRequestEndsUsesThePolicyInForce` *(new)*, `TestLoginEndingDuringHashIsBusy` *(new)*, `TestLoginRowSurvivesAnEndedRequest` *(new)*, `TestLoginAndSecondFactorLockoutsAreAudited` *(new)*, `TestLoginRejectsOverLongUsername` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestUsernameLength` *(new)* | Fixed (F5, F7, F11) |
 | S2 | `__Host-` cookie `internal/auth/session.go:20`, attributes `internal/auth/session.go:224`; IDs stored as SHA-256 `internal/auth/session.go:39`; rotation after 2FA `internal/auth/mfa.go:124`; pre-login session deleted `internal/auth/login.go:138`; role change ends all sessions `internal/auth/users.go:110` | `TestCookies`, `TestSessionTimeouts`, `TestSessionValidation` (includes the role change), `TestLoginRehashAndPreviousSession`, `TestEndSessions` | Holds, corrected (a role change ends the user's sessions; it does not rotate the ID) |
 | S3 | Token only while no users exist `internal/auth/setup.go:22`; constant-time compare `internal/auth/setup.go:46`; single use, one transaction `internal/auth/setup.go:83` | `TestFirstRunSetup`, `TestSetupTokens` | Holds |
 | S4 | `X-Forwarded-For` only from trusted peers, right-most untrusted hop `internal/web/middleware.go:69` | `TestClientIPFromTrustedProxies` *(new)*, `TestAccessLogHasClientIP` | Holds |
@@ -79,7 +79,7 @@ Tests marked *(new)* were added by this review.
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| R1 | Every request event carries user, IP and session `internal/web/server.go:367`; apply events `internal/web/h_draft.go:342`; rollback events `internal/web/h_draft.go:510` | `TestOnlyRequesterOrAdminConfirms` *(new)*, `TestManualRollbackIsAuditedWithSession` *(new)*, `TestImportPreviewAddApply`, `TestUserTemplates`, `TestAuditExportAudited`, `TestReauthLockoutIsAudited`, `TestRepairAuditedAfterCancel` | Fixed (F3) and corrected (apply events name the version; the full diff is stored with that version) |
+| R1 | Every request event carries user, IP and session `internal/web/server.go:367`; apply events `internal/web/h_draft.go:342`; rollback events `internal/web/h_draft.go:510` | `TestOnlyRequesterOrAdminConfirms` *(new)*, `TestManualRollbackIsAuditedWithSession` *(new)*, `TestAuditRowsSurviveAnEndedRequest` *(new)*, `TestImportPreviewAddApply`, `TestUserTemplates`, `TestAuditExportAudited`, `TestReauthLockoutIsAudited`, `TestRepairAuditedAfterCancel` | Fixed (F3) and corrected (apply events name the version; the full diff is stored with that version) |
 | R2 | Per-user 2FA requirement and "admins require 2FA" `internal/auth/session.go:77` | `TestStateAdminsRequire2FA`, `TestAdminsRequire2FA` | Holds (process-dependent) |
 
 ### Information disclosure
@@ -90,7 +90,7 @@ Tests marked *(new)* were added by this review.
 | I2 | Audit details redacted `internal/audit/canonical.go:74`; key from a file `internal/auth/secretbox.go:17`; only the setup token is logged, on purpose `cmd/rulewarden/main.go:307` | `TestSecretsAreRedacted`, `TestLoadSecretKey`, Trivy secret scans, GitHub secret scanning and push protection (§4) | Holds, corrected (there is no slog-level redaction) |
 | I3 | AES-256-GCM `internal/auth/secretbox.go:30`; recovery codes Argon2id-hashed | `TestSecretBox`, `TestRecoveryCodes`, `TestCorruptTOTPSecret` | Holds |
 | I4 | Web on host networking, no capabilities, nonroot, read-only `docker-compose.yml:47` | `scripts/e2e-inspect.sh` in the `e2e` job | Accepted (as in the threat model) |
-| I5 | Generic error page `internal/web/server.go:451`; panic recovery `internal/web/middleware.go:161` | `TestSecurityHeadersOnErrorPaths` (the panic body is only the reference) | Holds |
+| I5 | Generic error page `internal/web/server.go:454`; panic recovery `internal/web/middleware.go:161` | `TestSecurityHeadersOnErrorPaths` (the panic body is only the reference) | Holds |
 
 ### Denial of service
 
@@ -266,7 +266,7 @@ failed first. Two Medium and nine Low; none was High or Critical.
   its bucket runs dry and then at most once per refill period (burst/rate, 2 minutes with the
   defaults) while it stays refused (`internal/auth/throttle.go:115`), and web audits that as
   `auth.login_throttled` with a reason and the number of refused attempts
-  (`internal/web/h_auth.go:146`). A follow-up commit before any release, `fix(web): report busy
+  (`internal/web/h_auth.go:144`). A follow-up commit before any release, `fix(web): report busy
   login refusals once per window`, closes the remaining per-request paths. The per-IP map has a
   cap, and a source with more addresses than the cap meets fresh buckets. So refusals that do
   no password check are now also counted for the whole process, one report per reason and
@@ -299,11 +299,18 @@ failed first. Two Medium and nine Low; none was High or Critical.
   the request ends returns no result (`internal/auth/password.go:173`), and an ended request
   never takes a free slot (`internal/auth/limiter.go:26`). The sign-in steps answer any error
   caused by the request ending as a counted busy refusal, the same for every name
-  (`internal/auth/login.go:186`). A check that did finish is counted towards the lockout, and
-  its row written, even if the client has gone since (`internal/auth/login.go:166`). Step-up
-  and password change drop the result the same way and count nothing. Tests:
-  `TestRequestEndingDuringHashIsBusy`, `TestRecoveryCodeEndingDuringHashIsBusy`,
-  `TestLoginEndingDuringHashIsBusy`. `TestLoginAndSecondFactorLockoutsAreAudited` checks
+  (`internal/auth/login.go:187`). A check that did finish is counted towards the lockout, and
+  its row written, even if the client has gone since (`internal/auth/login.go:161`). Step-up
+  and password change drop the result the same way and count nothing. Two follow-up commits
+  close the rest of this class. `fix(auth): read the lockout policy past an ended request for
+  unknown names too` makes an unknown name lock under the configured policy, exactly like a
+  real account (`internal/auth/login.go:161`). `fix(web): write audit rows even when the
+  request has ended` makes every audit write outlive the request, so a sign-in that issued a
+  session, a recovery-code use or a counted step-up failure keeps its row
+  (`internal/web/server.go:378`). Tests: `TestRequestEndingDuringHashIsBusy`,
+  `TestRecoveryCodeEndingDuringHashIsBusy`, `TestFailureAfterRequestEndsUsesThePolicyInForce`,
+  `TestLoginEndingDuringHashIsBusy`, `TestAuditRowsSurviveAnEndedRequest`,
+  `TestLoginRowSurvivesAnEndedRequest`. `TestLoginAndSecondFactorLockoutsAreAudited` checks
   that sign-in and second-factor lockouts still write `auth.locked`.
 
 ## 6. Accepted risks
