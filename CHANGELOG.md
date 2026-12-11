@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- End-to-end tests: a Playwright suite in CI (`e2e` job) that follows the README install on a
+  GitHub-hosted runner and drives the real stack: setup and TOTP, apply and confirm, timeout
+  rollback, lockout warning, revert, keyboard reorder and an axe accessibility scan in both
+  themes. It checks the container hardening with `docker inspect` and fails if the runner's
+  ruleset differs from its baseline afterwards. See `e2e/README.md`.
+- Release pipeline (`.github/workflows/release.yml`): a `vX.Y.Z` tag, or CI succeeding on a
+  push to `main`, publishes `sil3ntcor3/rulewarden` and `sil3ntcor3/rulewarden-executor` to
+  Docker Hub for linux/amd64 and linux/arm64. Every platform image is scanned with Trivy
+  (CRITICAL and HIGH) and started once before anything is pushed. Releases get `X.Y.Z`, `X.Y`,
+  `X` and `latest`; `main` gets `edge` and `sha-<7>`. Pushes carry max-mode provenance and a
+  BuildKit SBOM; SPDX SBOMs are attached to the GitHub release.
+- Fuzzing: a `fuzz` job (4 targets, 60 s each) on every PR and a nightly 10-minute run.
+- A `dependency-review` job on pull requests (fails on HIGH or worse).
+- `rulewarden-executor version` prints the build version; the release smoke run checks it.
 - Users and audit: Security settings (idle timeout 5–240 min, session lifetime 1–72 h,
   lockout threshold 5–50, first lock 1–240 min, maximum lock 1–72 h, require 2FA for all
   admins) that apply without a restart; one 10-minute step-up window for creating users,
@@ -76,6 +90,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Go 1.27.5, for the standard library security fixes GO-2026-7038, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052.
+- The Dockerfile frontend and the helper images used by the release workflow are pinned by
+  digest.
 - Invariant 3 now names two exceptions to the rollback timer, both of which only re-establish
   confirmed state: the start-up restore and hook repair.
 - ADR-0005 is Accepted. Its "ufw installed but disabled" row is removed, and the tool prefix
@@ -83,6 +101,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The status labels on History, the dashboard and the version page now read as the UI
+  specification words them.
+- A LOG rule's `--log-prefix` is now rejected when it contains a quote or a backslash, for new
+  or edited rules (found by fuzzing). Rules already live are not affected.
+- The pending-apply banner has enough contrast in the dark theme, and labelled elements carry
+  the right ARIA roles.
 - The dashboard no longer says persistence is not managed; it shows the boot-file state.
 - Reverting to a version (and discarding drift) no longer replaces whole built-in chains:
   rulewarden-owned and unowned rules are restored, and rules a tool added since (for example
