@@ -514,7 +514,7 @@ images' entrypoint is the binary.
 
 Each restore refuses when its volume already holds data. On a host that has been running, add
 `--replace` to both commands. A restore on top of data **replaces** it. The web restore
-removes the old database just before it moves the new one in, so keep the archive (and, if you
+replaces the old database in one rename just before it finishes, so keep the archive (and, if you
 want a way back, a copy of the old volume) until the stack is up again.
 
 The restores check the manifest's hashes first. A truncated, edited or damaged archive is
@@ -548,9 +548,18 @@ Neither restore touches the kernel or the boot file, and neither writes a journa
 - **A rebuilt host** (no `RW-*` chains in the kernel): at its next `serve`, the executor runs the
   start-up restore (ADR-0004), with no rollback timer. It applies the confirmed ruleset from the
   archive, then runs the drift and hook checks against it. Restoring onto a host therefore
-  brings the confirmed ruleset back into the kernel when rulewarden's chains are missing. Read
-  the confirmed ruleset in the UI before you rely on that on a host with other services, and
-  keep console access.
+  brings the confirmed ruleset back into the kernel when rulewarden's chains are missing. It
+  happens when the executor starts, before the UI is up, so inspect the ruleset **before**
+  step 4 of §6.6 (`docker compose up -d`):
+
+  ```bash
+  tar -xOf rulewarden-20261211.tar executor/last-confirmed.rules
+  ```
+
+  Check that it still allows SSH and the source address you administer from. If it does not,
+  do not restore the executor state: run only the web restore. The web database keeps the
+  history, and the executor starts with no confirmed ruleset and applies nothing. Keep console
+  access either way.
 - **The same host** (the `RW-*` chains are still live): the executor does not apply anything.
   If the live rules differ from the restored confirmed state, the Drift page shows the
   difference. Adopt it or discard it as usual (§1.1 explains the cautions about adopting).
