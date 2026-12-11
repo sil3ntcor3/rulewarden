@@ -200,7 +200,7 @@ the chain visible so the user sees where the rule lands.
 
 | Field group | Fields | Maps to the rule model |
 |---|---|---|
-| Basics | Position (number / "top" / "bottom"), Comment (≤256 chars, `[A-Za-z0-9 _.,:/@()+-]`) | order, `-m comment --comment` |
+| Basics | Position (number / "top" / "bottom"), Comment (≤255 chars, `[A-Za-z0-9 _.,:/@()+-]`) | order, `-m comment --comment` |
 | Match: L3 | Protocol (tcp/udp/icmp/all/other number), Source (CIDR, range via `iprange`), Destination, each with a **"not"** toggle | `-p`, `-s`, `-d`, `!`, `-m iprange` |
 | Match: interfaces | In interface, Out interface (picker of live interfaces + free text, `+` wildcard) | `-i`, `-o` |
 | Match: ports | Source/destination port, single, range `1000:2000` or list (auto-switches to `multiport`, max 15) | `-m tcp/udp --dport`, `-m multiport` |
