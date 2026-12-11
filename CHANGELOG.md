@@ -15,10 +15,13 @@ All notable changes to this project are documented here. The format follows
   ruleset differs from its baseline afterwards. See `e2e/README.md`.
 - Release pipeline (`.github/workflows/release.yml`): a `vX.Y.Z` tag, or CI succeeding on a
   push to `main`, publishes `sil3ntcor3/rulewarden` and `sil3ntcor3/rulewarden-executor` to
-  Docker Hub for linux/amd64 and linux/arm64. Every platform image is scanned with Trivy
-  (CRITICAL and HIGH) and started once before anything is pushed. Releases get `X.Y.Z`, `X.Y`,
-  `X` and `latest`; `main` gets `edge` and `sha-<7>`. Pushes carry max-mode provenance and a
-  BuildKit SBOM; SPDX SBOMs are attached to the GitHub release.
+  Docker Hub for linux/amd64 and linux/arm64. A job without secrets (`images.yml`, which also
+  runs on pull requests) builds every platform image, scans it with Trivy (CRITICAL and HIGH)
+  and starts it once; only then does the credentialed job push both images by digest, check
+  that each platform's pushed layers are exactly the scanned ones, and apply the tags.
+  Releases get `X.Y.Z`, `X.Y`, `X` and `latest`; `main` gets `edge` and `sha-<7>`. Pushes
+  carry max-mode provenance and a BuildKit SBOM; SPDX SBOMs, written in a read-only job, are
+  attached to the GitHub release.
 - Fuzzing: a `fuzz` job (4 targets, 60 s each) on every PR and a nightly 10-minute run.
 - A `dependency-review` job on pull requests (fails on HIGH or worse).
 - `rulewarden-executor version` prints the build version; the release smoke run checks it.
@@ -101,6 +104,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The "Log and drop" template accepted a log prefix of up to 255 characters and then failed on
+  the rule. A text value used as a LOG prefix is now held to the kernel's 29 characters on its
+  own field, and the form limits it too.
+- CI on a push to `main` is no longer cancelled by the next push to `main`, so every green main
+  commit can be tagged for a release without re-running CI.
 - The status labels on History, the dashboard and the version page now read as the UI
   specification words them.
 - A LOG rule's `--log-prefix` is now rejected when it contains a quote or a backslash, for new

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { checkA11y } from '../lib/a11y.js';
-import { addRule, applyDraft, cleanupAfterEach, liveChainOrEmpty, ensureRwInput } from '../lib/draft.js';
+import { addRule, applyDraft, cleanupAfterEach, ensureRwInput, gotoSettled, liveChainOrEmpty } from '../lib/draft.js';
 import { loadCreds, login } from '../lib/session.js';
 
 test.afterEach(cleanupAfterEach);
@@ -22,6 +22,6 @@ test('unconfirmed apply rolls back after 15 s', async ({ page }) => {
     .poll(() => liveChainOrEmpty('RW-INPUT'))
     .not.toContain('198.51.100.8');
 
-  await page.goto('/history');
+  await gotoSettled(page, '/history');
   await expect(page.getByRole('row').filter({ hasText: comment })).toContainText('rolled back ↩');
 });

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { checkA11y } from '../lib/a11y.js';
-import { addRule, cleanupAfterEach, ensureRwInput } from '../lib/draft.js';
+import { addRule, cleanupAfterEach, ensureRwInput, gotoSettled } from '../lib/draft.js';
 import { loadCreds, login } from '../lib/session.js';
 
 test.afterEach(cleanupAfterEach);
@@ -12,7 +12,7 @@ test('dropping SSH needs the typed phrase', async ({ page }) => {
   await ensureRwInput(page);
   await addRule(page, 'RW-INPUT', { proto: 'tcp', dport: '22', target: 'DROP' });
 
-  await page.goto('/draft');
+  await gotoSettled(page, '/draft');
   await expect(page.getByRole('heading', { name: 'Lockout analysis' })).toBeVisible();
   await expect(page.getByText(/This change may lock you out/)).toBeVisible();
 

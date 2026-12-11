@@ -8,8 +8,13 @@ on:
 permissions:
   contents: read
 
+# A pull request's newer push cancels its older run. A push to main gets a group per commit, so
+# a later main commit never cancels an earlier one's pending run: GitHub keeps one pending run
+# per group and cancels the older one even without cancel-in-progress, and a main commit whose
+# CI was cancelled can't be tagged for a release (release.yml needs a successful push run for
+# that exact commit) without re-running CI.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.ref) || format('ci-push-{0}', github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -161,6 +166,18 @@ jobs:
             e2e/test-results/
             compose.log
           retention-days: 7
+
+  release-images:
+    # The release build without secrets: both images for amd64 and arm64, Trivy on all four and
+    # a smoke run of each, so a change that would fail the release fails its pull request.
+    # Pushes to main run it in release.yml instead.
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/images.yml
+    with:
+      ref: ${{ github.sha }}
+      version: ci-${{ github.sha }}
 
   images:
     runs-on: ubuntu-latest

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -355,5 +356,42 @@ func TestApplyTemplateDeletedChain(t *testing.T) {
 	_, err := applyTemplate(base, &cs, classifiedView, allEditable, tplTarget{Table: "filter", Chain: "RW-INPUT", Pos: -1}, twoRules(t))
 	if err == nil || !strings.Contains(err.Error(), "deleted in your draft") {
 		t.Fatalf("deleted chain: %v", err)
+	}
+}
+
+// A text value that becomes a LOG prefix is held to the kernel's 29 characters, and the error
+// is on the value's field, not on the rule.
+func TestLogPrefixParamLength(t *testing.T) {
+	logDrop := builtinByName(t, builtinTemplates("9473"), "Log and drop")
+	if got := logDrop.TextMax("prefix"); got != 29 {
+		t.Fatalf("TextMax(prefix) = %d, want 29", got)
+	}
+	if _, errs := logDrop.render(map[string]string{"prefix": strings.Repeat("a", 29)}, "RW-INPUT"); len(errs) > 0 {
+		t.Fatalf("29 characters rejected: %v", errs)
+	}
+	_, errs := logDrop.render(map[string]string{"prefix": strings.Repeat("a", 30)}, "RW-INPUT")
+	if len(errs) != 1 || errs[0].Field != "p_prefix" || !strings.Contains(errs[0].Msg, "29") {
+		t.Fatalf("30 characters: %+v", errs)
+	}
+
+	// Elsewhere a text value keeps the comment limit.
+	if got := uiTemplate().TextMax("note"); got != 255 {
+		t.Fatalf("TextMax(note) = %d, want 255", got)
+	}
+
+	// A user template's default is checked against the same limit.
+	tpl := ruleTemplate{Name: "Log", Schema: tplSchema{Table: "filter", Chain: "RW-INPUT",
+		Params: []tplParam{{Name: "p", Type: "text", Default: strings.Repeat("b", 30)}}},
+		Rules: []string{"-j LOG --log-prefix {{p}}"}}
+	if errs := tpl.check(); len(errs) != 1 || errs[0].Field != "params" || !strings.Contains(errs[0].Msg, "29") {
+		t.Fatalf("30-character default: %+v", errs)
+	}
+
+	// The form limits the field to the same length.
+	h := newHarness(t)
+	h.setup()
+	body := h.get("/templates/"+h.templateID("Log and drop")+"/use", http.StatusOK)
+	if !strings.Contains(body, `name="p_prefix" maxlength="29"`) {
+		t.Fatalf("prefix field lacks maxlength 29\n%s", excerpt(body))
 	}
 }

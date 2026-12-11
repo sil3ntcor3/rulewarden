@@ -111,7 +111,10 @@ COMMIT
 8. Read back and compare the touched chains with the expected canonical text. If they differ,
    roll back immediately. Store the observed post-apply contents of the touched chains, B, in
    `pending.json`.
-9. Return the deadline and the observed text, which becomes the version baseline.
+9. Return the deadline and the observed `iptables-save` text. The web service stores it as the
+   version's snapshot, the baseline that drift detection and later reverts compare with, minus
+   the chains this apply deletes: phase 1 only flushes them and phase 2 removes them at confirm
+   (architecture §4.2, `VERSION.snapshot_text`).
 10. **Confirm** (before the deadline): write `last-confirmed.rules`, write the persistence file
     (ADR-0004), delete `pending.json`, then run phase 2.
 11. **Timeout**, **SIGTERM**, or **executor start-up with a `pending.json` present**: roll back

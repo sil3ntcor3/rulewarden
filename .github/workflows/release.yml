@@ -3,9 +3,18 @@ name: Release
 # Publishes both images to Docker Hub from a commit whose CI passed:
 #   - a vX.Y.Z tag on a main commit publishes X.Y.Z, X.Y, X and latest (VERSION=vX.Y.Z);
 #   - CI succeeding on a push to main publishes edge and sha-<7-char sha> (VERSION=edge-<sha>).
-# Every platform image is scanned with Trivy and smoke-run before anything is pushed.
+#
+# gate      decides the commit, version and channel.
+# images    (images.yml, no secrets) builds all four platform images into tarballs, scans each
+#           with Trivy and smoke-runs each. Nothing is pushed unless all of that passed.
+# push      (environment dockerhub) pushes both images by digest, without tags; checks that
+#           every platform's layers (rootfs.diff_ids) are exactly the scanned tarball's; only
+#           then applies the tags, both images back to back.
+# sbom      (read-only, tag path) writes SPDX SBOMs of the pushed digests.
+# release-assets (contents: write, tag path) attaches them to the GitHub release.
+#
 # The Docker Hub secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN live only in the environment
-# "dockerhub" (deployment rule: main and v* tags), and only the publish job uses it.
+# "dockerhub" (deployment rule: main and v* tags), and only the push job uses it.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
@@ -124,12 +133,23 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Publishing $channel $version from $sha: $publish"
 
-  publish:
-    # One job for both images, so nothing is pushed unless all four platform scans pass.
+  images:
+    # Build, scan and smoke-run without secrets. The scanned tarballs go to the push job.
     needs: gate
     if: needs.gate.outputs.publish == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/images.yml
+    with:
+      ref: ${{ needs.gate.outputs.sha }}
+      version: ${{ needs.gate.outputs.version }}
+      artifact: release-images
+
+  push:
+    needs: [gate, images]
+    if: needs.gate.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     environment: dockerhub
     permissions:
       contents: read
@@ -142,140 +162,129 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
       # GitHub hands this job's secrets to the runner when the job starts, so every step and
-      # every image run here is inside the Docker Hub credential trust boundary. The images
-      # these steps pull (binfmt runs privileged; BuildKit; the SBOM scanner below; the
-      # Dockerfile frontend in the Dockerfile's syntax line) are pinned by digest. Dependabot
-      # can't bump these pins: update by hand (docker buildx imagetools inspect <image>:<tag>).
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
-          platforms: arm64
+      # every image run here is inside the Docker Hub credential trust boundary. Building,
+      # scanning and smoke-running happen in the images job; what still runs here is BuildKit,
+      # the Dockerfile frontend (the Dockerfile's syntax line) and the SBOM scanner below, all
+      # pinned by digest, plus the pinned base images. There is no QEMU: every arm64 layer
+      # comes from the images job's cache, and a cache miss fails the build before any push.
+      # Dependabot can't bump these pins: update by hand (docker buildx imagetools inspect).
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
-      # 1. Build each target for each platform into a tarball. context: . builds the checked-out
-      #    gate commit (the action's default Git context would build github.sha instead).
-      - name: Build web (amd64)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      # 1. The scanned tarballs, checked against the digests the images job recorded, and the
+      #    layers of each (RootFS.Layers), read before anything is pushed.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          context: .
-          target: web
-          platforms: linux/amd64
-          build-args: VERSION=${{ needs.gate.outputs.version }}
-          labels: |
-            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
-            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
-          tags: rw-smoke:web-amd64
-          outputs: type=docker,dest=${{ runner.temp }}/web-amd64.tar
-          provenance: false
-          sbom: false
-      - name: Build web (arm64)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: web
-          platforms: linux/arm64
-          build-args: VERSION=${{ needs.gate.outputs.version }}
-          labels: |
-            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
-            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
-          tags: rw-smoke:web-arm64
-          outputs: type=docker,dest=${{ runner.temp }}/web-arm64.tar
-          provenance: false
-          sbom: false
-      - name: Build executor (amd64)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: executor
-          platforms: linux/amd64
-          build-args: VERSION=${{ needs.gate.outputs.version }}
-          labels: |
-            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
-            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
-          tags: rw-smoke:executor-amd64
-          outputs: type=docker,dest=${{ runner.temp }}/executor-amd64.tar
-          provenance: false
-          sbom: false
-      - name: Build executor (arm64)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: executor
-          platforms: linux/arm64
-          build-args: VERSION=${{ needs.gate.outputs.version }}
-          labels: |
-            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
-            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
-          tags: rw-smoke:executor-arm64
-          outputs: type=docker,dest=${{ runner.temp }}/executor-arm64.tar
-          provenance: false
-          sbom: false
-
-      # 2. Scan every platform image.
-      - name: Trivy (web amd64)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          input: ${{ runner.temp }}/web-amd64.tar
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-      - name: Trivy (web arm64)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          input: ${{ runner.temp }}/web-arm64.tar
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-      - name: Trivy (executor amd64)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          input: ${{ runner.temp }}/executor-amd64.tar
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-      - name: Trivy (executor arm64)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          input: ${{ runner.temp }}/executor-arm64.tar
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-
-      # 3. Every image must start on its platform (arm64 under QEMU) and report the version.
-      - name: Smoke-run each image
+          name: release-images
+          path: ${{ runner.temp }}/images
+      - name: Read the scanned layers
         env:
-          VERSION: ${{ needs.gate.outputs.version }}
+          WEB_AMD64: ${{ needs.images.outputs.web-amd64-sha256 }}
+          WEB_ARM64: ${{ needs.images.outputs.web-arm64-sha256 }}
+          EXECUTOR_AMD64: ${{ needs.images.outputs.executor-amd64-sha256 }}
+          EXECUTOR_ARM64: ${{ needs.images.outputs.executor-arm64-sha256 }}
         run: |
           set -euo pipefail
+          cd "$RUNNER_TEMP/images"
+          {
+            echo "$WEB_AMD64  web-amd64.tar"
+            echo "$WEB_ARM64  web-arm64.tar"
+            echo "$EXECUTOR_AMD64  executor-amd64.tar"
+            echo "$EXECUTOR_ARM64  executor-arm64.tar"
+          } | sha256sum --strict --check
           for target in web executor; do
             for arch in amd64 arm64; do
               image="rw-smoke:$target-$arch"
-              docker load --input "$RUNNER_TEMP/$target-$arch.tar"
+              docker load --input "$target-$arch.tar"
               got_arch=$(docker image inspect --format '{{.Architecture}}' "$image")
               [ "$got_arch" = "$arch" ] || { echo "::error::$image is $got_arch, want $arch"; exit 1; }
-              docker run --rm --pull never --network none --platform "linux/$arch" "$image" version > "$RUNNER_TEMP/version.out"
-              if ! printf '%s\n' "$VERSION" | cmp -s - "$RUNNER_TEMP/version.out"; then
-                echo "::error::$image printed an unexpected version"
-                cat "$RUNNER_TEMP/version.out"
-                exit 1
-              fi
-              echo "$image: $VERSION"
+              docker image inspect --format '{{json .RootFS.Layers}}' "$image" | jq -c . > "$target-$arch.layers"
+              [ "$(jq length "$target-$arch.layers")" -gt 0 ] || { echo "::error::$image has no layers"; exit 1; }
+              echo "$image: $(jq length "$target-$arch.layers") layers"
             done
           done
 
-      # 4. Only now log in and push. Known limitation: this is a second build invocation for
-      #    both platforms. It reuses this builder's cached layers from the scanned builds above
-      #    (same context, target and build args), but it is not a copy of the scanned tarballs.
+      # 2. Log in and push both images by digest, without tags. This is a second build of the
+      #    gate commit, from the images job's cache (same context, target, build args and
+      #    labels); step 3 proves its layers are the scanned ones.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - id: push-web
+        name: Push web by digest
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: web
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.gate.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          outputs: type=image,name=docker.io/sil3ntcor3/rulewarden,push-by-digest=true,name-canonical=true,push=true
+          cache-from: |
+            type=gha,scope=rw-web-amd64
+            type=gha,scope=rw-web-arm64
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+          provenance: mode=max
+      - id: push-executor
+        name: Push executor by digest
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: executor
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.gate.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          outputs: type=image,name=docker.io/sil3ntcor3/rulewarden-executor,push-by-digest=true,name-canonical=true,push=true
+          cache-from: |
+            type=gha,scope=rw-executor-amd64
+            type=gha,scope=rw-executor-arm64
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+          provenance: mode=max
+
+      # 3. Each pushed index must hold exactly linux/amd64 and linux/arm64 (plus attestations),
+      #    and each platform's rootfs.diff_ids must equal the scanned tarball's RootFS.Layers.
+      - name: Check the pushed layers are the scanned layers
+        env:
+          WEB_DIGEST: ${{ steps.push-web.outputs.digest }}
+          EXECUTOR_DIGEST: ${{ steps.push-executor.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/images"
+          check() { # target repo digest
+            local target=$1 repo=$2 digest=$3 ref platforms arch want got
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::$target: bad digest '$digest'"; exit 1; }
+            ref="docker.io/$repo@$digest"
+            platforms=$(docker buildx imagetools inspect "$ref" --raw |
+              jq -c '[.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest")
+                      | "\(.platform.os)/\(.platform.architecture)"] | sort')
+            [ "$platforms" = '["linux/amd64","linux/arm64"]' ] || { echo "::error::$ref has platforms $platforms"; exit 1; }
+            docker buildx imagetools inspect "$ref" --format '{{json .Image}}' > "$target.pushed.json"
+            for arch in amd64 arm64; do
+              want=$(cat "$target-$arch.layers")
+              got=$(jq -c --arg p "linux/$arch" '.[$p].rootfs.diff_ids' "$target.pushed.json")
+              if [ "$got" != "$want" ]; then
+                echo "::error::$ref linux/$arch: pushed layers differ from the scanned tarball's"
+                echo "scanned: $want"
+                echo "pushed:  $got"
+                exit 1
+              fi
+              echo "$ref linux/$arch: $(jq length <<< "$got") layers match the scanned tarball"
+            done
+          }
+          check web sil3ntcor3/rulewarden "$WEB_DIGEST"
+          check executor sil3ntcor3/rulewarden-executor "$EXECUTOR_DIGEST"
+
+      # 4. Only now apply the tags: each tag points at the checked index as it is.
       - id: meta-web
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: sil3ntcor3/rulewarden
+          images: docker.io/sil3ntcor3/rulewarden
           flavor: latest=false
           tags: |
             type=semver,pattern={{version}},value=${{ needs.gate.outputs.version }},enable=${{ needs.gate.outputs.channel == 'release' }}
@@ -287,7 +296,7 @@ jobs:
       - id: meta-executor
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: sil3ntcor3/rulewarden-executor
+          images: docker.io/sil3ntcor3/rulewarden-executor
           flavor: latest=false
           tags: |
             type=semver,pattern={{version}},value=${{ needs.gate.outputs.version }},enable=${{ needs.gate.outputs.channel == 'release' }}
@@ -296,66 +305,89 @@ jobs:
             type=raw,value=latest,enable=${{ needs.gate.outputs.channel == 'release' }}
             type=raw,value=edge,enable=${{ needs.gate.outputs.channel == 'edge' }}
             type=raw,value=sha-${{ needs.gate.outputs.short }},enable=${{ needs.gate.outputs.channel == 'edge' }}
-      - id: push-web
-        name: Push web
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: web
-          platforms: linux/amd64,linux/arm64
-          build-args: VERSION=${{ needs.gate.outputs.version }}
-          labels: |
-            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
-            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
-          tags: ${{ steps.meta-web.outputs.tags }}
-          push: true
-          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
-          provenance: mode=max
-      - id: push-executor
-        name: Push executor
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: executor
-          platforms: linux/amd64,linux/arm64
-          build-args: VERSION=${{ needs.gate.outputs.version }}
-          labels: |
-            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
-            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
-          tags: ${{ steps.meta-executor.outputs.tags }}
-          push: true
-          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
-          provenance: mode=max
+      - name: Tag both images
+        env:
+          WEB_DIGEST: ${{ steps.push-web.outputs.digest }}
+          EXECUTOR_DIGEST: ${{ steps.push-executor.outputs.digest }}
+          WEB_TAGS: ${{ steps.meta-web.outputs.tags }}
+          EXECUTOR_TAGS: ${{ steps.meta-executor.outputs.tags }}
+        run: |
+          set -euo pipefail
+          tag() { # repo digest tags
+            local repo=$1 digest=$2 tags=$3 t resolved
+            local -a args=()
+            while IFS= read -r t; do
+              [ -n "$t" ] || continue
+              [[ "$t" == "docker.io/$repo:"* ]] || { echo "::error::unexpected tag $t"; exit 1; }
+              args+=(--tag "$t")
+            done <<< "$tags"
+            [ "${#args[@]}" -gt 0 ] || { echo "::error::no tags for $repo"; exit 1; }
+            # With one source index and no annotations, imagetools create copies the index as
+            # it is, so every tag resolves to the checked digest; the loop below verifies that.
+            docker buildx imagetools create "${args[@]}" "docker.io/$repo@$digest"
+            while IFS= read -r t; do
+              [ -n "$t" ] || continue
+              resolved=$(docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest)
+              [ "$resolved" = "$digest" ] || { echo "::error::$t resolves to $resolved, not $digest"; exit 1; }
+              echo "$t -> $digest"
+            done <<< "$tags"
+          }
+          tag sil3ntcor3/rulewarden "$WEB_DIGEST" "$WEB_TAGS"
+          tag sil3ntcor3/rulewarden-executor "$EXECUTOR_DIGEST" "$EXECUTOR_TAGS"
 
-  release-assets:
-    # Tag path only: SPDX SBOM per published image, attached to the GitHub release.
-    needs: [gate, publish]
+  sbom:
+    # Tag path only: SPDX SBOM per published image (of the amd64 image the index resolves to on
+    # this runner). Read-only: the SBOM tool downloads at runtime outside both the credential
+    # boundary and the job that can write the release.
+    needs: [gate, push]
     if: needs.gate.outputs.publish == 'true' && needs.gate.outputs.channel == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write # GitHub release
+      contents: read
     steps:
       - name: SBOM web (SPDX)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: sil3ntcor3/rulewarden@${{ needs.publish.outputs.web-digest }}
+          image: docker.io/sil3ntcor3/rulewarden@${{ needs.push.outputs.web-digest }}
           format: spdx-json
-          output-file: web.spdx.json
+          output-file: ${{ runner.temp }}/sbom/web.spdx.json
           upload-artifact: false
           upload-release-assets: false
       - name: SBOM executor (SPDX)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: sil3ntcor3/rulewarden-executor@${{ needs.publish.outputs.executor-digest }}
+          image: docker.io/sil3ntcor3/rulewarden-executor@${{ needs.push.outputs.executor-digest }}
           format: spdx-json
-          output-file: executor.spdx.json
+          output-file: ${{ runner.temp }}/sbom/executor.spdx.json
           upload-artifact: false
           upload-release-assets: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sboms
+          path: |
+            ${{ runner.temp }}/sbom/web.spdx.json
+            ${{ runner.temp }}/sbom/executor.spdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  release-assets:
+    # Tag path only: attach the SBOMs to the GitHub release. Runs nothing but the two actions.
+    needs: [gate, sbom]
+    if: needs.gate.outputs.publish == 'true' && needs.gate.outputs.channel == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # GitHub release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-sboms
+          path: sbom
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
-            web.spdx.json
-            executor.spdx.json
+            sbom/web.spdx.json
+            sbom/executor.spdx.json
           fail_on_unmatched_files: true
           generate_release_notes: true

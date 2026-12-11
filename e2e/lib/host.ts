@@ -28,10 +28,37 @@ export function assertRunnerHost(): void {
   }
 }
 
-type Run = (file: string, args: string[], options: { encoding: 'utf8' }) => string;
+export type Run = (file: string, args: string[], options: { encoding: 'utf8' }) => string;
+
+/**
+ * True when err is iptables saying the chain does not exist. Both backends print
+ * "No chain/target/match by that name." for `-S` on a missing chain; execFileSync puts it in
+ * the error's stderr and message.
+ */
+export function isNoChainError(err: unknown): boolean {
+  const e = err as { stderr?: unknown; message?: unknown } | null;
+  const text = `${String(e?.stderr ?? '')}\n${String(e?.message ?? '')}`;
+  return /No chain\/target\/match by that name/.test(text);
+}
 
 /** Live `iptables -t <table> -S <chain>` output. Fixed argv, no shell. */
 export function liveChain(table: string, chain: string, run: Run = execFileSync as Run): string {
   assertRunnerHost();
   return run('sudo', ['iptables', '-t', table, '-S', chain], { encoding: 'utf8' });
+}
+
+/**
+ * True when the live filter table has the chain. Only iptables' "no such chain" answer means
+ * false; any other failure (sudo, a missing binary, a lock timeout) is rethrown, so a broken
+ * check can't pass as a missing chain.
+ */
+export function chainExists(chain: string, run?: Run): boolean {
+  assertRunnerHost();
+  try {
+    liveChain('filter', chain, run);
+    return true;
+  } catch (err) {
+    if (isNoChainError(err)) return false;
+    throw err;
+  }
 }
