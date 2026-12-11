@@ -66,6 +66,36 @@ func TestOversizedLoginIsThrottledAndAudited(t *testing.T) {
 	}
 }
 
+// S1, D2: an over-long username reaches neither the audit log nor the page in full.
+func TestLoginUsernameIsBounded(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	anon := newClient(h)
+	long := strings.Repeat("m", 100<<10)
+	resp, err := anon.PostForm(h.ts.URL+"/login", url.Values{"username": {long}, "password": {"x"}})
+	body := h.check(resp, err, http.StatusUnauthorized)
+	if strings.Contains(body, strings.Repeat("m", 65)) {
+		t.Fatal("the page echoes more than 64 characters of the username")
+	}
+	recs := h.auditRecords(audit.AuthLoginFailed)
+	if len(recs) != 1 {
+		t.Fatalf("auth.login_failed events = %d, want 1", len(recs))
+	}
+	if r := recs[0]; r.ActorName != strings.Repeat("m", 64) || r.Target != strings.Repeat("m", 64) {
+		t.Fatalf("audited name %d and target %d bytes, want 64 each", len(r.ActorName), len(r.Target))
+	}
+	// Setup refuses a name over 64 characters with a message, not an internal error.
+	h2 := newHarness(t)
+	tok, err := h2.auth.EnsureSetupToken(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = h2.post("/setup", url.Values{"token": {tok}, "username": {strings.Repeat("a", 65)}, "password": {pw}, "password2": {pw}}, http.StatusUnprocessableEntity)
+	if !strings.Contains(body, "Usernames are 1–64 characters") {
+		t.Fatalf("setup with a long name: unexpected page\n%s", excerpt(body))
+	}
+}
+
 // S4: X-Forwarded-For is honoured only from a trusted peer, and the right-most untrusted hop
 // wins.
 func TestClientIPFromTrustedProxies(t *testing.T) {

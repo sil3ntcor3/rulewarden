@@ -8,6 +8,7 @@ import (
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
+	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
 
 type authForm struct {
@@ -41,7 +42,7 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	user := strings.TrimSpace(r.PostFormValue("username"))
 	pw, pw2 := r.PostFormValue("password"), r.PostFormValue("password2")
-	f := authForm{Username: user, Fingerprint: s.SelfSignedFingerprint}
+	f := authForm{Username: auth.BoundUsername(user), Fingerprint: s.SelfSignedFingerprint}
 	if pw != pw2 {
 		f.Error = "The passwords do not match."
 		s.render(w, r, http.StatusUnprocessableEntity, "setup", "First-run setup", f)
@@ -56,6 +57,8 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.As(err, &pe):
 			f.Error = pe.Error()
+		case errors.Is(err, store.ErrInvalid):
+			f.Error = "Usernames are 1–64 characters: letters, digits, . _ -"
 		case errors.Is(err, auth.ErrSetupNotAvailable):
 			f.Error = "The setup token is wrong, expired or already used. Check the container log (docker compose logs web) for the current token."
 		default:
@@ -84,9 +87,11 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
-	user := strings.TrimSpace(r.PostFormValue("username"))
+	typed := strings.TrimSpace(r.PostFormValue("username"))
+	// user is what the audit event and the page show: at most MaxUsernameLength characters.
+	user := auth.BoundUsername(typed)
 	res, err := s.Auth.Login(r.Context(), auth.LoginRequest{
-		Username: user, Password: r.PostFormValue("password"), IP: clientIP(r).String(),
+		Username: typed, Password: r.PostFormValue("password"), IP: clientIP(r).String(),
 		UserAgent: r.UserAgent(), PreviousToken: auth.SessionTokenFromRequest(r),
 	})
 	if err != nil {

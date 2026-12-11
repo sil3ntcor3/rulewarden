@@ -323,3 +323,27 @@ func TestNewServiceValidation(t *testing.T) {
 		t.Error("zero config defaults not production values")
 	}
 }
+
+// An over-long username can name no account. It costs a token from the per-IP bucket, fails
+// generically, and leaves no entry in the phantom-lockout map.
+func TestLoginRejectsOverLongUsername(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.LoginBurst = 2 })
+	long := strings.Repeat("u", MaxUsernameLength+1)
+	for i := 0; i < 2; i++ {
+		if _, err := e.svc.Login(e.ctx, LoginRequest{Username: long, Password: "x", IP: "198.51.100.4"}); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("attempt %d = %v, want ErrInvalidCredentials", i, err)
+		}
+	}
+	if n := len(e.svc.phantoms.entries); n != 0 {
+		t.Fatalf("phantom entries = %d, want 0", n)
+	}
+	if _, err := e.svc.Login(e.ctx, LoginRequest{Username: long, Password: "x", IP: "198.51.100.4"}); !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("third attempt = %v, want the per-IP limit", err)
+	}
+	if got := BoundUsername(strings.Repeat("é", 100)); got != strings.Repeat("é", MaxUsernameLength) {
+		t.Fatalf("BoundUsername kept %d characters", len([]rune(got)))
+	}
+	if got := BoundUsername("alice"); got != "alice" {
+		t.Fatalf("BoundUsername(alice) = %q", got)
+	}
+}

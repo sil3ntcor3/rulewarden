@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
@@ -11,6 +12,22 @@ import (
 // maxPasswordInput bounds the password bytes we are willing to hash at login. Longer input
 // cannot be a valid password (MaxPasswordLength code points is at most 1024 bytes).
 const maxPasswordInput = 4 * MaxPasswordLength
+
+// MaxUsernameLength is the longest username, in characters (store.MaxUsernameLength).
+const MaxUsernameLength = store.MaxUsernameLength
+
+// BoundUsername returns s cut to MaxUsernameLength characters, for audit events and pages that
+// show a name someone typed.
+func BoundUsername(s string) string {
+	n := 0
+	for i := range s {
+		if n == MaxUsernameLength {
+			return s[:i]
+		}
+		n++
+	}
+	return s
+}
 
 // LoginRequest is a username/password login attempt.
 type LoginRequest struct {
@@ -52,6 +69,10 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, err
 	var res LoginResult
 	if ok, retry := s.ipLimit.Allow(req.IP); !ok {
 		return res, &ThrottledError{RetryAfter: retry}
+	}
+	// No account has a longer name: fail before the name reaches a lookup or a lockout key.
+	if utf8.RuneCountInString(req.Username) > MaxUsernameLength {
+		return res, ErrInvalidCredentials
 	}
 	now := s.now()
 
