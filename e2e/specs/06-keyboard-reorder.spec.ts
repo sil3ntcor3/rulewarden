@@ -6,9 +6,11 @@ import {
   cleanupAfterEach,
   discardDraftIfAny,
   ensureRwInput,
+  gotoSettled,
   removeRwInputViaUi,
   revertToBootstrap,
   rwInputLeftover,
+  submitAndLoad,
 } from '../lib/draft.js';
 import { loadCreds, login } from '../lib/session.js';
 
@@ -25,7 +27,7 @@ test('reorder with the keyboard only', async ({ page }) => {
     await applyDraft(page, { comment: 'e2e two rules for reorder', timer: 60 });
     await confirmApply(page);
 
-    await page.goto('/ruleset/filter/RW-INPUT');
+    await gotoSettled(page, '/ruleset/filter/RW-INPUT');
     const rows = page.getByRole('row');
     const second = rows.filter({ hasText: '203.0.113.2/32' });
     await expect(second).toBeVisible();
@@ -38,18 +40,27 @@ test('reorder with the keyboard only', async ({ page }) => {
     await page.keyboard.press('Tab');
     const moveUp = second.getByRole('button', { name: 'Move up' });
     await expect(moveUp).toBeFocused();
-    await page.keyboard.press('Enter');
+    // Move up is a plain form: Enter POSTs to .../rules/<n>/move, the server answers 303 and the
+    // browser loads the chain page again. Wait for both before reading the table, or the read
+    // runs on the document being replaced.
+    await submitAndLoad(page, async () => {
+      const [moved] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === 'POST' && /\/ruleset\/filter\/RW-INPUT\/rules\/\d+\/move$/.test(r.url()),
+        ),
+        page.keyboard.press('Enter'),
+      ]);
+      expect(moved.status(), 'Move up POST should redirect back to the chain').toBe(303);
+    });
+    await expect(page.getByText(/Rule moved from position \d+ to \d+ in your draft/)).toBeVisible();
 
-    const order = async (): Promise<number[]> => {
-      const texts = await page.locator('#rules-table tbody tr').allInnerTexts();
-      return ['203.0.113.2/32', '203.0.113.1/32'].map((ip) => texts.findIndex((t) => t.includes(ip)));
-    };
-    await expect.poll(async () => {
-      const [a, b] = await order();
-      return a >= 0 && b >= 0 && a < b;
-    }).toBe(true);
+    // Fresh locators on the reloaded page; web-first assertions retry until the order shows.
+    const ours = page.locator('#rules-table tbody tr').filter({ hasText: /203\.0\.113\.[12]\/32/ });
+    await expect(ours).toHaveCount(2);
+    await expect(ours.nth(0)).toContainText('203.0.113.2/32');
+    await expect(ours.nth(1)).toContainText('203.0.113.1/32');
 
-    await page.goto('/draft');
+    await gotoSettled(page, '/draft');
     const diff = page.getByRole('group', { name: 'filter RW-INPUT diff' });
     await expect(diff).toContainText(/↕\s*moved/);
     await expect(diff).toContainText(/203\.0\.113\.2\/32[\s\S]*203\.0\.113\.1\/32/);
@@ -70,6 +81,9 @@ test('reorder with the keyboard only', async ({ page }) => {
     }
     for (const step of steps) {
       try {
+        // Let a navigation the failed test left behind settle; the helpers' gotoSettled also
+        // handles one that has not committed yet.
+        await page.waitForLoadState('load').catch(() => undefined);
         await step();
       } catch (err) {
         console.error('cleanup step failed:', err);
