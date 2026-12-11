@@ -210,8 +210,8 @@ func TestExtractTruncatedAtEveryBoundary(t *testing.T) {
 	for _, n := range cuts {
 		dir := t.TempDir()
 		x, err := Extract(bytes.NewReader(full[:n]), dir, MemberDB, MemberOutcomes)
-		if err == nil {
-			t.Fatalf("cut at %d of %d: no error", n, len(full))
+		if !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("cut at %d of %d: err = %v, want ErrCorrupt", n, len(full), err)
 		}
 		if x != nil {
 			t.Fatalf("cut at %d: non-nil result", n)
@@ -305,6 +305,9 @@ func TestWriteExtractLargeMemberStreams(t *testing.T) {
 	}()
 	dir := t.TempDir()
 	x, err := Extract(pr, dir, MemberDB)
+	if err != nil {
+		_ = pr.CloseWithError(err) // unblock the writer goroutine
+	}
 	<-done
 	if werr != nil || err != nil {
 		t.Fatalf("write %v extract %v", werr, err)
