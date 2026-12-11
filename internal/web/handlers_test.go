@@ -279,6 +279,12 @@ var cheap = auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWith(t, nil)
+}
+
+// newHarnessWith is newHarness with a hook to change the auth configuration.
+func newHarnessWith(t *testing.T, mutate func(*auth.Config)) *harness {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "rw.db"))
 	if err != nil {
@@ -292,7 +298,11 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	clk := newTestClock()
-	as, err := auth.New(st, box, auth.Config{PasswordParams: cheap, RecoveryParams: cheap, Clock: clk})
+	acfg := auth.Config{PasswordParams: cheap, RecoveryParams: cheap, Clock: clk}
+	if mutate != nil {
+		mutate(&acfg)
+	}
+	as, err := auth.New(st, box, acfg)
 	if err != nil {
 		t.Fatal(err)
 	}

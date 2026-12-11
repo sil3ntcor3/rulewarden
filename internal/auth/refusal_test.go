@@ -2,8 +2,10 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -111,5 +113,120 @@ func TestLockedRefusalsReportedOncePerWindow(t *testing.T) {
 	}
 	if _, ok := RefusalOf(ErrInvalidCredentials); ok {
 		t.Fatal("a password failure is not a refusal")
+	}
+}
+
+// slowParams make one Argon2id run long enough to end the request while it runs.
+var slowParams = Params{Memory: 32 * 1024, Time: 3, Threads: 1, SaltLen: 16, KeyLen: 32}
+
+// duringHash runs f with a context that is cancelled as soon as f holds a hashing slot.
+func duringHash(t *testing.T, e *env, f func(ctx context.Context) error) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f(ctx) }()
+	for e.svc.limiter.InUse() == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("finished before hashing: %v", err)
+		default:
+			runtime.Gosched()
+		}
+	}
+	cancel()
+	return <-done
+}
+
+// A request that ends while its password is being hashed is a busy refusal, for a known
+// and an unknown name alike: the result of the hash is not used, nothing is counted against
+// the account, and no store error escapes.
+func TestRequestEndingDuringHashIsBusy(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.PasswordParams = slowParams })
+	alice := e.user(t, "alice", alicePassword, RoleAdmin)
+	login := func(name, password string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := e.svc.Login(ctx, LoginRequest{Username: name, Password: password, IP: "192.0.2.60"})
+			return err
+		}
+	}
+	cases := []struct{ name, password string }{
+		{"alice", "wrong-wrong-wrong"}, {"alice", alicePassword}, {"carol", "wrong-wrong-wrong"},
+	}
+	for i, c := range cases {
+		err := duringHash(t, e, login(c.name, c.password))
+		var be *BusyError
+		if !errors.As(err, &be) {
+			t.Fatalf("%s: err = %v, want a BusyError", c.name, err)
+		}
+		if be.Report != (i == 0) {
+			t.Fatalf("%s: Report = %v", c.name, be.Report)
+		}
+	}
+	// A request that ended before the lookup is busy too, known or not.
+	ended, cancel := context.WithCancel(e.ctx)
+	cancel()
+	for _, name := range []string{"alice", "carol"} {
+		var be *BusyError
+		if _, err := e.svc.Login(ended, LoginRequest{Username: name, Password: "wrong-wrong-wrong", IP: "192.0.2.61"}); !errors.As(err, &be) {
+			t.Fatalf("%s with an ended request: err = %v, want a BusyError", name, err)
+		}
+	}
+	// Step-up and password change: the hash result is dropped and nothing is counted.
+	tok := e.login(t, "alice", alicePassword).Session.Token
+	if err := duringHash(t, e, func(ctx context.Context) error {
+		_, err := e.svc.Reauthenticate(ctx, tok, "wrong-wrong-wrong", "")
+		return err
+	}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("step-up: err = %v, want ErrBusy", err)
+	}
+	if err := duringHash(t, e, func(ctx context.Context) error {
+		return e.svc.ChangePassword(ctx, tok, "wrong-wrong-wrong", "a-new-password-for-alice")
+	}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("password change: err = %v, want ErrBusy", err)
+	}
+	u, err := e.st.GetUser(e.ctx, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.FailedLogins != 0 {
+		t.Fatalf("alice was charged %d failures for requests that ended", u.FailedLogins)
+	}
+}
+
+// The recovery-code step is a busy refusal too when the request ends during a hash, and a
+// request that has already ended never starts one.
+func TestRecoveryCodeEndingDuringHashIsBusy(t *testing.T) {
+	e := newEnv(t)
+	bob := e.user(t, "bob", bobPassword, RoleOperator)
+	e.enroll(t, "bob", bobPassword)
+	slow, err := NewHasher(slowParams, e.svc.limiter, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := slow.Hash(e.ctx, "aaaa-bbbb-cccc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ReplaceRecoveryCodes(e.ctx, bob.ID, []string{h}); err != nil {
+		t.Fatal(err)
+	}
+	pending := e.login(t, "bob", bobPassword)
+	err = duringHash(t, e, func(ctx context.Context) error {
+		_, err := e.svc.CompleteRecoveryCode(ctx, pending.Session.Token, "dddd-eeee-ffff")
+		return err
+	})
+	if r, ok := RefusalOf(err); !ok || r.Reason != RefusedBusy || !r.Report {
+		t.Fatalf("err = %v (%+v), want a reported busy refusal", err, r)
+	}
+	ended, cancel := context.WithCancel(e.ctx)
+	cancel()
+	for i := 0; i < 50; i++ { // a free slot must not win against an ended request
+		if release, err := e.svc.limiter.Acquire(ended); !errors.Is(err, ErrBusy) {
+			if release != nil {
+				release()
+			}
+			t.Fatalf("Acquire with an ended context = %v, want ErrBusy", err)
+		}
 	}
 }

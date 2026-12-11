@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 	"unicode/utf8"
 
@@ -67,6 +68,11 @@ type LoginResult struct {
 // that did no password check from the rest. On success a new session is issued; if the
 // user has TOTP enabled, the failure counter is only reset once the second factor succeeds.
 func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, error) {
+	res, err := s.login(ctx, req)
+	return res, s.ended(ctx, err)
+}
+
+func (s *Service) login(ctx context.Context, req LoginRequest) (LoginResult, error) {
 	var res LoginResult
 	if d := s.ipLimit.take(req.IP); !d.ok {
 		return res, &ThrottledError{RetryAfter: d.retry, Report: d.report, Refused: d.refused}
@@ -155,7 +161,10 @@ func (s *Service) loginFailed(ctx context.Context, res *LoginResult, username st
 		f = s.phantoms.fail(username, now, s.limits(ctx).lockout)
 	} else {
 		var err error
-		if f, err = s.st.RecordLoginFailure(ctx, res.User.ID, s.limits(ctx).lockout); err != nil {
+		// The check has finished: count it even if the request has ended since, as the
+		// phantom path above does (which never depends on the request).
+		wctx := context.WithoutCancel(ctx)
+		if f, err = s.st.RecordLoginFailure(wctx, res.User.ID, s.limits(wctx).lockout); err != nil {
 			return err
 		}
 	}
@@ -164,6 +173,26 @@ func (s *Service) loginFailed(ctx context.Context, res *LoginResult, username st
 }
 
 // recordFactorFailure counts a failed second factor or step-up check like a failed login.
+// The check has finished, so it is counted even if the request has ended since.
 func (s *Service) recordFactorFailure(ctx context.Context, userID int64) (store.LoginFailure, error) {
+	ctx = context.WithoutCancel(ctx)
 	return s.st.RecordLoginFailure(ctx, userID, s.limits(ctx).lockout)
+}
+
+// ended turns an error caused by the request ending into a counted busy refusal, so a
+// sign-in step answers the same way for a known and an unknown name whichever store call
+// noticed first. Refusals, and failures a finished check has decided (and counted), are
+// kept.
+func (s *Service) ended(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	if _, refused := RefusalOf(err); refused ||
+		errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrInvalidCode) || errors.Is(err, ErrCodeReplayed) {
+		return err
+	}
+	if !errors.Is(err, ErrBusy) {
+		err = fmt.Errorf("%w: %v", ErrBusy, ctx.Err())
+	}
+	return s.hashErr(err)
 }

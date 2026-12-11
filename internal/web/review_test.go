@@ -14,11 +14,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
+	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/owners"
 )
 
@@ -394,5 +396,47 @@ func TestBusyLoginsAuditedOncePerWindow(t *testing.T) {
 	total := details(t, thr[0])["refused"].(float64) + details(t, thr[1])["refused"].(float64)
 	if total != 21 {
 		t.Fatalf("refused counts add up to %v, want 21", total)
+	}
+}
+
+// S1, D2: a login whose request ends while the password is being hashed answers like any
+// busy refusal, for a known and an unknown name alike: no internal error, no row of its own.
+func TestLoginEndingDuringHashIsBusy(t *testing.T) {
+	slow := auth.Params{Memory: 32 * 1024, Time: 3, Threads: 1, SaltLen: 16, KeyLen: 32}
+	h := newHarnessWith(t, func(c *auth.Config) { c.PasswordParams = slow })
+	h.setup()
+	lim := h.auth.HashLimiter()
+	handler := h.srv.Handler()
+	for _, name := range []string{"alice", "carol"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		form := url.Values{"username": {name}, "password": {"not-the-password"}}
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode())).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() { handler.ServeHTTP(rec, req); close(done) }()
+		for lim.InUse() == 0 {
+			select {
+			case <-done:
+				t.Fatalf("%s: finished before hashing", name)
+			default:
+				runtime.Gosched()
+			}
+		}
+		cancel()
+		<-done
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "The server is busy") {
+			t.Fatalf("%s: status %d, want the busy page\n%s", name, rec.Code, excerpt(rec.Body.String()))
+		}
+	}
+	if n := len(h.auditRecords(audit.AuthLoginFailed)); n != 0 {
+		t.Fatalf("auth.login_failed events = %d, want 0", n)
+	}
+	thr := h.auditRecords(audit.AuthLoginThrottled)
+	if len(thr) != 1 {
+		t.Fatalf("auth.login_throttled events = %d, want 1", len(thr))
+	}
+	if d := details(t, thr[0]); d["reason"] != "busy" || d["refused"] != float64(1) {
+		t.Fatalf("details = %v, want reason busy, refused 1", d)
 	}
 }

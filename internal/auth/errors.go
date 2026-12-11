@@ -32,7 +32,8 @@ var (
 	ErrSetupNotAvailable = errors.New("auth: setup not available")
 	// ErrReauthRequired means the action needs a recent step-up re-authentication.
 	ErrReauthRequired = errors.New("auth: please re-enter your password")
-	// ErrBusy means the context ended while waiting for a hashing slot.
+	// ErrBusy means the context ended before a hash was done: while waiting for a hashing
+	// slot or during the work.
 	ErrBusy = errors.New("auth: hashing capacity exhausted")
 )
 
@@ -93,11 +94,12 @@ func (e *ThrottledError) Unwrap() error { return ErrTooManyAttempts }
 const (
 	RefusedIPLimit = "ip_limit" // the client's per-IP bucket is empty
 	RefusedLocked  = "locked"   // the account (or a simulated one) is locked
-	RefusedBusy    = "busy"     // the request ended while waiting for a hashing slot
+	RefusedBusy    = "busy"     // the request ended before its check was done
 )
 
-// BusyError is returned by the sign-in steps (Login, CompleteRecoveryCode) when the request
-// ended while waiting for a hashing slot. It wraps the ErrBusy error. Report and Refused work
+// BusyError is returned by the sign-in steps (Login, CompleteTOTP, CompleteRecoveryCode) when
+// the request ended before its check was done: while waiting for a hashing slot, during the
+// hash, or in a store call. It wraps an ErrBusy error. Report and Refused work
 // as in ThrottledError, with one count for the whole process.
 type BusyError struct {
 	Report  bool

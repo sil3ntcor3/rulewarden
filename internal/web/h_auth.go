@@ -99,12 +99,14 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		if ref, refused := auth.RefusalOf(err); refused {
 			s.auditRefusal(r, ref)
 		} else {
-			// The attempt did a password check (one hash through the limiter): one row each.
+			// The attempt finished a password check (one hash through the limiter) and was
+			// counted: one row each, written even if the client has gone since.
+			actx := context.WithoutCancel(r.Context())
 			ev := audit.Event{ActorID: res.User.ID, ActorName: user, ActorIP: clientIP(r).String(), Type: audit.AuthLoginFailed, Target: user}
-			s.auditEvent(r.Context(), ev)
+			s.auditEvent(actx, ev)
 			if res.LockedNow {
 				ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
-				s.auditEvent(r.Context(), ev)
+				s.auditEvent(actx, ev)
 			}
 		}
 		msg := "Wrong username or password."
@@ -181,12 +183,15 @@ func (s *Server) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		if ref, refused := auth.RefusalOf(err); refused {
 			s.auditRefusal(r, ref)
 		} else {
+			// A finished code check was counted towards the lockout: record it even if the
+			// client has gone since.
+			actx := context.WithoutCancel(r.Context())
 			ev := base
 			ev.Type, ev.Details = audit.AuthLoginFailed, map[string]any{"stage": "2fa"}
-			s.auditEvent(r.Context(), ev)
+			s.auditEvent(actx, ev)
 			if res.LockedNow {
 				ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
-				s.auditEvent(r.Context(), ev)
+				s.auditEvent(actx, ev)
 			}
 		}
 		if errors.Is(err, auth.ErrSessionInvalid) {

@@ -111,7 +111,7 @@ func (s *Service) finishMFA(ctx context.Context, se store.Session, res *MFAResul
 		}
 		res.LockedNow, res.LockedUntil = f.Locked, f.LockedUntil
 		if f.Locked {
-			if err := s.st.DeleteSession(ctx, se.IDHash); err != nil {
+			if err := s.st.DeleteSession(context.WithoutCancel(ctx), se.IDHash); err != nil {
 				return err
 			}
 		}
@@ -129,6 +129,11 @@ func (s *Service) finishMFA(ctx context.Context, se store.Session, res *MFAResul
 // token and, on success, rotates the session and marks it MFA-passed. Failed codes and
 // replays count towards the account lockout.
 func (s *Service) CompleteTOTP(ctx context.Context, token, code string) (MFAResult, error) {
+	res, err := s.completeTOTP(ctx, token, code)
+	return res, s.ended(ctx, err)
+}
+
+func (s *Service) completeTOTP(ctx context.Context, token, code string) (MFAResult, error) {
 	se, u, err := s.pendingMFA(ctx, token)
 	res := MFAResult{User: u}
 	if err != nil {
@@ -140,6 +145,11 @@ func (s *Service) CompleteTOTP(ctx context.Context, token, code string) (MFAResu
 // CompleteRecoveryCode is the alternative second login step using a single-use recovery
 // code. The caller should audit 2fa.recovery_used and show RecoveryCodesLeft.
 func (s *Service) CompleteRecoveryCode(ctx context.Context, token, code string) (MFAResult, error) {
+	res, err := s.completeRecoveryCode(ctx, token, code)
+	return res, s.ended(ctx, err)
+}
+
+func (s *Service) completeRecoveryCode(ctx context.Context, token, code string) (MFAResult, error) {
 	se, u, err := s.pendingMFA(ctx, token)
 	res := MFAResult{User: u}
 	if err != nil {
