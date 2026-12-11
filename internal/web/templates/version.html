@@ -1,7 +1,7 @@
 {{define "content"}}
 {{with .Data.V}}
 <h1>Version v{{.ID}}</h1>
-<p>{{.Kind}} · <strong>{{.Status}}</strong> · {{if .AuthorName}}{{.AuthorName}}{{else}}system{{end}} · {{ts .CreatedAt}}{{if .ParentID}} · based on <a href="/history/{{.ParentID}}">v{{.ParentID}}</a>{{end}}</p>
+<p>{{.Kind}} · <strong>{{statusLabel .Status}}</strong> · {{if .AuthorName}}{{.AuthorName}}{{else}}system{{end}} · {{ts .CreatedAt}}{{if .ParentID}} · based on <a href="/history/{{.ParentID}}">v{{.ParentID}}</a>{{end}}</p>
 {{with .Comment}}<p>“{{.}}”</p>{{end}}
 {{with .OwnersTouched}}<p><span class="tag runtime">runtime only: {{join . ", "}}</span></p>{{end}}
 {{if .DiffText}}<h2>Changes</h2><div class="diff">{{range $.Data.Diff}}{{if hasPrefix . "+ "}}<div class="add">{{.}}</div>{{else if hasPrefix . "- "}}<div class="del">{{.}}</div>{{else if hasPrefix . "~ "}}<div class="mov">{{.}}</div>{{else}}<div><strong>{{.}}</strong></div>{{end}}{{end}}</div>{{end}}

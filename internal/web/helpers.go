@@ -15,6 +15,7 @@ import (
 
 	"github.com/sil3ntcor3/rulewarden/internal/diff"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
+	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
 
 // maxFlash is the longest flash message, in bytes, that flashDecode accepts.
@@ -45,13 +46,29 @@ func flashDecode(s string) string {
 	return string(b)
 }
 
+// statusLabel words a version status the way the UI spec does.
+func statusLabel(s store.VersionStatus) string {
+	switch s {
+	case store.StatusConfirmed:
+		return "confirmed ✓"
+	case store.StatusRolledBack:
+		return "rolled back ↩"
+	case store.StatusFailed:
+		return "failed ✗"
+	case store.StatusPending:
+		return "pending ⏱"
+	}
+	return string(s)
+}
+
 var funcs = template.FuncMap{
-	"abbr": abbr,
-	"ago":  ago,
-	"hhmm": hhmm,
-	"ts":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
-	"add":  func(a, b int) int { return a + b },
-	"has":  func(l []string, v string) bool { return slices.Contains(l, v) },
+	"statusLabel": statusLabel,
+	"abbr":        abbr,
+	"ago":         ago,
+	"hhmm":        hhmm,
+	"ts":          func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") },
+	"add":         func(a, b int) int { return a + b },
+	"has":         func(l []string, v string) bool { return slices.Contains(l, v) },
 	"pretty": func(b []byte) string {
 		var buf bytes.Buffer
 		if json.Indent(&buf, b, "", "  ") != nil {
