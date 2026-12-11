@@ -218,29 +218,61 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: ${{ runner.temp }}/web-amd64.tar
+          scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy secrets (web amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/web-amd64.tar
+          scanners: secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
       - name: Trivy (web arm64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: ${{ runner.temp }}/web-arm64.tar
+          scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy secrets (web arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/web-arm64.tar
+          scanners: secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
       - name: Trivy (executor amd64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: ${{ runner.temp }}/executor-amd64.tar
+          scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy secrets (executor amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/executor-amd64.tar
+          scanners: secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
       - name: Trivy (executor arm64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: ${{ runner.temp }}/executor-arm64.tar
+          scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy secrets (executor arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/executor-arm64.tar
+          scanners: secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
 
       # 3. Every image must start on its platform (arm64 under QEMU) and report the version.
