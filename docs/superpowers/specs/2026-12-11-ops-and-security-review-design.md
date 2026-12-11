@@ -116,8 +116,10 @@ The archive is one tar stream on stdout, assembled by the web service.
   this is cheaper than a lock across both services.)*
 - **Restore is offline**, with the stack stopped, and is two commands reading the same archive.
   Each side takes only its own members and checks the manifest's hashes first:
-  - `docker compose run --rm --no-deps -T web rulewarden restore [--replace] < rulewarden-<ts>.tar`
-  - `docker compose run --rm --no-deps -T executor rulewarden-executor restore [--replace] < rulewarden-<ts>.tar`
+  - `docker compose run --rm --no-deps -T web restore [--replace] < rulewarden-<ts>.tar`
+  - `docker compose run --rm --no-deps -T executor restore [--replace] < rulewarden-<ts>.tar`
+  - The images' `ENTRYPOINT` is the binary, so `docker compose run` takes the subcommand only,
+    while `exec` takes the binary name.
   - `--no-deps` is required. `web` depends on a healthy `executor`, so without it Compose would
     start the executor, which could run its start-up restore mid-restore. The runbook and the CI
     job always pass `--no-deps`.
@@ -145,6 +147,20 @@ The archive is one tar stream on stdout, assembled by the web service.
 - `.env` is **not** in the archive. It holds `RULEWARDEN_SECRET_KEY`, without which restored
   TOTP enrolments can't be unsealed. The runbook says to keep `.env` safe separately and that
   both are needed.
+
+**Plan rulings.** Three refinements made while planning and building, which override the text
+above where they differ:
+
+1. **The executor's `restore` always refuses while `pending.json` or `repair.json` exists, even
+   with `--replace`,** and says to run `docker compose run --rm executor rollback-pending`
+   first. Deleting a journal would leave an unconfirmed apply live with nothing to roll it back,
+   which breaks invariant 3. (This replaces "removes any existing journal only with
+   `--replace`".)
+2. **Only `serve` takes the state-directory lock.** `rollback-pending` keeps its behaviour,
+   because runbook §1.2 runs it with `docker compose run`.
+3. **`outcomes.json` is not filtered on restore.** `auditRestores` audits only executor-actor
+   outcomes newer than the `persist.restores_seen` setting, which travels in the same database,
+   and `Reconcile` acts only on a pending apply, which an archive never has.
 
 ### 4.3 Archive sensitivity (builder: implement exactly this)
 

@@ -395,6 +395,7 @@ lockout risk.
 | `apply` | `{apply_id, actor, change_set, owner_acks, rollback_seconds}` | `{deadline, observed_text}` or a structured error (`conflict`, `validation`, `forbidden_owner`, `kernel_rejected`) |
 | `confirm` | `{apply_id, actor}` | `{confirmed_at, persisted: bool}` |
 | `persist` | `{actor, expect_hash}` | records the live state as confirmed if `persist.StateHash(live) == expect_hash`, else `conflict` (drift adopt) |
+| `export-state` | — | last confirmed state, outcomes, pending flag, state hash, latest outcome ID (read-only; used by backup) |
 | `rewrite-boot-file` | `{actor}` | writes the boot file again from `last-confirmed.rules` |
 | `rollback` | `{apply_id, actor, reason}` | `{rolled_back_at}` |
 

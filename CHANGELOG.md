@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Backup and restore: `rulewarden backup` writes one tar archive (manifest, the web database
+  with an empty `sessions` table, the last confirmed ruleset and the apply outcomes) to stdout
+  through a new read-only `export-state` executor operation, and refuses while an apply or hook
+  repair is pending. `rulewarden restore` and `rulewarden-executor restore` put it back offline,
+  check the manifest's hashes and never touch the kernel, the boot file or a journal. The
+  operations runbook gains install, upgrade, backup and restore, and health-check sections.
+- An `upgrade-restore` CI job on a GitHub-hosted runner: it installs the last published `edge`
+  images, upgrades to the PR's build, takes a backup, wipes the volumes and restores on the same
+  host and on a rebuilt one, checks that the ruleset is untouched, and exercises the refusals.
 - End-to-end tests: a Playwright suite in CI (`e2e` job) that follows the README install on a
   GitHub-hosted runner and drives the real stack: setup and TOTP, apply and confirm, timeout
   rollback, lockout warning, revert, keyboard reorder and an axe accessibility scan in both
