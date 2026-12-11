@@ -2,7 +2,10 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -199,5 +202,42 @@ func TestLoadOrCreateCert(t *testing.T) {
 	}
 	if tc := TLSConfig(c3); tc.MinVersion != tls.VersionTLS12 {
 		t.Fatalf("TLS minimum = %x, want TLS 1.2", tc.MinVersion)
+	}
+}
+
+// T8: every vendored script matches the checksum recorded in vendor.sha256 (taken from the
+// upstream npm release), and every vendored script is recorded.
+func TestVendoredJSChecksums(t *testing.T) {
+	raw, err := os.ReadFile("vendor.sha256")
+	if err != nil {
+		t.Fatalf("checksum record: %v", err)
+	}
+	want := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		sum, name, ok := strings.Cut(line, "  ")
+		if !ok || len(sum) != 64 {
+			t.Fatalf("malformed line %q", line)
+		}
+		want[name] = sum
+	}
+	vendor, err := fs.Glob(staticFS, "static/vendor/*.js")
+	if err != nil || len(vendor) == 0 {
+		t.Fatalf("no vendored scripts found: %v", err)
+	}
+	for _, name := range vendor {
+		b, err := fs.ReadFile(staticFS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := fmt.Sprintf("%x", sha256.Sum256(b))
+		if want[name] == "" {
+			t.Errorf("%s is not recorded in vendor.sha256", name)
+		} else if got != want[name] {
+			t.Errorf("%s: sha256 %s, recorded %s", name, got, want[name])
+		}
+		delete(want, name)
+	}
+	for name := range want {
+		t.Errorf("vendor.sha256 lists %s, which is not embedded", name)
 	}
 }
