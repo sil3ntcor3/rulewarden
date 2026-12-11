@@ -326,7 +326,11 @@ one.
    while an apply is pending (§6.4).
 
 2. **Take a backup**, as in §6.1, and check that the file is not empty. This is also your way
-   back.
+   back. An install running a version without the `backup` command (anything before this
+   change, such as an older `edge`) cannot take this backup, and so cannot be rolled back this
+   way. For that first upgrade, stop the stack (`docker compose down`) and copy the
+   `rulewarden_web-data` and `rulewarden_executor-state` volumes with your usual volume backup
+   method.
 
 3. **Change `RULEWARDEN_VERSION` in `.env`, refresh the compose files and pull.** The compose
    file can change between releases. When you run from Docker Hub images, take
@@ -455,10 +459,10 @@ file at 03:00 with mode `0600` and removes it if the backup fails. In a crontab,
 escaped:
 
 ```cron
-0 3 * * * umask 077; cd /opt/rulewarden && docker compose exec -T web rulewarden backup > /var/backups/rulewarden/rulewarden-$(date +\%Y\%m\%d).tar || rm -f /var/backups/rulewarden/rulewarden-$(date +\%Y\%m\%d).tar
+0 3 * * * umask 077; ts=$(date +\%F); cd /opt/rulewarden && docker compose exec -T web rulewarden backup > "/var/backups/rulewarden/rulewarden-$ts.tar" || rm -f "/var/backups/rulewarden/rulewarden-$ts.tar"
 ```
 
-Create `/var/backups/rulewarden` first, mode `0700`, and replace `/opt/rulewarden` with your
+The user whose crontab holds the line must be able to run `docker`. Create `/var/backups/rulewarden` first, mode `0700`, and replace `/opt/rulewarden` with your
 checkout. Prune old files yourself, and copy them off the host to somewhere that is not next to
 `.env`. Cron sends mail on failure only if the host has a mailer; check the newest file's size
 now and then.
@@ -617,7 +621,7 @@ Worth watching:
   and applies are off. The `reason` says which.
 - `apply rolled back`, `post-apply verification failed; rolling back`, and `CRITICAL: plain
   rollback failed` (executor): an apply did not stick. See §1.
-- `confirmed, but not persisted` and `boot file:` warnings (executor): the confirm worked but
+- `confirmed, but not persisted` (an error) and `boot file:` (warnings) from the executor: the confirm worked but
   the boot file did not.
 - `hook repair failed` and `hook repair not done`: see §1.5.
 - `rulewarden's chains were missing; restored the last confirmed state`: the start-up restore

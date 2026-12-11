@@ -132,8 +132,9 @@ The archive is one tar stream on stdout, assembled by the web service.
   - Each **refuses an archive whose format or schema version is newer** than the binary
     understands. An older schema is fine: migrations run when web starts.
   - The executor restore writes `last-confirmed.rules` and `outcomes.json` atomically
-    (temp file, fsync, rename, mode 0600), **never writes a journal**, and removes any existing
-    journal only with `--replace`.
+    (temp file, fsync, rename, mode 0600), **never writes a journal**, and **refuses while
+    `pending.json` or `repair.json` exists, even with `--replace`** (run
+    `docker compose run --rm executor rollback-pending` first; plan ruling 1).
   - **Neither command touches the kernel or the boot file.**
   - **A restore must not make web reconcile stale outcomes.** Read the reconcile code and decide
     whether `outcomes.json` needs filtering against the restored database. Whatever you decide,
