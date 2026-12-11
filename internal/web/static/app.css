@@ -46,8 +46,8 @@ h3 { font-size: 1.05rem; margin: 1rem 0 .4rem; }
 
 /* Banners */
 .banner { padding: .6rem 1rem; border-bottom: 1px solid var(--border); display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
-.banner-pending { position: sticky; top: 0; z-index: 50; background: var(--pending); color: #fff; }
-.banner-pending a, .banner-pending button { color: #fff; }
+.banner-pending { position: sticky; top: 0; z-index: 50; background: var(--pending); color: var(--bg); }
+.banner-pending a, .banner-pending button { color: var(--bg); }
 .banner-drift { background: var(--surface); border-left: 6px solid var(--warn); }
 .banner-error { background: var(--diff-del-bg); border-left: 6px solid var(--danger); }
 .banner-warn { background: var(--surface); border-left: 6px solid var(--warn); }

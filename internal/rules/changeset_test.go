@@ -328,3 +328,31 @@ func TestClone(t *testing.T) {
 		t.Error("nil options")
 	}
 }
+
+// A live LOG rule whose prefix the strict schema now rejects (a single quote) stays
+// valid when it is preserved, and renders exactly as iptables-save printed it; a new
+// rule with the same prefix is rejected.
+func TestApplyChangeSetPreservesLiveLogPrefixWithQuote(t *testing.T) {
+	const live = `-A RW-LOG -j LOG --log-prefix "it\'s: "`
+	base := rsFrom(t, "*filter\n:INPUT ACCEPT [0:0]\n:RW-LOG - [0:0]\n"+live+"\nCOMMIT\n")
+	c := base.Lookup("filter", "RW-LOG")
+	desired := c.Clone()
+	desired.Rules = append(desired.Rules, mustRule(t, "-j RETURN"))
+	out, iss := ApplyChangeSet(base, ChangeSet{Changes: []ChainChange{
+		{Table: "filter", Chain: "RW-LOG", Op: OpReplace, BaseHash: ChainHash("filter", c), Desired: desired},
+	}})
+	if len(iss) > 0 {
+		t.Fatalf("preserved live rule rejected: %v", iss)
+	}
+	if got := ChainText("filter", out.Lookup("filter", "RW-LOG")); !strings.Contains(got, live+"\n") {
+		t.Errorf("preserved rule renders differently:\n%s", got)
+	}
+	desired = c.Clone()
+	desired.Rules = append(desired.Rules, mustRule(t, `-j LOG --log-prefix "bob's: "`))
+	_, iss = ApplyChangeSet(base, ChangeSet{Changes: []ChainChange{
+		{Table: "filter", Chain: "RW-LOG", Op: OpReplace, BaseHash: ChainHash("filter", c), Desired: desired},
+	}})
+	if !hasIssue(iss, "filter/RW-LOG/rules[1].target.options[0]", "no quotes or backslashes") {
+		t.Errorf("new rule with a quote in its log prefix: issues %v", iss)
+	}
+}

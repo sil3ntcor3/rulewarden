@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -247,5 +248,113 @@ func TestLeftoverAfterRollback(t *testing.T) {
 	h.post("/ruleset/filter/RW-INPUT/rules", url.Values{"mode": {"form"}, "proto": {"tcp"}, "dport": {"8443"}, "target": {"ACCEPT"}}, http.StatusOK)
 	if body := h.get("/draft", http.StatusOK); strings.Contains(body, "was rolled back") {
 		t.Fatalf("banner should go once the draft changed\n%s", excerpt(body))
+	}
+}
+
+// applyConfirm applies the user's draft and confirms it, returning the new version.
+func (h *harness) applyConfirm(comment string) store.Version {
+	h.t.Helper()
+	h.post("/draft/apply", url.Values{"comment": {comment}, "timer": {"60"}}, http.StatusOK)
+	h.exec.mu.Lock()
+	p := h.exec.pending
+	h.exec.mu.Unlock()
+	if p == nil {
+		h.t.Fatalf("%s: apply is not pending", comment)
+	}
+	h.post("/apply/confirm", url.Values{"apply_id": {p.ApplyID}}, http.StatusOK)
+	v, err := h.st.LatestVersion(context.Background())
+	if err != nil || v.Status != store.StatusConfirmed {
+		h.t.Fatalf("%s: latest version = %+v, %v", comment, v, err)
+	}
+	return v
+}
+
+// The executor deletes a chain in two transactions: phase 1 flushes it, phase 2 (at confirm)
+// removes it. The confirmed version must record the chain as gone, or drift reports it forever
+// and blocks every draft that re-creates it (the E2E revert-then-recreate sequence).
+func TestConfirmedChainDeleteLeavesNoDrift(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	ctx := context.Background()
+
+	h.post("/ruleset/filter/chains", url.Values{"name": {"RW-WEB"}}, http.StatusOK)
+	h.post("/ruleset/filter/RW-WEB/rules", url.Values{"mode": {"form"}, "proto": {"tcp"}, "dport": {"443"}, "target": {"ACCEPT"}}, http.StatusOK)
+	h.applyConfirm("add RW-WEB")
+
+	// Revert to the bootstrap version: the draft deletes RW-WEB.
+	h.post("/history/1/revert", url.Values{}, http.StatusOK)
+	d, err := h.st.GetDraft(ctx, 1)
+	if err != nil || len(d.ChangeSet.Changes) != 1 || d.ChangeSet.Changes[0].Op != rules.OpDelete {
+		t.Fatalf("revert draft = %+v, %v", d.ChangeSet, err)
+	}
+	h.post("/draft/apply", url.Values{"comment": {"back to v1"}, "timer": {"60"}}, http.StatusOK)
+	if !strings.Contains(h.live(), ":RW-WEB -\n") {
+		t.Fatal("fake executor: phase 1 should leave the deleted chain flushed until confirm")
+	}
+	h.exec.mu.Lock()
+	id := h.exec.pending.ApplyID
+	h.exec.mu.Unlock()
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	if strings.Contains(h.live(), "RW-WEB") {
+		t.Fatal("fake executor: phase 2 should have removed the chain on confirm")
+	}
+	v, err := h.st.LatestVersion(ctx)
+	if err != nil || v.Status != store.StatusConfirmed || v.Kind != store.KindRevert {
+		t.Fatalf("revert version = %+v, %v", v, err)
+	}
+	if strings.Contains(v.SnapshotText, "RW-WEB") {
+		t.Errorf("v%d snapshot still holds the deleted chain:\n%s", v.ID, v.SnapshotText)
+	}
+
+	ls, err := h.srv.live(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dr, err := h.srv.computeDrift(ctx, ls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := dr.Actionable(); len(a) != 0 {
+		t.Fatalf("drift after a confirmed delete: %+v", a)
+	}
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift after a confirmed delete: %+v", evs)
+	}
+
+	// Reverting to that version finds nothing to do: it must not re-create the chain.
+	if body := h.post("/history/"+strconv.FormatInt(v.ID, 10)+"/revert", url.Values{}, http.StatusOK); !strings.Contains(body, "already matches v"+strconv.FormatInt(v.ID, 10)) {
+		t.Fatalf("revert to v%d should be a no-op\n%s", v.ID, excerpt(body))
+	}
+
+	// A draft that re-creates the chain is not blocked by drift.
+	h.post("/ruleset/filter/chains", url.Values{"name": {"RW-WEB"}}, http.StatusOK)
+	if body := h.get("/draft", http.StatusOK); strings.Contains(body, "Unresolved drift") {
+		t.Fatalf("re-creating the deleted chain is blocked by drift\n%s", excerpt(body))
+	}
+	h.applyConfirm("re-create RW-WEB")
+}
+
+// A failed phase 2 leaves the chain empty and unreferenced. That is real drift and is shown.
+func TestFailedPhase2ShowsDrift(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	ctx := context.Background()
+	h.post("/ruleset/filter/chains", url.Values{"name": {"RW-WEB"}}, http.StatusOK)
+	h.applyConfirm("add RW-WEB")
+	h.post("/ruleset/filter/RW-WEB/delete", url.Values{}, http.StatusOK)
+	h.exec.mu.Lock()
+	h.exec.phase2Err = true
+	h.exec.mu.Unlock()
+	v := h.applyConfirm("drop RW-WEB")
+	if strings.Contains(v.SnapshotText, "RW-WEB") {
+		t.Fatalf("v%d snapshot holds the deleted chain:\n%s", v.ID, v.SnapshotText)
+	}
+	if !strings.Contains(h.live(), ":RW-WEB -\n") {
+		t.Fatal("fake executor: a failed phase 2 should leave the chain")
+	}
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 1 || !strings.Contains(evs[0].Scope, "filter/RW-WEB") {
+		t.Fatalf("leftover chain should be drift, got %+v", evs)
 	}
 }

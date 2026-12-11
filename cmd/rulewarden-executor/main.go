@@ -65,6 +65,10 @@ func main() {
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
 	}
+	if cmd == "version" {
+		fmt.Println(version)
+		return
+	}
 	socket := env("RULEWARDEN_SOCKET", "/run/rulewarden/executor.sock")
 
 	if cmd == "status" {
@@ -77,7 +81,7 @@ func main() {
 		return
 	}
 	if cmd != "serve" && cmd != "rollback-pending" {
-		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, rollback-pending or status)\n", cmd)
+		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, rollback-pending, status or version)\n", cmd)
 		os.Exit(2)
 	}
 

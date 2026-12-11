@@ -18,3 +18,10 @@ updates:
     directories: ["/", "/docker"]
     schedule:
       interval: weekly
+  - package-ecosystem: npm
+    directory: /e2e
+    schedule:
+      interval: weekly
+    groups:
+      e2e:
+        patterns: ["*"]

@@ -339,3 +339,65 @@ func checkHookMove(m HookMove) error {
 	}
 	return nil
 }
+
+// AfterPhase2 returns observed, the iptables-save text read right after phase 1 of applying
+// cs, as it is once phase 2 has removed the chains cs deletes. Phase 1 only flushes a deleted
+// chain, so it is still declared in observed; phase 2 runs -X on it at confirm.
+//
+// A declaration is dropped only when phase 2 can succeed: the chain is a user chain with no
+// rules, and no rule of its table jumps to it. Otherwise the text is left as observed, so a
+// chain that phase 2 could not remove stays visible. Every other line is kept byte for byte.
+// observed is returned unchanged if it does not parse or cs deletes nothing.
+func AfterPhase2(observed string, cs ChangeSet) string {
+	gone := map[string]map[string]bool{} // table -> chains to drop
+	var rs *Ruleset
+	for _, ch := range cs.Changes {
+		if ch.Op != OpDelete {
+			continue
+		}
+		if rs == nil {
+			var err error
+			if rs, err = Parse(observed); err != nil {
+				return observed
+			}
+		}
+		c := rs.Lookup(ch.Table, ch.Chain)
+		if c == nil || c.Builtin || len(c.Rules) > 0 || referenced(rs.Table(ch.Table), ch.Chain) {
+			continue
+		}
+		if gone[ch.Table] == nil {
+			gone[ch.Table] = map[string]bool{}
+		}
+		gone[ch.Table][ch.Chain] = true
+	}
+	if len(gone) == 0 {
+		return observed
+	}
+	var b strings.Builder
+	table := ""
+	for _, line := range strings.SplitAfter(observed, "\n") {
+		l := strings.Trim(line, " \t\n")
+		switch {
+		case strings.HasPrefix(l, "*"):
+			table = l[1:]
+		case strings.HasPrefix(l, ":"):
+			if name, _ := cutWord(l[1:]); gone[table][name] {
+				continue
+			}
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+// referenced reports whether a rule of t jumps or goes to chain.
+func referenced(t *Table, chain string) bool {
+	for _, c := range t.Chains {
+		for _, r := range c.Rules {
+			if name, ok := jumpTarget(effective(r)); ok && name == chain {
+				return true
+			}
+		}
+	}
+	return false
+}

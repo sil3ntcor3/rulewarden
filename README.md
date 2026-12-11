@@ -7,8 +7,10 @@ firewall without SSH-ing in and typing `iptables` commands by hand. Every change
 a staged draft, a rule-level diff, validation, an atomic apply and an automatic rollback
 timer, so a bad rule can't permanently lock you out.
 
-> **Status: MVP, not released.** Working end to end, but not yet production-hardened and no
-> images are published. Try it only on a host you can reach from a console. See
+> **Status: MVP, no release tagged yet.** Working end to end, but not yet production-hardened.
+> Images are published to Docker Hub as `sil3ntcor3/rulewarden` and
+> `sil3ntcor3/rulewarden-executor`: `edge` follows `main`, and versioned tags appear once a
+> release is tagged (none has been). Try it only on a host you can reach from a console. See
 > [`docs/`](docs/) for the design and the [CHANGELOG](CHANGELOG.md) for progress.
 
 ## Features
@@ -51,22 +53,40 @@ Managing the host firewall from a container requires host networking and `CAP_NE
 Expose the UI only to trusted networks, enable 2FA, and read [SECURITY.md](SECURITY.md) and
 the threat model in [`docs/`](docs/) before deploying.
 
-## Quick start (from source)
+## Quick start
 
 You need Docker with Compose on an Ubuntu or Debian host.
+
+### From Docker Hub
+
+No build step. `edge` is the latest commit on `main` that passed CI. No release has been
+tagged yet, so there is no `latest` image. Once a release is tagged, set `RULEWARDEN_VERSION` in
+`.env` to its version (for example `1.0.0`) instead of `edge`.
+
+```bash
+git clone https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
+cp .env.example .env        # then set RULEWARDEN_SECRET_KEY (openssl rand -base64 32) and RULEWARDEN_LISTEN
+sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=edge/' .env
+docker compose up -d
+docker compose logs web | grep setup_token
+```
+
+### From source
 
 ```bash
 git clone https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
 docker build --target executor -t sil3ntcor3/rulewarden-executor:dev .
 docker build --target web -t sil3ntcor3/rulewarden:dev .
 cp .env.example .env        # then set RULEWARDEN_SECRET_KEY (openssl rand -base64 32) and RULEWARDEN_LISTEN
-RULEWARDEN_VERSION=dev docker compose up -d
+sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=dev/' .env
+docker compose up -d
 docker compose logs web | grep setup_token
 ```
 
-Open `https://<RULEWARDEN_LISTEN>/setup`, check the certificate fingerprint printed in the
-log, enter the setup token and create the first admin. Every apply rolls back automatically
-unless you confirm it. If you ever lose access, run
+Either way, every later `docker compose` command reads `RULEWARDEN_VERSION` from `.env`, so it
+uses the same images. Open `https://<RULEWARDEN_LISTEN>/setup`, check the certificate
+fingerprint printed in the log, enter the setup token and create the first admin. Every apply
+rolls back automatically unless you confirm it. If you ever lose access, run
 `docker compose run --rm executor rollback-pending` from a console (see the
 [operations runbook](docs/operations-runbook.md)).
 
@@ -103,6 +123,9 @@ The host needs only Docker; Go runs in a dev container.
 scripts/dev.sh make lint test   # gofmt, vet, golangci-lint, unit tests
 scripts/integration.sh          # kernel tests as root in a throwaway network namespace
 ```
+
+The browser end-to-end suite (`e2e/`) runs only in CI, on a GitHub-hosted runner, because it
+changes the host firewall. Do not run it on your own machine; see [`e2e/README.md`](e2e/README.md).
 
 ## Scope
 

@@ -1,72 +1,361 @@
 name: Release
 
-# Runs when a version tag (v1.2.3) is pushed. Needs the repository secrets DOCKERHUB_USERNAME
-# and DOCKERHUB_TOKEN (a Docker Hub access token with read/write scope).
+# Publishes both images to Docker Hub from a commit whose CI passed:
+#   - a vX.Y.Z tag on a main commit publishes X.Y.Z, X.Y, X and latest (VERSION=vX.Y.Z);
+#   - CI succeeding on a push to main publishes edge and sha-<7-char sha> (VERSION=edge-<sha>).
+# Every platform image is scanned with Trivy and smoke-run before anything is pushed.
+# The Docker Hub secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN live only in the environment
+# "dockerhub" (deployment rule: main and v* tags), and only the publish job uses it.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
 
+# Edge publishes share one group, so they run one at a time and the gate of the later run,
+# which re-reads main's tip, decides what edge ends up on: an older commit's publish can't
+# finish after a newer one's and move edge back. GitHub keeps at most one pending run per group
+# and cancels an older pending one, which is fine here because the newer run re-checks the tip.
+# A CI run that will be skipped (failed, cancelled, or not a push) gets a group of its own so it
+# can't cancel a pending edge publish. A tag run gets a group per tag.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'workflow_run'
+      && (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+          && 'release-edge' || format('release-skip-{0}', github.run_id))
+      || format('release-tag-{0}', github.ref_name) }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  publish:
+  gate:
+    # A CI run that failed, was cancelled, or ran for a pull request (a fork's branch can be
+    # named main) never gets past this line. The script re-checks it.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
-      contents: write # GitHub release
-      id-token: write # provenance attestations
-    strategy:
-      matrix:
-        include:
-          - target: web
-            image: sil3ntcor3/rulewarden
-          - target: executor
-            image: sil3ntcor3/rulewarden-executor
+      contents: read # compare API
+      actions: read # CI workflow runs
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
+      short: ${{ steps.gate.outputs.short }}
+      version: ${{ steps.gate.outputs.version }}
+      channel: ${{ steps.gate.outputs.channel }}
+      publish: ${{ steps.gate.outputs.publish }}
+    steps:
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          PUSH_SHA: ${{ github.sha }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          case "$EVENT_NAME" in
+            workflow_run)
+              [ "$RUN_CONCLUSION" = success ] || fail "CI did not succeed"
+              [ "$RUN_EVENT" = push ] || fail "CI did not run for a push"
+              [ "$RUN_BRANCH" = main ] || fail "CI did not run on main"
+              [ "$RUN_REPO" = "$GITHUB_REPOSITORY" ] || fail "CI ran for another repository"
+              sha=$RUN_SHA
+              channel=edge
+              ;;
+            push)
+              case "$REF" in refs/tags/*) ;; *) fail "not a tag push" ;; esac
+              # Strict semver (no leading zeros), as metadata-action parses it.
+              [[ "$REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "tag is not vX.Y.Z"
+              sha=$PUSH_SHA
+              channel=release
+              ;;
+            *)
+              fail "unexpected event"
+              ;;
+          esac
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "commit SHA is malformed"
+          # main's tip, read from the fully qualified branch ref (a tag named main can't shadow it).
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || fail "could not read main's tip"
+          publish=true
+          if [ "$channel" = edge ]; then
+            # edge must not move backwards: CI runs on main are not cancelled, so an older
+            # commit's run can finish after a newer one's. Publish only main's current tip.
+            if [ "$tip" != "$sha" ]; then
+              publish=false
+              echo "::notice::A newer main commit ($tip) exists; not publishing edge for $sha"
+            fi
+          fi
+          if [ "$channel" = release ]; then
+            # CI must have succeeded for this exact commit on a push (CI runs on pushes to main only).
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&status=success" --jq .total_count)
+            [ "$runs" -ge 1 ] || fail "CI has not succeeded for $sha on a push to main"
+            # The commit must be main's tip or one of its ancestors.
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$tip...$sha" --jq .status)
+            case "$status" in identical|behind) ;; *) fail "$sha is not on main ($status)" ;; esac
+          fi
+          short=${sha:0:7}
+          if [ "$channel" = release ]; then version=$REF_NAME; else version=edge-$short; fi
+          {
+            echo "sha=$sha"
+            echo "short=$short"
+            echo "version=$version"
+            echo "channel=$channel"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          echo "Publishing $channel $version from $sha: $publish"
+
+  publish:
+    # One job for both images, so nothing is pushed unless all four platform scans pass.
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: dockerhub
+    permissions:
+      contents: read
+    outputs:
+      web-digest: ${{ steps.push-web.outputs.digest }}
+      executor-digest: ${{ steps.push-executor.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+      # GitHub hands this job's secrets to the runner when the job starts, so every step and
+      # every image run here is inside the Docker Hub credential trust boundary. The images
+      # these steps pull (binfmt runs privileged; BuildKit; the SBOM scanner below; the
+      # Dockerfile frontend in the Dockerfile's syntax line) are pinned by digest. Dependabot
+      # can't bump these pins: update by hand (docker buildx imagetools inspect <image>:<tag>).
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      # 1. Build each target for each platform into a tarball. context: . builds the checked-out
+      #    gate commit (the action's default Git context would build github.sha instead).
+      - name: Build web (amd64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: web
+          platforms: linux/amd64
+          build-args: VERSION=${{ needs.gate.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          tags: rw-smoke:web-amd64
+          outputs: type=docker,dest=${{ runner.temp }}/web-amd64.tar
+          provenance: false
+          sbom: false
+      - name: Build web (arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: web
+          platforms: linux/arm64
+          build-args: VERSION=${{ needs.gate.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          tags: rw-smoke:web-arm64
+          outputs: type=docker,dest=${{ runner.temp }}/web-arm64.tar
+          provenance: false
+          sbom: false
+      - name: Build executor (amd64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: executor
+          platforms: linux/amd64
+          build-args: VERSION=${{ needs.gate.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          tags: rw-smoke:executor-amd64
+          outputs: type=docker,dest=${{ runner.temp }}/executor-amd64.tar
+          provenance: false
+          sbom: false
+      - name: Build executor (arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: executor
+          platforms: linux/arm64
+          build-args: VERSION=${{ needs.gate.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          tags: rw-smoke:executor-arm64
+          outputs: type=docker,dest=${{ runner.temp }}/executor-arm64.tar
+          provenance: false
+          sbom: false
+
+      # 2. Scan every platform image.
+      - name: Trivy (web amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/web-amd64.tar
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy (web arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/web-arm64.tar
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy (executor amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/executor-amd64.tar
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy (executor arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/executor-arm64.tar
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      # 3. Every image must start on its platform (arm64 under QEMU) and report the version.
+      - name: Smoke-run each image
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          for target in web executor; do
+            for arch in amd64 arm64; do
+              image="rw-smoke:$target-$arch"
+              docker load --input "$RUNNER_TEMP/$target-$arch.tar"
+              got_arch=$(docker image inspect --format '{{.Architecture}}' "$image")
+              [ "$got_arch" = "$arch" ] || { echo "::error::$image is $got_arch, want $arch"; exit 1; }
+              docker run --rm --pull never --network none --platform "linux/$arch" "$image" version > "$RUNNER_TEMP/version.out"
+              if ! printf '%s\n' "$VERSION" | cmp -s - "$RUNNER_TEMP/version.out"; then
+                echo "::error::$image printed an unexpected version"
+                cat "$RUNNER_TEMP/version.out"
+                exit 1
+              fi
+              echo "$image: $VERSION"
+            done
+          done
+
+      # 4. Only now log in and push. Known limitation: this is a second build invocation for
+      #    both platforms. It reuses this builder's cached layers from the scanned builds above
+      #    (same context, target and build args), but it is not a copy of the scanned tarballs.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - id: meta
+      - id: meta-web
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ matrix.image }}
+          images: sil3ntcor3/rulewarden
+          flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest
-      - id: build
+            type=semver,pattern={{version}},value=${{ needs.gate.outputs.version }},enable=${{ needs.gate.outputs.channel == 'release' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.gate.outputs.version }},enable=${{ needs.gate.outputs.channel == 'release' }}
+            type=semver,pattern={{major}},value=${{ needs.gate.outputs.version }},enable=${{ needs.gate.outputs.channel == 'release' }}
+            type=raw,value=latest,enable=${{ needs.gate.outputs.channel == 'release' }}
+            type=raw,value=edge,enable=${{ needs.gate.outputs.channel == 'edge' }}
+            type=raw,value=sha-${{ needs.gate.outputs.short }},enable=${{ needs.gate.outputs.channel == 'edge' }}
+      - id: meta-executor
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: sil3ntcor3/rulewarden-executor
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.gate.outputs.version }},enable=${{ needs.gate.outputs.channel == 'release' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.gate.outputs.version }},enable=${{ needs.gate.outputs.channel == 'release' }}
+            type=semver,pattern={{major}},value=${{ needs.gate.outputs.version }},enable=${{ needs.gate.outputs.channel == 'release' }}
+            type=raw,value=latest,enable=${{ needs.gate.outputs.channel == 'release' }}
+            type=raw,value=edge,enable=${{ needs.gate.outputs.channel == 'edge' }}
+            type=raw,value=sha-${{ needs.gate.outputs.short }},enable=${{ needs.gate.outputs.channel == 'edge' }}
+      - id: push-web
+        name: Push web
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          target: ${{ matrix.target }}
+          target: web
           platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.gate.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          tags: ${{ steps.meta-web.outputs.tags }}
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: VERSION=${{ github.ref_name }}
-          sbom: true
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
           provenance: mode=max
-      - name: Trivy (published image)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - id: push-executor
+        name: Push executor
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          image-ref: ${{ matrix.image }}@${{ steps.build.outputs.digest }}
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-      - name: SBOM (SPDX)
+          context: .
+          target: executor
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.gate.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          tags: ${{ steps.meta-executor.outputs.tags }}
+          push: true
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+          provenance: mode=max
+
+  release-assets:
+    # Tag path only: SPDX SBOM per published image, attached to the GitHub release.
+    needs: [gate, publish]
+    if: needs.gate.outputs.publish == 'true' && needs.gate.outputs.channel == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # GitHub release
+    steps:
+      - name: SBOM web (SPDX)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: ${{ matrix.image }}@${{ steps.build.outputs.digest }}
+          image: sil3ntcor3/rulewarden@${{ needs.publish.outputs.web-digest }}
           format: spdx-json
-          output-file: ${{ matrix.target }}.spdx.json
+          output-file: web.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: SBOM executor (SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: sil3ntcor3/rulewarden-executor@${{ needs.publish.outputs.executor-digest }}
+          format: spdx-json
+          output-file: executor.spdx.json
           upload-artifact: false
           upload-release-assets: false
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          files: ${{ matrix.target }}.spdx.json
+          files: |
+            web.spdx.json
+            executor.spdx.json
+          fail_on_unmatched_files: true
           generate_release_notes: true

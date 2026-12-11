@@ -58,7 +58,7 @@ type Version struct {
 	Kind          VersionKind
 	Status        VersionStatus
 	ChangeSet     rules.ChangeSet
-	SnapshotText  string // observed iptables-save output (no counters) after the apply
+	SnapshotText  string // observed iptables-save output (no counters) after the apply, without the chains it deletes
 	DiffText      string
 	OwnersTouched []string
 	Comment       string

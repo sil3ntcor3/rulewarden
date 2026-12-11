@@ -212,3 +212,79 @@ compare the newest id in the copy with the UI's chain status when that matters.
 ## 6. Backup and restore (Phase 3)
 
 ## 7. Health checks and logs (Phase 3)
+
+## 8. Cutting a release
+
+This is for the maintainer. The Release workflow (`.github/workflows/release.yml`) publishes
+`sil3ntcor3/rulewarden` and `sil3ntcor3/rulewarden-executor` to Docker Hub. The Docker Hub
+credentials exist only in the GitHub environment `dockerhub`.
+
+Two things start it:
+
+- **`main`.** When CI succeeds on a push to `main`, the workflow publishes `edge` and
+  `sha-<7 characters>` (the binaries report `edge-<7 characters>`). It does this only if that
+  commit is still the tip of `main`. For a commit that has been superseded it skips with a
+  notice, so an old commit never gets `edge`. While the tip of `main` is red, `edge` stays
+  where it was.
+- **A `vX.Y.Z` tag.** It publishes `X.Y.Z`, `X.Y`, `X` and `latest`; the binaries report
+  `vX.Y.Z`. The tag must be strict semver without leading zeros (`v1.2.3`, not `v01.2.3`).
+
+### 8.1 Steps
+
+1. Make sure CI is green on the commit you want to release, and that the commit is on `main`.
+2. Tag the commit and push the tag:
+
+   ```bash
+   git tag -s vX.Y.Z <sha>
+   git push origin vX.Y.Z
+   ```
+
+3. The gate job then checks that a CI run on a push succeeded for that exact commit, and that
+   the commit is the tip of `main` or one of its ancestors. If either check fails, nothing is
+   built or pushed. If you pushed the tag before CI on that commit finished, the gate fails:
+   wait until CI is green, then re-run the Release workflow run for the tag from the Actions
+   page.
+4. The `publish` job builds both images for linux/amd64 and linux/arm64, scans all four with
+   Trivy (CRITICAL and HIGH, unfixed ones ignored) and starts each once with `version`, which
+   must print exactly the version. Only after that does it log in and push. The push is a
+   second build that reuses the builder's cache. It is not a copy of the scanned tarballs.
+   Pushes carry max-mode provenance and a BuildKit SBOM. Both images are pushed, web first.
+5. For a release, SPDX SBOMs are attached to the GitHub release. They describe the amd64
+   image.
+6. Check the result:
+
+   ```bash
+   docker manifest inspect sil3ntcor3/rulewarden:X.Y.Z            # lists linux/amd64 and linux/arm64
+   docker manifest inspect sil3ntcor3/rulewarden-executor:X.Y.Z
+   docker run --rm sil3ntcor3/rulewarden:X.Y.Z version            # prints vX.Y.Z
+   ```
+
+### 8.2 Things not to do
+
+- **Publish failed after one image was pushed.** The images are pushed web first, then
+  executor, so a failure in between leaves only the web image published. Re-run the workflow
+  run; it republishes both.
+- **Never tag an older commit with a newer version than an existing release**, and never re-run
+  an old tag's release. Either one moves `latest`, `X` and `X.Y` backwards.
+- **Helper images are bumped by hand.** The helper images pinned by digest in `release.yml`
+  (the QEMU binfmt image, BuildKit and the BuildKit SBOM scanner) and the Dockerfile's
+  `# syntax=` frontend are not covered by Dependabot. Look up a new digest with
+  `docker buildx imagetools inspect <image>:<tag>`, and review the change like any other. These
+  images run in the job that holds the Docker Hub credentials.
+
+## 9. A required check is stuck
+
+- **A check failed or hung.** Re-run the failed job from the Actions page. If it fails again,
+  read its log: a real failure needs a fix, not a bypass.
+- **A check shows as skipped.** A job skipped on a push counts as passed. For example
+  `dependency-review` runs only on pull requests.
+- **Never** remove a required check from the branch protection settings, or bypass it, to get
+  a change merged.
+- **E2E failures.** The `e2e` job uploads an artifact named `e2e-failure` (Playwright traces
+  and the compose logs; the test credentials file is not included). The traces and
+  `compose.log` still contain the throwaway stack's admin password, TOTP secret and setup
+  token. That stack is discarded with the runner, so they open nothing, but treat the artifact
+  as sensitive and don't paste it into issues. Download it and open a trace with
+  `npx playwright show-trace <trace.zip>`. The job also fails when the runner's
+  ruleset differs from its baseline after the tests, and the log then shows the diff. See
+  [`e2e/README.md`](../e2e/README.md).

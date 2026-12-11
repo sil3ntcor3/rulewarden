@@ -81,6 +81,10 @@ type fakeExec struct {
 	native     []owners.NativeTable
 	nativeText map[string]string
 	extra      []owners.Prefix
+	// phase 2: chains the pending apply deletes, removed (-X) on confirm unless phase2Err
+	// is set, which leaves them empty, as a failed phase 2 does in the executor.
+	deletes   []rules.ChainChange
+	phase2Err bool
 }
 
 type repairCall struct {
@@ -130,6 +134,14 @@ func (f *fakeExec) Apply(_ context.Context, id, actor string, cs rules.ChangeSet
 	if len(issues) > 0 {
 		return nil, &rules.IssuesError{Issues: issues}
 	}
+	// Phase 1 only flushes a deleted chain; -X runs in phase 2 when the apply is confirmed.
+	f.deletes = nil
+	for _, ch := range cs.Changes {
+		if ch.Op == rules.OpDelete {
+			keepFlushed(rs, next, ch.Table, ch.Chain)
+			f.deletes = append(f.deletes, ch)
+		}
+	}
 	f.before, f.text = f.text, rules.Render(next)
 	now := time.Now()
 	f.pending = &executor.PendingInfo{ApplyID: id, Actor: actor, Started: now, Deadline: now.Add(time.Duration(secs) * time.Second)}
@@ -145,10 +157,45 @@ func (f *fakeExec) finish(id, actor, result string) (*executor.Outcome, error) {
 	if result == "rolled_back" {
 		f.text = f.before
 	}
+	if result == "confirmed" && len(f.deletes) > 0 && !f.phase2Err {
+		rs, err := rules.Parse(f.text)
+		if err != nil {
+			return nil, err
+		}
+		for _, ch := range f.deletes {
+			t := rs.Table(ch.Table)
+			for i, c := range t.Chains {
+				if c.Name == ch.Chain {
+					t.Chains = append(t.Chains[:i], t.Chains[i+1:]...)
+					break
+				}
+			}
+		}
+		f.text = rules.Render(rs)
+	}
+	f.deletes = nil
 	o := executor.Outcome{ApplyID: id, Actor: actor, Result: result, At: time.Now()}
 	f.pending = nil
 	f.recent = append([]executor.Outcome{o}, f.recent...)
 	return &o, nil
+}
+
+// keepFlushed puts chain back into next, empty and at its position in base, the way the
+// executor's phase 1 leaves a chain the change set deletes.
+func keepFlushed(base, next *rules.Ruleset, table, chain string) {
+	bt, nt := base.Table(table), next.Table(table)
+	if bt == nil || nt == nil {
+		return
+	}
+	pos := len(nt.Chains)
+	for i, c := range bt.Chains {
+		if c.Name == chain {
+			pos = min(i, pos)
+			break
+		}
+	}
+	flushed := &rules.Chain{Name: chain, Rules: []*rules.Rule{}}
+	nt.Chains = append(nt.Chains[:pos], append([]*rules.Chain{flushed}, nt.Chains[pos:]...)...)
 }
 
 func (f *fakeExec) Confirm(_ context.Context, id, actor string) (*executor.Outcome, error) {

@@ -820,9 +820,11 @@ func checkLogPrefix(s string) error {
 	if len(s) > maxLogPrefix {
 		return fmt.Errorf("log prefix is %d characters; at most %d", len(s), maxLogPrefix)
 	}
+	// Quotes and backslashes are what saveString (like iptables-save) has to escape; a
+	// validated prefix therefore always renders without an escape.
 	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] > 0x7e || s[i] == '"' {
-			return errors.New("log prefix may only contain printable ASCII characters and no double quotes")
+		if s[i] < 0x20 || s[i] > 0x7e || strings.IndexByte(`"'\`, s[i]) >= 0 {
+			return errors.New("log prefix may only contain printable ASCII characters and no quotes or backslashes")
 		}
 	}
 	return nil

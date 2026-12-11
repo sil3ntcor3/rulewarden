@@ -44,12 +44,20 @@ and an HA or clustered deployment.
 | Layer | Tooling | What | Gate |
 |---|---|---|---|
 | Unit | `go test -race`, table-driven | Parser (fixtures from real `iptables-save` output: plain host, Docker 29, ufw, fail2ban, Kubernetes, legacy and nft variants, all sanitised to RFC 5737 addresses); renderer canonical form; validator (every option, both positive and negative); reference and loop checks; diff (insert, delete, move, modify, policy change); ownership classifier; lockout evaluator; Argon2id, TOTP and recovery codes; session lifecycle; rate limiter | **At least 80% line coverage** for `internal/rules`, `internal/diff`, `internal/lockout` and `internal/executor/apply`, enforced in CI |
-| Fuzz | Go native fuzzing | `Parse` never panics; `Parse(Render(m)) == m` round trip; a rendered rule never contains a newline or an unescaped quote; validator never panics | 60 s per target on each PR, 10 min nightly |
+| Fuzz | Go native fuzzing | `Parse` never panics; `Parse(Render(m)) == m` round trip; a rendered rule never contains a newline or an unescaped quote; validator never panics | `fuzz` job: 4 targets × 60 s on each PR, required on main (maintainer step). The nightly run (`fuzz-nightly.yml`, 10 min per target) is not a gate; it uploads failing inputs |
 | Integration (kernel) | `go test -tags integration`, run as root inside `unshare --net` (GitHub-hosted Ubuntu runners allow this) | The real executor against real `iptables-nft` and `iptables-legacy` in a throwaway network namespace, seeded with a **Docker-like fixture ruleset**. Scenarios are in §2.2. | Required on every PR |
 | HTTP and security | `httptest` | Every route × role (generated matrix); CSRF rejection on cross-site requests; cookie flags; security headers on 200/4xx/5xx; setup-token flow; login rate limit and lockout; step-up auth | Required |
-| End to end (UI) | Playwright, as a CI-only dev dependency in its own job | Login with TOTP, edit, diff, apply, confirm; apply then timeout rollback; lockout warning shown; revert; keyboard-only reorder; axe accessibility scan (WCAG 2.1 AA) on the key screens in both themes | Phase 3, required on main |
-| Image | Trivy, Syft | No CRITICAL vulnerabilities; SBOM produced; no secrets in layers; `docker inspect` assertions on the compose stack | Required |
-| Static | `gofmt`, `go vet`, `staticcheck`, `golangci-lint`, `govulncheck`, CodeQL (Go and JS) | — | Required |
+| End to end (UI) | Playwright, as a CI-only dev dependency in the `e2e` job, on a GitHub-hosted runner only (see `e2e/README.md`) | Setup token, first admin and TOTP; edit, diff, apply, confirm; apply then timeout rollback; lockout warning shown; revert; keyboard-only reorder; axe accessibility scan on the key screens in both themes. The job also asserts the container hardening with `docker inspect` and that the runner's ruleset equals its baseline afterwards | `e2e` job, required on main (maintainer step) |
+| Image | Trivy, BuildKit SBOM, Anchore SBOM action | `images` job: Trivy fails on CRITICAL or HIGH (fixed ones) in both images, and scans the repository for secrets and misconfiguration. The release workflow repeats the image scan for all four platform images before pushing. SBOMs: BuildKit attaches one to each pushed image, and SPDX files go to the GitHub release (they describe the amd64 image). `docker inspect` hardening assertions run in the `e2e` job | `images` and `e2e` jobs, required on main (maintainer step) |
+| Static | `gofmt`, `go vet`, `golangci-lint`, `govulncheck` (the `lint` job), CodeQL (Go and JS) | — | `lint` and CodeQL, required on main (maintainer step) |
+| Dependencies | `dependency-review` job (PRs only) | Fails a PR that adds a dependency with a HIGH or worse advisory | Required on PRs. It is skipped on pushes, which counts as passed |
+
+Enforced today, by job in `.github/workflows/ci.yml` unless noted: `lint` (gofmt, `go mod tidy`,
+vet, golangci-lint, govulncheck), `test` (unit tests with `-race` and the 80% coverage gate),
+`fuzz`, `integration` (network namespace, plus the 80% gate on the executor apply path),
+`images` (Trivy), `e2e`, `dependency-review` (PRs, HIGH and above) and CodeQL
+(`codeql.yml`). Nightly fuzzing is `fuzz-nightly.yml`. After the merge, the maintainer makes
+these checks required on `main` in the branch protection settings.
 
 ### 2.2 Kernel integration scenarios (executor)
 
@@ -120,9 +128,9 @@ Following the host safety rules, on the shared dev host:
 
 | Criterion | Evidence |
 |---|---|
-| README-only fresh install gives a working TLS UI with a securely bootstrapped admin | A CI job on a clean runner follows the README commands; the Phase 3 manual check is on a fresh VM |
+| README-only fresh install gives a working TLS UI with a securely bootstrapped admin | The `e2e` job builds the images, configures `.env`, starts the stack with the README's compose commands and runs spec 01 (setup token, first admin, TOTP) on a clean runner; the Phase 3 manual check is on a fresh VM |
 | No apply leaves the host without a rollback | §2.2 scenarios 3–6; dev host scenario 4 |
 | Docker keeps working after any apply | §2.2 scenarios 1 and 9; dev host container probes |
-| CI green, Trivy gate, multi-arch release | GitHub Actions status; release workflow run; `docker manifest inspect` |
+| CI green, Trivy gate, multi-arch release | CI green on the commit (`lint`, `test`, `fuzz`, `integration`, `images`, `e2e`, plus `dependency-review` on PRs and CodeQL). The Release workflow's gate job refuses a commit without a green CI push run; its `publish` job scans and starts all four platform images (web and executor, amd64 and arm64) before logging in to push. Check the result with `docker manifest inspect` (runbook §8) |
 | Every applied change is in history and audit with user, time and diff | HTTP tests plus E2E assertions |
 | At least 80% coverage of parsing, validation, diff and apply/rollback | CI coverage gate per package |
