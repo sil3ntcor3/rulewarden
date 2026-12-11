@@ -6,12 +6,14 @@
 //
 //	rulewarden-executor [serve]          run the socket server (default)
 //	rulewarden-executor rollback-pending roll back an unconfirmed apply and exit (break-glass)
+//	rulewarden-executor restore [--replace]  restore the executor state from an archive on stdin (offline)
 //	rulewarden-executor status           print status from a running executor
 package main
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -69,6 +71,9 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	if cmd == "restore" {
+		os.Exit(restoreCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	socket := env("RULEWARDEN_SOCKET", "/run/rulewarden/executor.sock")
 
 	if cmd == "status" {
@@ -81,7 +86,7 @@ func main() {
 		return
 	}
 	if cmd != "serve" && cmd != "rollback-pending" {
-		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, rollback-pending, status or version)\n", cmd)
+		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, rollback-pending, restore, status or version)\n", cmd)
 		os.Exit(2)
 	}
 
@@ -96,6 +101,17 @@ func run(cmd, socket string, log *slog.Logger) error {
 	stateDir := env("RULEWARDEN_STATE_DIR", "/var/lib/rulewarden-executor")
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return err
+	}
+	if cmd == "serve" {
+		// Held until run returns, so an offline restore cannot overlap a running executor.
+		release, err := executor.LockStateDir(stateDir)
+		if errors.Is(err, executor.ErrStateDirLocked) {
+			return fmt.Errorf("state directory %s: another executor or a restore is using the state directory", stateDir)
+		}
+		if err != nil {
+			return fmt.Errorf("state directory %s: %w", stateDir, err)
+		}
+		defer release()
 	}
 	foreign := strings.ToLower(env("RULEWARDEN_FOREIGN_EDITS", "allow"))
 	if foreign != "allow" && foreign != "deny" {

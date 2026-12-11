@@ -1,7 +1,8 @@
 # Operations runbook
 
-> **Status:** outline written during design. The lockout recovery procedure below is part of
-> the design and is tested in Phase 2. The other sections are completed in Phase 3.
+> **Status:** §1–§9 are written. The lockout recovery procedure (§1) is tested in Phase 2; the
+> install, upgrade, backup and restore sections (§4–§7) are exercised by CI's `upgrade-restore`
+> job.
 
 ## 1. Recovering from a firewall lockout without the UI
 
@@ -205,13 +206,459 @@ Verifying proves that no event in the copy was altered and that none is missing 
 first and last event it holds. It cannot see events before the first or after the last one:
 compare the newest id in the copy with the UI's chain status when that matters.
 
-## 4. Install (Phase 3)
+## 4. Install
 
-## 5. Upgrade (Phase 3)
+You need an Ubuntu or Debian host with Docker and Compose, and console access in case of a
+lockout (§1). The commands are the README's Quick start. This section adds what the README
+leaves out.
 
-## 6. Backup and restore (Phase 3)
+### 4.1 Get the images and start the stack
 
-## 7. Health checks and logs (Phase 3)
+From Docker Hub, with no build step:
+
+```bash
+git clone https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
+```
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env`: set `RULEWARDEN_SECRET_KEY` (generate it with `openssl rand -base64 32`) and
+`RULEWARDEN_LISTEN` (a management address such as `192.0.2.10:9473`; the default
+`0.0.0.0:9473` listens on every network). Then pick the image tag:
+
+```bash
+sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=edge/' .env
+```
+
+`edge` follows `main`. Once a release is tagged, use its version (for example `1.0.0`). From
+source, build the two images as in the README, set `RULEWARDEN_VERSION=dev`, and carry on below.
+Every later `docker compose` command reads `RULEWARDEN_VERSION` from `.env`, so keep it set.
+
+```bash
+docker compose up -d
+```
+
+Keep a copy of `.env` somewhere safe and separate from the host. A restore needs its
+`RULEWARDEN_SECRET_KEY` (§6).
+
+### 4.2 First login
+
+The first start prints a setup token and the certificate fingerprint:
+
+```bash
+docker compose logs web | grep setup_token
+```
+
+```bash
+docker compose logs web | grep sha256
+```
+
+Open `https://<RULEWARDEN_LISTEN>/setup`. Your browser warns about the self-signed certificate.
+Compare the `sha256` value in the log with the fingerprint the browser shows before you accept
+it. Enter the setup token and create the first admin. The token is single-use and expires. It is logged at each start
+while no admin exists.
+
+### 4.3 TLS
+
+With both `RULEWARDEN_TLS_CERT` and `RULEWARDEN_TLS_KEY` empty, the web service makes a
+self-signed certificate on first run and keeps it in its data volume. To use your own, set both
+in `.env` to paths **inside the web container** and mount the files read-only. Put the mount in
+a `docker-compose.override.yml` next to `docker-compose.yml`, which Compose reads on its own:
+
+```yaml
+services:
+  web:
+    volumes:
+      - /etc/rulewarden/tls/ui.crt:/tls/ui.crt:ro
+      - /etc/rulewarden/tls/ui.key:/tls/ui.key:ro
+```
+
+Then set `RULEWARDEN_TLS_CERT=/tls/ui.crt` and `RULEWARDEN_TLS_KEY=/tls/ui.key`. The web
+container runs as user 65532, so the key must be readable by it. Setting only one of the two is
+an error.
+
+### 4.4 Host settings in `.env`
+
+- `RULEWARDEN_FOREIGN_EDITS`: `allow` (default) lets an admin unlock a tool owner such as
+  Docker in the UI. `deny` makes the executor refuse every edit to tool-owned chains, whatever
+  the UI says.
+- `RULEWARDEN_PERSIST`: `netfilter-persistent` (default) writes the boot file
+  `/etc/iptables/rules.v4` after each confirm, once the `iptables-persistent` package is
+  installed. Install it as the README's "Persistence across reboots" shows, preseeded so it
+  does not save the current ruleset. `none` never writes the boot file.
+- `RULEWARDEN_BACKEND`: `auto` (default), `nft` or `legacy`. On a host that uses the
+  iptables-legacy backend, add the overlay to every `docker compose` command, and create the
+  lock file it mounts first:
+
+  ```bash
+  sudo touch /run/xtables.lock
+  ```
+
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.legacy.yml up -d
+  ```
+
+- If ufw or firewalld is active, rulewarden shows a red banner and refuses applies until an
+  admin acknowledges it. See §1.6. On Ubuntu, installing `iptables-persistent` removes ufw.
+
+### 4.5 Check the install
+
+Run the checks in §7. At least confirm that both containers are `healthy` and that
+`/healthz` answers `ok`.
+
+## 5. Upgrade
+
+Upgrades go through five steps. Schema migrations run by themselves when the new web service
+starts. There is no downgrade path: a database from a newer rulewarden is refused by an older
+one.
+
+1. **Check that no apply is pending.** Look at the dashboard, or run:
+
+   ```bash
+   docker compose exec executor rulewarden-executor status
+   ```
+
+   If it reports a pending apply, confirm it or roll it back in the UI first. Stopping the
+   executor (step 4 recreates it) sends it SIGTERM, and SIGTERM rolls an unconfirmed apply
+   back (ADR-0003). An upgrade should not decide that for you. A backup also refuses to run
+   while an apply is pending (§6.4).
+
+2. **Take a backup**, as in §6.1, and check that the file is not empty. This is also your way
+   back. If the web service answers `unknown command "backup"`, this install is too old to
+   have the command. It cannot take this backup, and so cannot be rolled back this way. For
+   that first upgrade, stop the stack (`docker compose down`) and copy the
+   `rulewarden_web-data` and `rulewarden_executor-state` volumes with your usual volume backup
+   method.
+
+3. **Change `RULEWARDEN_VERSION` in `.env`, refresh the compose files and pull.** The compose
+   file can change between releases. When you run from Docker Hub images, take
+   `docker-compose.yml` and `docker-compose.legacy.yml` from the release you are installing.
+   The repository you cloned in §4.1 has them:
+
+   ```bash
+   git fetch --tags
+   ```
+
+   ```bash
+   git checkout vX.Y.Z -- docker-compose.yml docker-compose.legacy.yml
+   ```
+
+   For `edge`, run `git pull` instead. Check `git diff` for changes you need to repeat in your
+   `docker-compose.override.yml`. Then:
+
+   ```bash
+   sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=X.Y.Z/' .env
+   ```
+
+   ```bash
+   docker compose pull
+   ```
+
+   From source, rebuild both images as in the README instead of pulling.
+
+4. **Start the new version.**
+
+   ```bash
+   docker compose up -d
+   ```
+
+   Upgrade both images together. A new web service against an older executor cannot back up:
+   it refuses with "the executor does not support backups (it is older than this web
+   service)".
+
+5. **Check health** with §7. Then sign in, open the Drift page and confirm that nothing
+   unexpected shows.
+
+### 5.1 Rolling back an upgrade
+
+There is no downgrade. To go back, restore the backup from step 2 with the old version set:
+
+1. Stop the stack (`docker compose down`, which keeps the volumes).
+2. Set `RULEWARDEN_VERSION` in `.env` to the old version, and restore the old compose files
+   the same way as in step 3.
+3. Run the restore of §6.6 with `--replace` for both services, then `docker compose up -d`.
+
+The backup holds the database and the confirmed ruleset as they were before the upgrade.
+Anything done in the UI after the backup is lost. If the old version refuses the archive as
+"made by a newer rulewarden", you took the backup with the wrong version: use the one from
+step 2.
+
+If step 2 had to be a volume copy (the install had no `backup` command), roll back by stopping
+the stack, putting the copied `rulewarden_web-data` and `rulewarden_executor-state` volumes
+back, setting the old `RULEWARDEN_VERSION` and compose files as above, and running
+`docker compose up -d`. There is no restore command in that case.
+
+## 6. Backup and restore
+
+### 6.1 Take a backup
+
+```bash
+docker compose exec -T web rulewarden backup > rulewarden-20261211.tar
+```
+
+The command streams one tar archive to stdout, so redirect it to a file. It refuses to write
+to a terminal. It prints `backup written: <n> members, schema <n>` on stderr when it is done.
+Run it with the stack up. It needs both services, and it changes nothing in either.
+
+Use `-T`: without it, `docker compose exec` allocates a terminal and the command refuses.
+
+If the command fails halfway (disk full, a broken pipe), the redirect has already created the
+file and it holds a partial archive. The exit status is 1. Delete the file. A restore refuses
+a partial archive anyway.
+
+### 6.2 What is in the archive, and what is not
+
+In the archive (`manifest.json` comes first, and holds the format version, the rulewarden
+version, the database schema version and a sha256 and size for each member):
+
+- `web/rulewarden.db`: users, Argon2id password hashes, sealed TOTP secrets, recovery-code
+  hashes, drafts, every ruleset version, the apply history, the audit log and settings. The
+  `sessions` table is **empty** in the copy, so a restore never brings back a sign-in. Drafts
+  are kept.
+- `executor/last-confirmed.rules`: the last confirmed ruleset (ADR-0004). It is absent when
+  nothing has been confirmed yet.
+- `executor/outcomes.json`: the apply outcomes that web reconciles.
+
+Not in the archive:
+
+- **`.env`.** It holds `RULEWARDEN_SECRET_KEY`, which unseals the TOTP secrets. Without the
+  same key, restored users cannot use their 2FA and must re-enrol it. **You need both the
+  archive and `.env`.**
+- **The self-signed TLS certificate.** It lives in the data volume but is not backed up. A
+  restored host makes a new one on first start, so the fingerprint changes. Compare it with
+  the log again (§4.2). A certificate you supplied yourself (§4.3) is yours to keep.
+- **Live sessions.** Everyone signs in again after a restore.
+- **The kernel's rules and the boot file.** The archive holds the confirmed ruleset, not the
+  host's live state.
+
+### 6.3 Handle the archive as sensitive
+
+The archive is not encrypted. It holds password hashes, sealed TOTP secrets, recovery-code
+hashes, the audit log and every ruleset version. The secrets are hashed, or sealed with a key
+that is not in the archive, but treat it like a credential:
+
+- Keep it mode `0600` (`umask 077` before you create it).
+- Store it **apart from `.env`**. Together they open everything; either alone does not.
+- Never print it to a terminal or paste it into a ticket.
+
+### 6.4 When a backup is refused
+
+All refusals exit with status 1 and write nothing to stdout, so the file you redirected to is
+empty. Delete it.
+
+- **"an apply or hook repair is in progress"**: an apply is pending (in web's store or the
+  executor's journal), or a hook repair is in flight. Confirm or roll back, wait for the repair,
+  then run the backup again. No archive ever holds a pending state.
+- **"state changed during backup, run it again"**: a confirm, an adopt or a new outcome landed
+  while the backup ran. Run it again.
+- **"refusing to write the backup to a terminal"**: you forgot the redirect or `-T`.
+- **"the executor does not support backups (it is older than this web service)"**: upgrade the
+  executor image to the same version as web (§5).
+
+### 6.5 A scheduled backup
+
+rulewarden has no scheduler. Use cron on the host, not in a container. This line writes a dated
+file at 03:00 with mode `0600` and removes it if the backup fails. In a crontab, `%` has to be
+escaped:
+
+```cron
+0 3 * * * umask 077; ts=$(date +\%F); cd /opt/rulewarden && docker compose exec -T web rulewarden backup > "/var/backups/rulewarden/rulewarden-$ts.tar" || rm -f "/var/backups/rulewarden/rulewarden-$ts.tar"
+```
+
+The user whose crontab holds the line must be able to run `docker`. Create
+`/var/backups/rulewarden` first, mode `0700`, and replace `/opt/rulewarden` with your checkout.
+Prune old files yourself, and copy them off the host to somewhere that is not next to
+`.env`. Cron sends mail on failure only if the host has a mailer; check the newest file's size
+now and then.
+
+### 6.6 Restore
+
+A restore is offline and has two commands, one per volume, that read the same archive. The
+archive must come from the same or an older rulewarden. A newer archive is refused ("made by a
+newer rulewarden"); install that version or a newer one first.
+
+1. Stop the stack. Keep the volumes:
+
+   ```bash
+   docker compose down
+   ```
+
+   On a new host there is nothing to stop. Do the install steps of §4.1 up to, but not
+   including, `docker compose up -d`, and copy the old `.env` in (the same
+   `RULEWARDEN_SECRET_KEY`).
+
+2. Restore the web database:
+
+   ```bash
+   docker compose run --rm --no-deps -T web restore < rulewarden-20261211.tar
+   ```
+
+3. Restore the executor state:
+
+   ```bash
+   docker compose run --rm --no-deps -T executor restore < rulewarden-20261211.tar
+   ```
+
+4. Start the stack and run the checks in §7:
+
+   ```bash
+   docker compose up -d
+   ```
+
+`--no-deps` is required. Without it, Compose starts the executor because `web` depends on it,
+and the executor could run its start-up restore (§6.7) in the middle of your restore. Pass `-T`
+too, so stdin is the archive. Both commands take the subcommand only (`restore`), because the
+images' entrypoint is the binary.
+
+Each restore refuses when its volume already holds data. On a host that has been running, add
+`--replace` to both commands. A restore on top of data **replaces** it. The web restore
+replaces the old database in one rename just before it finishes, so keep the archive (and, if you
+want a way back, a copy of the old volume) until the stack is up again.
+
+The restores check the manifest's hashes first. A truncated, edited or damaged archive is
+refused as "corrupt", and the target directory is left as it was. Each command exits 0 when it
+is done, 1 when it refuses or fails, and 2 for a usage error.
+
+Other refusals:
+
+- **"the executor is running: stop the stack first"**: the executor's restore cannot take the
+  state-directory lock, or web's restore got an answer on the socket. Run `docker compose down`
+  and use `--no-deps`. The web restore can tell that the executor is up, but not that the web
+  container is, so make sure the whole stack is stopped.
+- **"an unconfirmed apply or hook repair is journalled in the state directory"**: the executor
+  restore refuses while `pending.json` or `repair.json` exists, **even with `--replace`**.
+  Deleting the journal would leave an unconfirmed apply live with nothing to roll it back.
+  Roll it back first, then run the restore again:
+
+  ```bash
+  docker compose run --rm executor rollback-pending
+  ```
+
+  This is the same command as in §1.2.
+
+A restore that was killed midway can leave `.restore-*` temporary files in the volume. They do
+no harm. Run the restore again with `--replace`.
+
+Neither restore touches the kernel or the boot file, and neither writes a journal.
+
+### 6.7 What happens next
+
+- **A rebuilt host** (no `RW-*` chains in the kernel): at its next `serve`, the executor runs the
+  start-up restore (ADR-0004), with no rollback timer. It applies the confirmed ruleset from the
+  archive, then runs the drift and hook checks against it. Restoring onto a host therefore
+  brings the confirmed ruleset back into the kernel when rulewarden's chains are missing. It
+  happens when the executor starts, before the UI is up, so inspect the ruleset **before**
+  step 4 of §6.6 (`docker compose up -d`):
+
+  ```bash
+  tar -xOf rulewarden-20261211.tar executor/last-confirmed.rules
+  ```
+
+  Check that it still allows SSH and the source address you administer from. If it does not,
+  do not restore the executor state: run only the web restore. The web database keeps the
+  history, and the executor starts with no confirmed ruleset and applies nothing. Keep console
+  access either way.
+- **The same host** (the `RW-*` chains are still live): the executor does not apply anything.
+  If the live rules differ from the restored confirmed state, the Drift page shows the
+  difference. Adopt it or discard it as usual (§1.1 explains the cautions about adopting).
+- **The boot file** is not touched by the restore. It is rewritten at the next confirm or
+  adopt, from the restored confirmed state. The file's confirmed-at time then shows the time of
+  the restore, because restoring sets the modification time of `last-confirmed.rules`. That is
+  cosmetic.
+- **Audit and history** come back with the database. The restore does not add spurious apply or
+  audit events: outcomes already seen are not audited twice.
+
+## 7. Health checks and logs
+
+### 7.1 Container health
+
+```bash
+docker compose ps
+```
+
+Both services should say `healthy`. The web container's check is `rulewarden healthcheck`,
+which asks its own HTTPS listener. The executor's is `rulewarden-executor status`, which asks
+the socket. A container is `starting` for up to 20 s (web) or 10 s (executor), and `unhealthy`
+after three failed checks, 30 s apart. `web` waits for a healthy executor before it starts.
+
+### 7.2 `/healthz`
+
+```bash
+curl -k https://192.0.2.10:9473/healthz
+```
+
+Use your `RULEWARDEN_LISTEN` address. `-k` is needed with the self-signed certificate. It needs
+no sign-in.
+
+- `ok`: the database is readable and the executor answers.
+- `ok (executor unreachable)`: web is up but cannot reach the executor. No apply can run.
+  Check the executor's log.
+- `database unavailable` (HTTP 503): web cannot read its database.
+
+### 7.3 The executor's status
+
+```bash
+docker compose exec executor rulewarden-executor status
+```
+
+It prints one line of JSON: the backend, the iptables version, the persistence mode and boot
+file state, the pending apply (if any) and the executor version. It exits 1 if the executor does
+not answer.
+
+### 7.4 Logs
+
+```bash
+docker compose logs --no-log-prefix web
+```
+
+```bash
+docker compose logs --no-log-prefix executor
+```
+
+Both services write one JSON object per line to stdout. These fields appear:
+
+- `time`, `level` (`INFO`, `WARN` or `ERROR`) and `msg` on every line.
+- `component`: `web` or `executor`, on every line.
+- `apply_id`: on the executor's apply lines. Follow one apply from `applied; awaiting
+  confirmation` to `apply confirmed` or `apply rolled back`.
+- `actor`: who asked, on `executor request` and the apply lines. `op`: the operation.
+- `err`: the cause, on errors and many warnings. `reason`: why an apply was rolled back, or why
+  the executor is read-only.
+- `request_id`, `method`, `path`, `status`, `ms`, `ip`: on web's `http` lines, one per
+  request. `/healthz` and `/static/` are not logged. A 500 page shows the same `request_id`.
+
+Worth watching:
+
+- `level` `ERROR`, from either component.
+- `starting in READ-ONLY mode` (executor): the host has tables rulewarden cannot represent,
+  and applies are off. The `reason` says which.
+- `apply rolled back`, `post-apply verification failed; rolling back`, and `CRITICAL: plain
+  rollback failed` (executor): an apply did not stick. See §1.
+- `confirmed, but not persisted` (an error) and `boot file:` (warnings) from the executor: the
+  confirm worked but the boot file did not.
+- `hook repair failed` and `hook repair not done`: see §1.5.
+- `rulewarden's chains were missing; restored the last confirmed state`: the start-up restore
+  ran (§6.7).
+- `pending apply found at start-up; rolling back`: the executor was stopped during an apply.
+- `listening on all interfaces` (web): `RULEWARDEN_LISTEN` is `0.0.0.0`.
+- `drift scan`, `drift: ...` and `syslog: ...` warnings (web).
+
+The setup token is logged as `setup_token` at first run only. Log lines can carry client
+addresses, so treat them as private.
+
+### 7.5 Warnings in the UI
+
+- **Drift** in the nav bar and a dashboard banner: the live ruleset differs from the last
+  confirmed state. See §1.1 and §1.5.
+- **Persistence** line on the dashboard: shows the boot file, or says that confirmed rules are
+  lost at reboot (no `iptables-persistent`, or `RULEWARDEN_PERSIST=none`). A modified boot file
+  is flagged, and an admin can rewrite it from Settings → Persistence.
+- **Read-only mode** banner: the executor refuses applies. The banner gives the reason.
+- **ufw or firewalld** banner: see §1.6.
+
+The audit log has its own page and NDJSON export. To keep a copy off the host, see §3.
 
 ## 8. Cutting a release
 

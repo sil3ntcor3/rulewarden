@@ -162,6 +162,240 @@ jobs:
             compose.log
           retention-days: 7
 
+  upgrade-restore:
+    # Proves upgrade from the published edge images, backup, and restore (same host and a
+    # rebuilt host) against the real stack on a disposable runner. It changes the runner's
+    # firewall, so it never runs anywhere else.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CI: "true"
+      RW_E2E_HOST_OK: "1"
+      RW_BASE_URL: https://127.0.0.1:9473
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Refuse off a hosted runner
+        run: |
+          set -eu
+          [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] || {
+            echo "upgrade-restore changes the host firewall and runs only on a GitHub-hosted runner" >&2
+            exit 1
+          }
+      - name: Find the edge commit
+        run: |
+          set -eu
+          web=sil3ntcor3/rulewarden:edge
+          exe=sil3ntcor3/rulewarden-executor:edge
+          docker pull "$web"
+          docker pull "$exe"
+          label='{{ index .Config.Labels "org.opencontainers.image.revision" }}'
+          web_sha="$(docker inspect --format "$label" "$web")"
+          exe_sha="$(docker inspect --format "$label" "$exe")"
+          printf '%s\n' "$web_sha" | grep -Eq '^[0-9a-f]{40}$' || { echo "web edge image has no valid revision label" >&2; exit 1; }
+          [ "$web_sha" = "$exe_sha" ] || { echo "edge images disagree on their revision" >&2; exit 1; }
+          git fetch --no-tags --depth=1 origin "$web_sha"
+          mkdir -p "$RUNNER_TEMP/edge"
+          git show "$web_sha:docker-compose.yml" > "$RUNNER_TEMP/edge/docker-compose.yml"
+      - name: Build images
+        run: |
+          set -eu
+          docker build --target executor -t sil3ntcor3/rulewarden-executor:dev .
+          docker build --target web -t sil3ntcor3/rulewarden:dev .
+      - name: Configure
+        run: |
+          set -eu
+          cp .env.example .env
+          sed -i "s|^RULEWARDEN_SECRET_KEY=.*|RULEWARDEN_SECRET_KEY=$(openssl rand -base64 32)|" .env
+          sed -i "s|^RULEWARDEN_LISTEN=.*|RULEWARDEN_LISTEN=127.0.0.1:9473|" .env
+          sed -i "s|^RULEWARDEN_VERSION=.*|RULEWARDEN_VERSION=edge|" .env
+      - name: Save the baseline ruleset
+        id: baseline
+        run: |
+          set -eu
+          sh scripts/e2e-ruleset.sh save "$RUNNER_TEMP/baseline.rules"
+      - name: Start edge
+        run: |
+          set -eu
+          docker compose --project-directory "$GITHUB_WORKSPACE" -f "$RUNNER_TEMP/edge/docker-compose.yml" up -d --wait
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: e2e/.nvmrc
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Install e2e dependencies
+        working-directory: e2e
+        run: |
+          set -eu
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run unit
+      - name: Install on edge
+        working-directory: e2e
+        run: |
+          set -eu
+          npx playwright test -c playwright.upgrade.config.ts upgrade/u1-install.spec.ts
+      - name: Upgrade to the branch images
+        run: |
+          set -eu
+          sed -i "s|^RULEWARDEN_VERSION=.*|RULEWARDEN_VERSION=dev|" .env
+          docker compose up -d --wait
+          sh scripts/e2e-inspect.sh
+          running="$(docker compose exec -T web rulewarden version)"
+          built="$(docker run --rm sil3ntcor3/rulewarden:dev version)"
+          echo "running: $running"
+          echo "built:   $built"
+          [ -n "$built" ] && [ "$running" = "$built" ] || { echo "the stack is not running the branch image" >&2; exit 1; }
+      - name: Verify after upgrade
+        working-directory: e2e
+        env:
+          RW_EXPECT_RESTORED: "0"
+        run: |
+          set -eu
+          npx playwright test -c playwright.upgrade.config.ts upgrade/u2-verify.spec.ts
+      - name: Back up and check the archive
+        run: |
+          set -eu
+          archive="$RUNNER_TEMP/rw.tar"
+          (umask 077 && docker compose exec -T web rulewarden backup > "$archive")
+          chmod 600 "$archive"
+          expected="$(printf '%s\n' manifest.json web/rulewarden.db executor/last-confirmed.rules executor/outcomes.json)"
+          listed="$(tar -tf "$archive")"
+          [ "$listed" = "$expected" ] || { echo "unexpected archive members:" >&2; printf '%s\n' "$listed" >&2; exit 1; }
+          tar -xOf "$archive" manifest.json | jq -e '.format_version == 1'
+          dir="$RUNNER_TEMP/archive-check"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          tar -C "$dir" -xf "$archive" web/rulewarden.db
+          python3 -I -c '
+          import sqlite3, sys
+          con = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+          sessions = con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+          users = con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+          if sessions != 0 or users < 1:
+              sys.exit("sessions=%d users=%d" % (sessions, users))
+          ' "$dir/web/rulewarden.db"
+      - name: Make a tampered copy
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/tamper"
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          tar -C "$dir" -xf "$RUNNER_TEMP/rw.tar"
+          # Flip the first byte in place (the file starts with "["): same size, so the hash check fires.
+          printf '{' | dd of="$dir/executor/outcomes.json" bs=1 seek=0 count=1 conv=notrunc status=none
+          tar -C "$dir" -cf "$RUNNER_TEMP/rw-tampered.tar" manifest.json web/rulewarden.db executor/last-confirmed.rules executor/outcomes.json
+      - name: Save the pre-wipe ruleset
+        run: |
+          set -eu
+          sh scripts/e2e-ruleset.sh save "$RUNNER_TEMP/before-wipe.rules"
+      - name: Wipe the volumes
+        run: |
+          set -eu
+          docker compose down -v
+      - name: Refuse a tampered archive
+        run: |
+          set -eu
+          for side in web executor; do
+            set +e
+            docker compose run --rm --no-deps -T "$side" restore < "$RUNNER_TEMP/rw-tampered.tar" 2> "$RUNNER_TEMP/err.txt"
+            rc=$?
+            set -e
+            [ "$rc" -eq 1 ] || { echo "$side restore of a tampered archive: expected exit 1, got $rc" >&2; cat "$RUNNER_TEMP/err.txt" >&2; exit 1; }
+            grep -q 'corrupt' "$RUNNER_TEMP/err.txt" || { echo "$side restore of a tampered archive: stderr does not say corrupt:" >&2; cat "$RUNNER_TEMP/err.txt" >&2; exit 1; }
+          done
+      - name: Restore on the same host
+        run: |
+          set -eu
+          archive="$RUNNER_TEMP/rw.tar"
+          docker compose run --rm --no-deps -T web restore < "$archive"
+          docker compose run --rm --no-deps -T executor restore < "$archive"
+          for side in web executor; do
+            set +e
+            docker compose run --rm --no-deps -T "$side" restore < "$archive" 2> "$RUNNER_TEMP/err.txt"
+            rc=$?
+            set -e
+            [ "$rc" -eq 1 ] || { echo "$side restore without --replace: expected exit 1, got $rc" >&2; cat "$RUNNER_TEMP/err.txt" >&2; exit 1; }
+            grep -q -e '--replace' "$RUNNER_TEMP/err.txt" || { echo "$side restore without --replace: stderr does not mention --replace:" >&2; cat "$RUNNER_TEMP/err.txt" >&2; exit 1; }
+          done
+          docker compose run --rm --no-deps -T web restore --replace < "$archive"
+          docker compose run --rm --no-deps -T executor restore --replace < "$archive"
+      - name: Start and compare after the same-host restore
+        run: |
+          set -eu
+          docker compose up -d --wait
+          sudo iptables-save | sh scripts/e2e-ruleset.sh compare "$RUNNER_TEMP/before-wipe.rules"
+      - name: Verify after the same-host restore
+        working-directory: e2e
+        env:
+          RW_EXPECT_RESTORED: "0"
+        run: |
+          set -eu
+          npx playwright test -c playwright.upgrade.config.ts upgrade/u2-verify.spec.ts
+      - name: Wipe the volumes again
+        run: |
+          set -eu
+          docker compose down -v
+      - name: Simulate a rebuilt host
+        run: |
+          set -eu
+          [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] || {
+            echo "this step edits the kernel ruleset and runs only on a GitHub-hosted runner" >&2
+            exit 1
+          }
+          sudo iptables -D INPUT -j RW-INPUT
+          sudo iptables -F RW-INPUT
+          sudo iptables -X RW-INPUT
+          after="$(sudo iptables -S)"
+          if printf '%s\n' "$after" | grep -E -- '^-N RW-|-j RW-'; then
+            echo "rulewarden chains or hooks are still present" >&2
+            exit 1
+          fi
+      - name: Restore onto the rebuilt host
+        run: |
+          set -eu
+          archive="$RUNNER_TEMP/rw.tar"
+          docker compose run --rm --no-deps -T web restore < "$archive"
+          docker compose run --rm --no-deps -T executor restore < "$archive"
+          docker compose up -d --wait
+          sudo iptables-save | sh scripts/e2e-ruleset.sh compare "$RUNNER_TEMP/before-wipe.rules"
+      - name: Verify after the rebuilt-host restore
+        working-directory: e2e
+        env:
+          RW_EXPECT_RESTORED: "1"
+        run: |
+          set -eu
+          npx playwright test -c playwright.upgrade.config.ts upgrade/u2-verify.spec.ts
+      - name: Backup is refused while an apply is pending
+        working-directory: e2e
+        run: |
+          set -eu
+          npx playwright test -c playwright.upgrade.config.ts upgrade/u3-pending-backup.spec.ts
+      - name: Clean up
+        working-directory: e2e
+        run: |
+          set -eu
+          npx playwright test -c playwright.upgrade.config.ts upgrade/u4-cleanup.spec.ts
+      - name: Compare the ruleset with the baseline
+        if: ${{ always() && steps.baseline.conclusion == 'success' }}
+        run: |
+          set -eu
+          sudo iptables-save | sh scripts/e2e-ruleset.sh compare "$RUNNER_TEMP/baseline.rules"
+      - name: Collect compose logs
+        if: failure()
+        run: |
+          set -eu
+          docker compose logs --no-color > compose.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: upgrade-restore-failure
+          path: |
+            e2e/test-results/
+            compose.log
+          retention-days: 7
+
   images:
     runs-on: ubuntu-latest
     permissions:

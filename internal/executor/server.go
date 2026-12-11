@@ -210,6 +210,12 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 			return asErr(err)
 		}
 		return Response{OK: true, Outcome: o}
+	case OpExportState:
+		x, err := s.Engine.ExportState(ctx)
+		if err != nil {
+			return asErr(err)
+		}
+		return Response{OK: true, Export: x}
 	default:
 		return Response{Error: errf(CodeBadRequest, "unknown op %q", req.Op)}
 	}
