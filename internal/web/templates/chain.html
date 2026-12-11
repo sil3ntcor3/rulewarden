@@ -46,7 +46,7 @@
       <tbody {{if .CanEdit}}data-sortable="/ruleset/{{.Table}}/{{.Chain}}/rules"{{end}}>
       {{range .Rows}}
       <tr class="rule d-{{.Kind}}{{if .Locked}} locked{{end}}" {{if .Index}}data-index="{{.Index}}"{{end}} {{if .Editable}}data-movable="1"{{end}}>
-        <td>{{if .Editable}}<span class="handle" aria-hidden="true" title="Drag to reorder">⠿</span>{{else if .Locked}}<span aria-label="locked">🔒</span>{{end}}</td>
+        <td>{{if .Editable}}<span class="handle" aria-hidden="true" title="Drag to reorder">⠿</span>{{else if .Locked}}<span role="img" aria-label="locked">🔒</span>{{end}}</td>
         <td class="num">{{if and .Index ($.Can "operator") (not (eq .Kind "removed"))}}<input type="checkbox" form="save-tpl" name="rule" value="{{.Index}}" aria-label="Select rule {{.Index}} for a template"> {{end}}{{if .Index}}{{.Index}}{{else}}–{{end}}</td>
         <td class="mono">{{.Sum.Proto}}</td>
         <td class="mono spec">{{.Sum.Src}}</td>

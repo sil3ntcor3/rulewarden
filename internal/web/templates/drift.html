@@ -1,4 +1,4 @@
-{{define "driftitem"}}<div class="diff" aria-label="{{.Table}}/{{.Chain}}">{{range lines .Text}}{{if hasPrefix . "+ "}}<div class="add">{{.}}</div>{{else if hasPrefix . "- "}}<div class="del">{{.}}</div>{{else if hasPrefix . "~ "}}<div class="mov">{{.}}</div>{{else}}<div><strong>{{trimPrefix . "# "}}</strong></div>{{end}}{{end}}</div>{{end}}
+{{define "driftitem"}}<div class="diff" role="group" aria-label="{{.Table}}/{{.Chain}}">{{range lines .Text}}{{if hasPrefix . "+ "}}<div class="add">{{.}}</div>{{else if hasPrefix . "- "}}<div class="del">{{.}}</div>{{else if hasPrefix . "~ "}}<div class="mov">{{.}}</div>{{else}}<div><strong>{{trimPrefix . "# "}}</strong></div>{{end}}{{end}}</div>{{end}}
 {{define "driftitems"}}{{range .Items}}
 {{with index $.Seen .Scope}}<p class="muted">First seen {{ago .}}.</p>{{end}}
 {{template "driftitem" .}}
