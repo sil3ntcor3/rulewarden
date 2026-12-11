@@ -200,7 +200,9 @@ erDiagram
 - `VERSION.kind` is one of `bootstrap`, `apply`, `revert`, `adopt`, `import` or `drift-adopt`.
   `VERSION.status` is one of `pending`, `confirmed`, `rolled_back` or `failed`.
   `VERSION.snapshot_text` is the full observed `iptables-save` output (without counters)
-  right after the apply. A **revert** to version *M* builds a draft that restores *M*'s contents
+  right after the apply, minus the chains the apply deletes: phase 1 only flushes them and
+  phase 2 removes them at confirm, so the version records the state it confirms. A chain
+  that phase 2 failed to remove then shows up as drift. A **revert** to version *M* builds a draft that restores *M*'s contents
   for every rulewarden-owned and unowned chain that differs from live. Tool-owned chains are
   included only if the user selects them and their owner is unlocked.
 - TOTP secrets are encrypted at rest with AES-256-GCM using a key from `RULEWARDEN_SECRET_KEY`

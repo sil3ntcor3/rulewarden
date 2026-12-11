@@ -357,7 +357,10 @@ func (s *Server) draftApply(w http.ResponseWriter, r *http.Request) {
 		fail("Apply failed: "+msg, det...)
 		return
 	}
-	if err := s.Store.SetVersionSnapshot(r.Context(), v.ID, res.ObservedText); err != nil {
+	// The executor reads the ruleset back after phase 1, which only flushes deleted chains;
+	// phase 2 removes them at confirm. The version records the state it confirms, so it
+	// leaves them out (otherwise drift would report them forever).
+	if err := s.Store.SetVersionSnapshot(r.Context(), v.ID, rules.AfterPhase2(res.ObservedText, cs)); err != nil {
 		s.Log.Error("set version snapshot", "err", err)
 	}
 	s.audit(r, audit.ApplyApplied, "v"+strconv.FormatInt(v.ID, 10), map[string]any{"apply_id": applyID, "deadline": res.Deadline})
