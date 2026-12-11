@@ -70,6 +70,10 @@ type Server struct {
 
 	conflicts conflictCache // active ufw/firewalld for the banners (refreshed by every live read)
 	ackMu     sync.Mutex    // serialises changes to the coexistence.ack setting
+
+	// appendAudit replaces Audit.Append in auditEvent when set. Tests wrap the append with it
+	// to end a request at a known point.
+	appendAudit func(context.Context, audit.Event) (audit.Record, error)
 }
 
 // New parses the templates and returns the server.
@@ -376,7 +380,11 @@ func requestEvent(r *http.Request, t audit.Type, target string, details map[stri
 // happened is recorded even if the client hung up since. Every write follows work the
 // request already did, so this adds no rows of its own.
 func (s *Server) auditEvent(ctx context.Context, ev audit.Event) {
-	if _, err := s.Audit.Append(context.WithoutCancel(ctx), ev); err != nil {
+	appendFn := s.appendAudit
+	if appendFn == nil {
+		appendFn = s.Audit.Append
+	}
+	if _, err := appendFn(context.WithoutCancel(ctx), ev); err != nil {
 		s.Log.Error("audit append failed", "type", ev.Type, "err", err)
 	}
 }

@@ -71,7 +71,7 @@ Tests marked *(new)* were added by this review.
 | T3c | `repair-hooks` decided by the executor `internal/executor/repair.go:27`; payload holds only hook moves `internal/rules/restore.go:287`, checked `internal/rules/restore.go:103` | `TestRepairOnlyRequested`, `TestRepairWrong`, `TestRepairPending`, `TestRepairReadOnly`, `TestRepairJournalBeforeKernel`, `TestCheckRepairPayload`, `TestPayloadRefusesNonHook`, `TestScanDoesNotReinsertMissingHook` | Holds |
 | T4 | Hash-chain verify `internal/audit/log.go:135`; offline verify `internal/audit/verifycopy.go:30`; syslog forwarder `internal/web/forward.go:108` | `TestVerifyDetectsTampering`, `TestVerifyDetectsRechainedRow`, `TestVerifyCopy`, `TestVerifyAuditCmd`, `TestForwardOutage`, `TestForwardSwitch` | Accepted (as in the threat model) |
 | T5 | Header hash check `internal/persist/persist.go:195`, run on every status `internal/executor/persist.go:58`; `persist` records live state only when it matches the reviewed hash `internal/executor/persist.go:95` | `TestFileAndCheck`, `TestPersistOp`, `TestBootFileBannerAndRewrite`, `TestAdoptPersistsOrRefuses` | Holds |
-| T6 | `http.CrossOriginProtection` `internal/web/server.go:129`; `SameSite=Strict` `internal/auth/session.go:224` | `TestRolesAndCSRF`, `TestSecurityHeadersOnErrorPaths` (cross-site POST) | Holds, corrected (web has no JSON request endpoints, so the JSON content-type rule has nothing to apply to) |
+| T6 | `http.CrossOriginProtection` `internal/web/server.go:133`; `SameSite=Strict` `internal/auth/session.go:224` | `TestRolesAndCSRF`, `TestSecurityHeadersOnErrorPaths` (cross-site POST) | Holds, corrected (web has no JSON request endpoints, so the JSON content-type rule has nothing to apply to) |
 | T7 | CSP `internal/web/middleware.go:25`; htmx config `internal/web/templates/layout.html:6`; `html/template` | `TestSecurityHeadersOnEveryRoute`, `TestSecurityHeadersOnErrorPaths`, `TestUntrustedTextIsEscaped` *(new)* | Holds |
 | T8 | Pins enforced by `scripts/workflow-policy.sh`; govulncheck `.github/workflows/ci.yml:32`; Dependabot `.github/dependabot.yml:3`; CodeQL `.github/workflows/codeql.yml:29`; Trivy (§4); vendored JS checksums `internal/web/vendor.sha256:1` | `workflow-policy_test.sh`, actionlint, the `images` and `dependency-review` jobs, `TestVendoredJSChecksums` *(new)* | Fixed (F4) and corrected (Trivy fails on HIGH too; see §4 for Dependabot alerts) |
 
@@ -79,18 +79,18 @@ Tests marked *(new)* were added by this review.
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| R1 | Every request event carries user, IP and session `internal/web/server.go:367`; apply events `internal/web/h_draft.go:342`; rollback events `internal/web/h_draft.go:510` | `TestOnlyRequesterOrAdminConfirms` *(new)*, `TestManualRollbackIsAuditedWithSession` *(new)*, `TestAuditRowsSurviveAnEndedRequest` *(new)*, `TestImportPreviewAddApply`, `TestUserTemplates`, `TestAuditExportAudited`, `TestReauthLockoutIsAudited`, `TestRepairAuditedAfterCancel` | Fixed (F3) and corrected (apply events name the version; the full diff is stored with that version) |
+| R1 | Every request event carries user, IP and session `internal/web/server.go:371`; apply events `internal/web/h_draft.go:342`; rollback events `internal/web/h_draft.go:510` | `TestOnlyRequesterOrAdminConfirms` *(new)*, `TestManualRollbackIsAuditedWithSession` *(new)*, `TestAuditRowsSurviveAnEndedRequest` *(new)*, `TestImportPreviewAddApply`, `TestUserTemplates`, `TestAuditExportAudited`, `TestReauthLockoutIsAudited`, `TestRepairAuditedAfterCancel` | Fixed (F3) and corrected (apply events name the version; the full diff is stored with that version) |
 | R2 | Per-user 2FA requirement and "admins require 2FA" `internal/auth/session.go:77` | `TestStateAdminsRequire2FA`, `TestAdminsRequire2FA` | Holds (process-dependent) |
 
 ### Information disclosure
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| I1 | No anonymous route; viewer exports `internal/web/server.go:246`; audit export admin only `internal/web/server.go:269` | `TestEveryRouteHasExpectedAccess`, `TestRolesDeniedBelowMinimum`, `TestExports` | Accepted (as in the threat model) |
+| I1 | No anonymous route; viewer exports `internal/web/server.go:250`; audit export admin only `internal/web/server.go:273` | `TestEveryRouteHasExpectedAccess`, `TestRolesDeniedBelowMinimum`, `TestExports` | Accepted (as in the threat model) |
 | I2 | Audit details redacted `internal/audit/canonical.go:74`; key from a file `internal/auth/secretbox.go:17`; only the setup token is logged, on purpose `cmd/rulewarden/main.go:307` | `TestSecretsAreRedacted`, `TestLoadSecretKey`, Trivy secret scans, GitHub secret scanning and push protection (§4) | Holds, corrected (there is no slog-level redaction) |
 | I3 | AES-256-GCM `internal/auth/secretbox.go:30`; recovery codes Argon2id-hashed | `TestSecretBox`, `TestRecoveryCodes`, `TestCorruptTOTPSecret` | Holds |
 | I4 | Web on host networking, no capabilities, nonroot, read-only `docker-compose.yml:47` | `scripts/e2e-inspect.sh` in the `e2e` job | Accepted (as in the threat model) |
-| I5 | Generic error page `internal/web/server.go:454`; panic recovery `internal/web/middleware.go:161` | `TestSecurityHeadersOnErrorPaths` (the panic body is only the reference) | Holds |
+| I5 | Generic error page `internal/web/server.go:462`; panic recovery `internal/web/middleware.go:161` | `TestSecurityHeadersOnErrorPaths` (the panic body is only the reference) | Holds |
 
 ### Denial of service
 
@@ -110,8 +110,8 @@ Tests marked *(new)* were added by this review.
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| E1 | Route table `internal/web/server.go:189`; `minRole` `internal/web/server.go:145`; role re-read on every request `internal/web/server.go:344` | `TestEveryRouteHasExpectedAccess`, `TestRolesDeniedBelowMinimum`, `TestRolesAndCSRF`, `TestOnlyRequesterOrAdminConfirms` *(new)* | Holds |
-| E2 | Structured ops only `internal/executor/server.go:158`; timer bounds `internal/executor/server.go:201`; apply checks `internal/executor/engine.go:174`; start-up timer window `cmd/rulewarden-executor/main.go:51`, checked only after start-up recovery `cmd/rulewarden-executor/main.go:81`, `cmd/rulewarden-executor/main.go:217`; `rollback_seconds` bounded before conversion `internal/executor/server.go:201`; trailing data refused `internal/executor/server.go:158` | Task 3 tests (§3), `TestProtectionPolicy`, `TestTimerBounds` *(new)*, `TestTimerConfigNeverBlocksRecovery` *(new)* | Accepted (as in the threat model), fixed (F1, F9, F10) and corrected (there is no apply rate limit; ADR-0002 has an as-built note) |
+| E1 | Route table `internal/web/server.go:193`; `minRole` `internal/web/server.go:149`; role re-read on every request `internal/web/server.go:348` | `TestEveryRouteHasExpectedAccess`, `TestRolesDeniedBelowMinimum`, `TestRolesServedAtOrAboveMinimum` *(§6.1)*, `TestRolesAndCSRF`, `TestOnlyRequesterOrAdminConfirms` *(new)* | Holds |
+| E2 | Structured ops only `internal/executor/server.go:158`; timer bounds `internal/executor/server.go:201`; apply checks `internal/executor/engine.go:174`; start-up timer window `cmd/rulewarden-executor/main.go:51`, checked only after start-up recovery `cmd/rulewarden-executor/main.go:81`, `cmd/rulewarden-executor/main.go:263`; `rollback_seconds` bounded before conversion `internal/executor/server.go:201`; trailing data refused `internal/executor/server.go:158` | Task 3 tests (§3), `TestProtectionPolicy`, `TestTimerBounds` *(new)*, `TestTimerConfigNeverBlocksRecovery` *(new)*, `TestSettingsConfigNeverBlocksRecovery` *(§6.1)* | Accepted (as in the threat model), fixed (F1, F9, F10) and corrected (there is no apply rate limit; ADR-0002 has an as-built note) |
 | E2b | Web-side gate `internal/web/coexist.go:101` | `TestApplyBlockedUntilAck`, `TestAckRequiresAdmin`, `TestAckNeedsStepUp` | Accepted (as in the threat model) |
 | E3 | `cap_drop: [ALL]`, `NET_ADMIN` only, `no-new-privileges`, read-only root `docker-compose.yml:19` | `scripts/e2e-inspect.sh` in the `e2e` and `upgrade-restore` jobs; Trivy in `images` and `release.yml` | Holds |
 | E4 | Step-up check `internal/web/h_admin.go:45`; 10-minute window `internal/auth/mfa.go:14` | `TestStepUpRequired`, `TestUnlockWithoutStepUp`, `TestSecurityNeedsStepUp`, `TestAckNeedsStepUp`, `TestHookRepairSettingStepUp`, `TestEnrollStepUp` | Holds, corrected (the hook-repair setting and the ufw/firewalld acknowledgement also need step-up) |
@@ -203,7 +203,8 @@ environment variables (F1).
   (`.github/workflows/release.yml:225`, `.github/workflows/release.yml:240`,
   `.github/workflows/release.yml:255`, `.github/workflows/release.yml:270`).
 - The CI coverage gate includes `internal/archive` and `internal/backup`
-  (`.github/workflows/ci.yml:50`).
+  (`.github/workflows/ci.yml:50`), and, since the follow-ups in §6, `internal/executor` in
+  unit tests as well as in the integration run.
 
 **Live repository settings.** Read on 2026-12-11 with `gh api` GET requests. Nothing was
 changed.
@@ -241,7 +242,7 @@ failed first. Two Medium and nine Low; none was High or Critical.
   `TestTimerConfigNeverBlocksRecovery`). It is part of F1, not a finding against `main`.
 - **F2** (Low) `fix(backup): treat an executor error reply as a running executor`. The web
   restore now refuses when the executor answers with an error, such as "peer not allowed"
-  (`internal/backup/restore.go:38`, `TestRestoreWebRefusesWhenExecutorRepliesWithError`).
+  (`internal/backup/restore.go:35`, `TestRestoreWebRefusesWhenExecutorRepliesWithError`).
 - **F3** (Low) `fix(web): audit a manual rollback with the acting session`.
   `apply.rolled_back` from Roll back now carries the session reference
   (`internal/web/h_draft.go:510`, `TestManualRollbackIsAuditedWithSession`).
@@ -307,7 +308,7 @@ failed first. Two Medium and nine Low; none was High or Critical.
   real account (`internal/auth/login.go:161`). `fix(web): write audit rows even when the
   request has ended` makes every audit write outlive the request, so a sign-in that issued a
   session, a recovery-code use or a counted step-up failure keeps its row
-  (`internal/web/server.go:378`). Tests: `TestRequestEndingDuringHashIsBusy`,
+  (`internal/web/server.go:382`). Tests: `TestRequestEndingDuringHashIsBusy`,
   `TestRecoveryCodeEndingDuringHashIsBusy`, `TestFailureAfterRequestEndsUsesThePolicyInForce`,
   `TestLoginEndingDuringHashIsBusy`, `TestAuditRowsSurviveAnEndedRequest`,
   `TestLoginRowSurvivesAnEndedRequest`. `TestLoginAndSecondFactorLockoutsAreAudited` checks
@@ -346,10 +347,20 @@ New in this review:
   code has none. One pending apply at a time and the mandatory timer bound what a peer can do.
   A rate limit would not bound E2: a compromised web can apply and confirm any valid rule.
   The threat model now says what the code does, and ADR-0002 has an as-built note.
-- **Web `restore` does not detect a running web container.** It refuses while the executor
-  answers (and, after F2, when it answers with an error). The runbook says to stop the stack
+- **Web `restore` does not detect a running web container.** It refuses unless the executor
+  is clearly stopped (F2, and the follow-up in §6.1). The runbook says to stop the stack
   first, and restore needs host access, which is the trust boundary. A lock file taken by
   `serve` would close the gap; it is left as later hardening.
+- **Detached audit writes have no time limit.** `auditEvent` writes with
+  `context.WithoutCancel` and no deadline (`internal/web/server.go:387`). A deadline would
+  bound how long a handler goroutine waits for the single writer connection on a stalled
+  disk, but each expiry would drop the audit row of an action that has already happened, and
+  only a log line would remain. A stalled writer blocks every other store write as well, so
+  a deadline would not bring the service back; it would only turn a wait into a lost record.
+  The waiting is bounded in practice: every detached write follows work the request already
+  did through the same store, sign-in rows are bounded by the two-slot hashing limiter (F7),
+  SQLite lock waits stop at the 5-second `busy_timeout` (`internal/store/store.go:75`), and
+  shutdown stops waiting after its own timeout. Decision: keep the row; no deadline.
 - **Workflow policy limits.** The policy script is line-based: flow-style steps
   (`- { uses: … }`) and `uses :` are not detected, `@${{ … }}` digest expressions are accepted,
   and `docker run` lines are not checked. actionlint and review cover the rest.
@@ -365,6 +376,38 @@ New in this review:
 - **Repository settings.** Dependabot alerts are off and the "require SHA pinning" Actions
   setting is off. govulncheck, dependency review and the policy script cover these in CI.
   Turning the settings on is the maintainer's decision.
+
+### 6.1 Follow-ups closed after the review
+
+The review deferred these as non-blocking. Each is its own commit on the follow-up PR, named
+here by its subject, with a test.
+
+- `fix(executor): run start-up recovery before refusing bad host settings`. A bad
+  `RULEWARDEN_FOREIGN_EDITS`, `RULEWARDEN_PERSIST` or `RULEWARDEN_EXTRA_TOOL_PREFIXES` no
+  longer stops recovery, as F1's follow-up already did for the timer window.
+  `rollback-pending` ignores the first two; `serve` rolls back a pending apply with safe
+  defaults (deny, none) and then refuses, naming each bad variable. Without valid extra
+  prefixes the executor cannot tell tool-owned chains apart, so both commands skip only the
+  start-up restore of missing chains (`cmd/rulewarden-executor/main.go:123`,
+  `TestSettingsConfigNeverBlocksRecovery`).
+- `fix(backup): refuse a web restore unless the executor is clearly stopped`. Only a missing
+  socket or a refused connection counts as stopped. A permission error, a timeout, a
+  malformed reply or any other error now refuses, with the cause in the message
+  (`internal/backup/restore.go:35`, `TestRestoreWebFailsClosedUnlessExecutorIsClearlyDown`).
+- `test(web): check that viewers and operators are served on their routes`.
+  `TestRolesServedAtOrAboveMinimum` complements `TestRolesDeniedBelowMinimum`: a viewer and
+  an operator get the expected page, redirect or validation error on every role-guarded route
+  at or below their role, so a guard that is too strict fails as well as one that is too loose.
+- `test(web): end the sign-in request from a wrapper around the audit append`.
+  `TestLoginRowSurvivesAnEndedRequest` no longer counts `Header()` calls. It ends the request
+  from a wrapper around the audit append (`internal/web/server.go:76`), so it fails exactly
+  when the write is not detached from the request.
+- `test(executor): add internal/executor to the unit-test coverage gate`.
+  `TestClientServerRoundTrip` drives every client call through `Listen` and `Serve` on a real
+  socket and ends with `Shutdown` rolling back a pending apply. Unit-test coverage of the
+  package is 84.0%, gated at 80% by `make cover` and the CI `test` job.
+- A time limit on detached audit writes was weighed and not added: see "Detached audit
+  writes have no time limit" above.
 
 ## 7. How to re-run
 

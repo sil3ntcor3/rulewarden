@@ -18,7 +18,10 @@ All notable changes to this project are documented here. The format follows
   run); `scripts/workflow-policy.sh` and actionlint in the CI `lint` job; Trivy secret scans of
   both images in the CI `images` job and in the release; tests for login throttling, proxy
   headers, output escaping, confirm rights, the self-signed certificate and the socket mode.
-- The CI coverage gate includes `internal/archive` and `internal/backup`.
+- The CI coverage gate includes `internal/archive`, `internal/backup` and, in unit tests,
+  `internal/executor`.
+- Tests that viewers and operators are served on every route at or below their role, and a
+  deterministic version of the test that a sign-in's audit row survives an ended request.
 - Backup and restore: `rulewarden backup` writes one tar archive (manifest, the web database
   with an empty `sessions` table, the last confirmed ruleset and the apply outcomes) to stdout
   through a new read-only `export-state` executor operation, and refuses while an apply or hook
@@ -129,6 +132,14 @@ All notable changes to this project are documented here. The format follows
   and then refuses to start.
 - `rulewarden restore` refuses when the executor answers with an error reply, not only when it
   returns its status.
+- `rulewarden restore` goes ahead only when the executor's socket is missing or refuses
+  connections. A permission error, a timeout or a malformed reply now refuses too, with the
+  cause in the message.
+- A bad `RULEWARDEN_FOREIGN_EDITS`, `RULEWARDEN_PERSIST` or `RULEWARDEN_EXTRA_TOOL_PREFIXES`
+  no longer blocks start-up recovery or `rulewarden-executor rollback-pending`: `serve` rolls
+  back a pending apply with safe defaults first and then refuses to start, naming each bad
+  variable. With bad extra prefixes, missing `RW-*` chains are not restored until the value
+  is fixed.
 - A manual rollback is audited with the acting session.
 - Usernames are now limited to 64 characters at sign-in and when an account is created (setup
   and Users). Sign-in refuses a longer name before any lookup, so an account with a longer name

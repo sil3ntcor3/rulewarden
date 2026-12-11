@@ -300,6 +300,12 @@ an error.
   docker compose -f docker-compose.yml -f docker-compose.legacy.yml up -d
   ```
 
+- A bad value in `RULEWARDEN_FOREIGN_EDITS`, `RULEWARDEN_PERSIST`,
+  `RULEWARDEN_EXTRA_TOOL_PREFIXES`, `RULEWARDEN_MIN_TIMER` or `RULEWARDEN_MAX_TIMER` stops
+  the executor from serving, with a log line naming the variable. It still rolls back a
+  pending apply first, and `rollback-pending` works whatever these say. With bad extra
+  prefixes, neither restores missing `RW-*` chains at start-up: fix the value and start the
+  executor again.
 - If ufw or firewalld is active, rulewarden shows a red banner and refuses applies until an
   admin acknowledges it. See §1.6. On Ubuntu, installing `iptables-persistent` removes ufw.
 
@@ -524,8 +530,10 @@ is done, 1 when it refuses or fails, and 2 for a usage error.
 Other refusals:
 
 - **"the executor is running: stop the stack first"**: the executor's restore cannot take the
-  state-directory lock, or web's restore got an answer on the socket. Run `docker compose down`
-  and use `--no-deps`. The web restore can tell that the executor is up, but not that the web
+  state-directory lock, or web's restore could not confirm that the executor is stopped. Web's
+  restore goes ahead only when the socket is missing or refuses connections; an answer, a
+  permission error, a timeout or a garbled reply all refuse, and the message names the cause.
+  Run `docker compose down` and use `--no-deps`. The web restore can tell that the executor is up, but not that the web
   container is, so make sure the whole stack is stopped.
 - **"an unconfirmed apply or hook repair is journalled in the state directory"**: the executor
   restore refuses while `pending.json` or `repair.json` exists, **even with `--replace`**.

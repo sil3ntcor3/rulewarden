@@ -525,59 +525,37 @@ func TestAuditRowsSurviveAnEndedRequest(t *testing.T) {
 	}
 }
 
-// headerCancel cancels the request context on the n-th call to Header (n counts from 1).
-type headerCancel struct {
-	http.ResponseWriter
-	n, calls int
-	cancel   func()
-	seen     []bool // per call: Set-Cookie already present when called
-}
-
-func (w *headerCancel) Header() http.Header {
-	w.calls++
-	hdr := w.ResponseWriter.Header()
-	w.seen = append(w.seen, len(hdr.Values("Set-Cookie")) > 0)
-	if w.calls == w.n {
-		w.cancel()
-	}
-	return hdr
-}
-
-// R1: a sign-in whose request ends just after the session cookie is set still writes its
-// auth.login row.
+// R1: a sign-in whose request ends after the session cookie is set, just as its auth.login
+// row is about to be written, still writes that row. The test wraps the audit append: the
+// wrapper ends the request and then calls the real append with the context it was given, so
+// the row is written only if that context is detached from the request.
 func TestLoginRowSurvivesAnEndedRequest(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
-	handler := h.srv.Handler()
-	login := func(n int) *headerCancel {
-		t.Helper()
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		form := url.Values{"username": {"alice"}, "password": {pw}}
-		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode())).WithContext(ctx)
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		w := &headerCancel{ResponseWriter: httptest.NewRecorder(), n: n, cancel: cancel}
-		handler.ServeHTTP(w, req)
-		if rec := w.ResponseWriter.(*httptest.ResponseRecorder); rec.Code != http.StatusSeeOther {
-			t.Fatalf("login: status %d, want 303", rec.Code)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var cookieSet, ended bool
+	var w *httptest.ResponseRecorder
+	h.srv.appendAudit = func(actx context.Context, ev audit.Event) (audit.Record, error) {
+		if ev.Type == audit.AuthLogin && !ended {
+			cookieSet = len(w.Header().Values("Set-Cookie")) > 0
+			cancel()
+			ended = true
 		}
-		return w
-	}
-	// A first sign-in finds the Header call that sets the session cookie: the call before
-	// the first one that sees it.
-	dry := login(0)
-	setCookie := 0
-	for i, seen := range dry.seen {
-		if seen {
-			setCookie = i // 0-based index of the first call that sees it = 1-based index of the call before
-			break
-		}
-	}
-	if setCookie == 0 {
-		t.Fatal("no Header call after the session cookie was set")
+		return h.srv.Audit.Append(actx, ev)
 	}
 	before := len(h.auditRecords(audit.AuthLogin))
-	login(setCookie) // the context ends as the cookie is set, before the row is written
+	form := url.Values{"username": {"alice"}, "password": {pw}}
+	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode())).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w = httptest.NewRecorder()
+	h.srv.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("login: status %d, want 303", w.Code)
+	}
+	if !ended || !cookieSet {
+		t.Fatalf("auth.login append seen = %v, session cookie set before it = %v; want both", ended, cookieSet)
+	}
 	if n := len(h.auditRecords(audit.AuthLogin)) - before; n != 1 {
 		t.Fatalf("auth.login rows for a sign-in whose request ended = %d, want 1", n)
 	}

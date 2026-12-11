@@ -340,3 +340,140 @@ func TestRolesDeniedBelowMinimum(t *testing.T) {
 		t.Fatal("no role-guarded routes were checked")
 	}
 }
+
+// servedAs is what a request with no form data gets on each viewer and operator route from a
+// role allowed to use it: a page, a redirect back to the page the form lives on, or a
+// validation error. None is a sign-in redirect, a 401 or a 403. A new role-guarded route
+// fails TestRolesServedAtOrAboveMinimum until it is added here.
+var servedAs = map[string]struct {
+	code int
+	loc  string
+}{
+	"GET /{$}":                                       {code: http.StatusOK},
+	"GET /ruleset":                                   {code: http.StatusSeeOther, loc: "/ruleset/filter/INPUT"},
+	"GET /ruleset/nft":                               {code: http.StatusOK},
+	"GET /ruleset/{table}":                           {code: http.StatusSeeOther, loc: "/ruleset/filter/INPUT"},
+	"GET /ruleset/{table}/{chain}":                   {code: http.StatusOK},
+	"POST /ruleset/{table}/chains":                   {code: http.StatusSeeOther, loc: "/ruleset/filter"},
+	"POST /ruleset/{table}/{chain}/delete":           {code: http.StatusSeeOther, loc: "/ruleset/filter/INPUT"},
+	"POST /ruleset/{table}/{chain}/policy":           {code: http.StatusSeeOther, loc: "/ruleset/filter/INPUT"},
+	"GET /ruleset/{table}/{chain}/rules/new":         {code: http.StatusOK},
+	"GET /ruleset/{table}/{chain}/rules/{n}/edit":    {code: http.StatusOK},
+	"POST /ruleset/{table}/{chain}/rules/preview":    {code: http.StatusOK},
+	"POST /ruleset/{table}/{chain}/rules":            {code: http.StatusUnprocessableEntity},
+	"POST /ruleset/{table}/{chain}/rules/{n}/delete": {code: http.StatusSeeOther, loc: "/ruleset/filter/INPUT"},
+	"POST /ruleset/{table}/{chain}/rules/{n}/move":   {code: http.StatusSeeOther, loc: "/ruleset/filter/INPUT"},
+	"GET /draft":                                     {code: http.StatusOK},
+	"POST /draft/discard":                            {code: http.StatusSeeOther, loc: "/draft"},
+	"POST /draft/rebase":                             {code: http.StatusSeeOther, loc: "/draft"},
+	"POST /draft/apply":                              {code: http.StatusUnprocessableEntity},
+	"GET /apply":                                     {code: http.StatusOK},
+	"GET /apply/status":                              {code: http.StatusOK},
+	"POST /apply/confirm":                            {code: http.StatusSeeOther, loc: "/apply"},
+	"POST /apply/rollback":                           {code: http.StatusSeeOther, loc: "/apply"},
+	"GET /history":                                   {code: http.StatusOK},
+	"GET /history/{id}":                              {code: http.StatusOK},
+	"POST /history/{id}/revert":                      {code: http.StatusSeeOther, loc: "/history/1"},
+	"GET /history/{id}/export":                       {code: http.StatusOK},
+	"GET /transfer":                                  {code: http.StatusOK},
+	"GET /transfer/export":                           {code: http.StatusOK},
+	"POST /transfer/import":                          {code: http.StatusUnprocessableEntity},
+	"GET /coexistence":                               {code: http.StatusOK},
+	"GET /wizards":                                   {code: http.StatusOK},
+	"GET /wizards/{name}":                            {code: http.StatusOK},
+	"POST /wizards/{name}":                           {code: http.StatusUnprocessableEntity},
+	"GET /templates":                                 {code: http.StatusOK},
+	"GET /templates/new":                             {code: http.StatusOK},
+	"POST /templates":                                {code: http.StatusUnprocessableEntity},
+	"GET /templates/{id}/edit":                       {code: http.StatusOK},
+	"POST /templates/{id}":                           {code: http.StatusUnprocessableEntity},
+	"POST /templates/{id}/delete":                    {code: http.StatusSeeOther, loc: "/templates"},
+	"GET /templates/{id}/use":                        {code: http.StatusOK},
+	"POST /templates/{id}/use":                       {code: http.StatusUnprocessableEntity},
+	"GET /drift":                                     {code: http.StatusOK},
+	"POST /drift/adopt":                              {code: http.StatusSeeOther, loc: "/drift"},
+	"POST /drift/discard":                            {code: http.StatusSeeOther, loc: "/drift"},
+	"POST /drift/hooks/repair":                       {code: http.StatusSeeOther, loc: "/drift"},
+	"GET /account":                                   {code: http.StatusOK},
+	"POST /account/2fa/disable":                      {code: http.StatusSeeOther, loc: "/account"},
+	"POST /account/2fa/recovery":                     {code: http.StatusSeeOther, loc: "/account"},
+	"POST /account/sessions/revoke":                  {code: http.StatusSeeOther, loc: "/account"},
+}
+
+// TestRolesServedAtOrAboveMinimum complements TestRolesDeniedBelowMinimum: a viewer and an
+// operator are served on every role-guarded route at or below their role. Each role gets its
+// own harness, with bob in that role. GETs run before POSTs so no form changes what a page
+// shows, and the template delete runs last; the {id} of template routes is a user template,
+// since built-in ones are read-only.
+func TestRolesServedAtOrAboveMinimum(t *testing.T) {
+	rank := map[string]int{"viewer": 1, "operator": 2, "admin": 3}
+	for _, role := range []string{"viewer", "operator"} {
+		t.Run(role, func(t *testing.T) {
+			h := newHarness(t)
+			h.setup()
+			form := url.Values{"name": {"Block a source"}, "table": {"filter"}, "chain": {"RW-INPUT"},
+				"rules": {"-s {{src}} -j DROP"}, "param_name": {"src"}, "param_type": {"cidr"}, "param_label": {"Source"}}
+			h.post("/templates", form, http.StatusOK)
+			tplID := h.templateID("Block a source")
+			var c *http.Client
+			if role == "operator" {
+				c = h.operator() // also creates bob, as a viewer first
+			} else {
+				c = h.viewer()
+			}
+			cc := *c
+			cc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+			// GETs first, then POSTs, and the template delete last.
+			routes := h.srv.routeTable()
+			order := func(pattern string) int {
+				switch {
+				case pattern == "POST /templates/{id}/delete":
+					return 2
+				case strings.HasPrefix(pattern, "POST "):
+					return 1
+				}
+				return 0
+			}
+			sort.SliceStable(routes, func(i, j int) bool { return order(routes[i].pattern) < order(routes[j].pattern) })
+
+			checked := 0
+			for _, rt := range routes {
+				min, guarded := rank[rt.access]
+				if !guarded || min > rank[role] {
+					continue
+				}
+				want, ok := servedAs[rt.pattern]
+				if !ok {
+					t.Errorf("%s: no entry in servedAs", rt.pattern)
+					continue
+				}
+				method, path := samplePath(rt.pattern)
+				if strings.Contains(rt.pattern, "/templates/{id}") {
+					path = strings.Replace(path, "/templates/1", "/templates/"+tplID, 1)
+				}
+				req, err := http.NewRequest(method, h.ts.URL+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if method == http.MethodPost {
+					req.Header.Set("Sec-Fetch-Site", "same-origin")
+					req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				}
+				resp, err := cc.Do(req)
+				if err != nil {
+					t.Fatalf("%s: %v", rt.pattern, err)
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+				checked++
+				if loc := resp.Header.Get("Location"); resp.StatusCode != want.code || loc != want.loc {
+					t.Errorf("%s %s: %d to %q, want %d to %q", role, rt.pattern, resp.StatusCode, loc, want.code, want.loc)
+				}
+			}
+			if checked == 0 {
+				t.Fatal("no routes were checked")
+			}
+		})
+	}
+}

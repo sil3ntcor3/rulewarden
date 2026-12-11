@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/sil3ntcor3/rulewarden/internal/archive"
 	"github.com/sil3ntcor3/rulewarden/internal/executor"
@@ -27,16 +28,30 @@ type Peer interface {
 
 const dbName = "rulewarden.db"
 
+// peerStopped returns nil only when the executor is clearly not running: its socket is
+// missing or refuses connections. Anything else fails closed with ErrPeerRunning: a status
+// reply, an error reply such as "peer not allowed", and also permission denied, a timeout or
+// a malformed reply, any of which may come from a running executor.
+func peerStopped(ctx context.Context, peer Peer) error {
+	_, err := peer.Status(ctx)
+	switch {
+	case err == nil:
+		return ErrPeerRunning
+	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ECONNREFUSED):
+		return nil
+	default:
+		return fmt.Errorf("%w; could not confirm it is stopped: %v", ErrPeerRunning, err)
+	}
+}
+
 // RestoreWeb puts the web database from the archive on r into dataDir. It refuses while the
-// executor answers (with its status or with an error reply), and refuses to overwrite an
+// executor may be running (see peerStopped), and refuses to overwrite an
 // existing database unless replace is set. The existing database is untouched until every
 // check on the archive has passed. It never touches dataDir/tls and restores nothing of the
 // executor's state.
 func RestoreWeb(ctx context.Context, r io.Reader, dataDir string, replace bool, peer Peer) (*archive.Manifest, error) {
-	// An error reply (for example "peer not allowed") still means the executor is running.
-	var reply *executor.Error
-	if _, err := peer.Status(ctx); err == nil || errors.As(err, &reply) {
-		return nil, ErrPeerRunning
+	if err := peerStopped(ctx, peer); err != nil {
+		return nil, err
 	}
 	db := filepath.Join(dataDir, dbName)
 	if !replace {

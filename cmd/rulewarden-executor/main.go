@@ -106,6 +106,57 @@ func parsePrefixes(s string) ([]owners.Prefix, error) {
 	return out, nil
 }
 
+// hostSettings are the executor's host settings other than the timer window.
+type hostSettings struct {
+	foreign   string // "allow" or "deny"
+	persist   string // executor.PersistNetfilter or executor.PersistNone
+	extra     []owners.Prefix
+	noRestore string // non-empty: skip the start-up restore of missing chains, with this reason
+}
+
+// settingsConfig reads RULEWARDEN_FOREIGN_EDITS, RULEWARDEN_PERSIST and
+// RULEWARDEN_EXTRA_TOOL_PREFIXES. Like timerConfig, a bad value never blocks recovery:
+// rollback-pending ignores the first two (it never serves), and serve recovers with the safe
+// default for each bad value (deny, none) and gets an error to return after recovery. Recovery
+// needs valid extra prefixes only for the start-up restore, which tells tool-owned chains from
+// the rest; with bad ones both commands roll back a pending apply but skip that restore.
+func settingsConfig(cmd string, getenv func(string) string) (s hostSettings, refuse error) {
+	read := func(k, def string) string {
+		if v := getenv(k); v != "" {
+			return strings.ToLower(v)
+		}
+		return def
+	}
+	var errs []error
+	extra, err := parsePrefixes(getenv("RULEWARDEN_EXTRA_TOOL_PREFIXES"))
+	if err != nil {
+		errs = append(errs, err)
+		s.noRestore = "start-up restore skipped: " + err.Error()
+	} else {
+		s.extra = extra
+	}
+	if cmd == "rollback-pending" {
+		s.foreign, s.persist = "deny", executor.PersistNone
+		return s, nil
+	}
+	switch s.foreign = read("RULEWARDEN_FOREIGN_EDITS", "allow"); s.foreign {
+	case "allow", "deny":
+	default:
+		errs = append(errs, fmt.Errorf("RULEWARDEN_FOREIGN_EDITS must be allow or deny, got %q", s.foreign))
+		s.foreign = "deny"
+	}
+	switch s.persist = read("RULEWARDEN_PERSIST", executor.PersistNetfilter); s.persist {
+	case executor.PersistNetfilter, executor.PersistNone:
+	default:
+		errs = append(errs, fmt.Errorf("RULEWARDEN_PERSIST must be %s or %s, got %q", executor.PersistNetfilter, executor.PersistNone, s.persist))
+		s.persist = executor.PersistNone
+	}
+	if len(errs) > 0 {
+		return s, fmt.Errorf("refusing to serve (start-up recovery has run): %w", errors.Join(errs...))
+	}
+	return s, nil
+}
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})).With("component", "executor")
 	cmd := "serve"
@@ -158,18 +209,7 @@ func run(cmd, socket string, log *slog.Logger) error {
 		}
 		defer release()
 	}
-	foreign := strings.ToLower(env("RULEWARDEN_FOREIGN_EDITS", "allow"))
-	if foreign != "allow" && foreign != "deny" {
-		return fmt.Errorf("RULEWARDEN_FOREIGN_EDITS must be allow or deny, got %q", foreign)
-	}
-	persistMode := strings.ToLower(env("RULEWARDEN_PERSIST", executor.PersistNetfilter))
-	if persistMode != executor.PersistNetfilter && persistMode != executor.PersistNone {
-		return fmt.Errorf("RULEWARDEN_PERSIST must be %s or %s, got %q", executor.PersistNetfilter, executor.PersistNone, persistMode)
-	}
-	extra, err := parsePrefixes(os.Getenv("RULEWARDEN_EXTRA_TOOL_PREFIXES"))
-	if err != nil {
-		return err
-	}
+	set, settingsErr := settingsConfig(cmd, os.Getenv)
 	minTimer, maxTimer, timerErr := timerConfig(cmd, os.Getenv)
 
 	backend, warnings, err := executor.DetectBackend(ctx, env("RULEWARDEN_BACKEND", "auto"),
@@ -189,18 +229,24 @@ func run(cmd, socket string, log *slog.Logger) error {
 		readOnly = "iptables-save reports tables it cannot represent: " + strings.Join(inc, "; ")
 		log.Error("starting in READ-ONLY mode", "reason", readOnly)
 	}
+	if set.noRestore != "" && readOnly == "" {
+		// Serve refuses below and rollback-pending exits, so read-only only skips the
+		// start-up restore; a pending apply is still rolled back.
+		readOnly = set.noRestore
+		log.Error("RULEWARDEN_EXTRA_TOOL_PREFIXES is invalid; recovery will not restore missing chains", "reason", readOnly)
+	}
 	ver, _ := runner.Version(ctx)
-	log.Info("executor starting", "version", version, "backend", backend, "iptables", ver, "foreign_edits", foreign, "persist", persistMode, "state_dir", stateDir)
+	log.Info("executor starting", "version", version, "backend", backend, "iptables", ver, "foreign_edits", set.foreign, "persist", set.persist, "state_dir", stateDir)
 
 	eng := executor.NewEngine(executor.Config{
 		StateDir:      stateDir,
-		ForeignEdits:  foreign == "allow",
+		ForeignEdits:  set.foreign == "allow",
 		MinTimer:      minTimer,
 		MaxTimer:      maxTimer,
-		ExtraPrefixes: extra,
+		ExtraPrefixes: set.extra,
 		Backend:       backend,
 		ReadOnly:      readOnly,
-		PersistMode:   persistMode,
+		PersistMode:   set.persist,
 		PersistFile:   env("RULEWARDEN_PERSIST_FILE", executor.DefaultPersistFile),
 		PersistPlugin: env("RULEWARDEN_PERSIST_PLUGIN", executor.DefaultPersistPlugin),
 		Version:       version,
@@ -214,8 +260,8 @@ func run(cmd, socket string, log *slog.Logger) error {
 		log.Info("rollback-pending complete")
 		return nil
 	}
-	if timerErr != nil {
-		return timerErr
+	if err := errors.Join(settingsErr, timerErr); err != nil {
+		return err
 	}
 
 	srv := &executor.Server{
