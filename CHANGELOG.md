@@ -112,7 +112,9 @@ All notable changes to this project are documented here. The format follows
   rulewarden-owned and unowned rules are restored, and rules a tool added since (for example
   a Docker MASQUERADE in nat POSTROUTING) are kept. A missing rulewarden hook inside Docker's
   DOCKER-USER chain can now be restored without unlocking Docker.
-- A confirmed apply that deletes a chain no longer leaves drift on that chain.
+- A confirmed apply that deletes a chain no longer leaves drift on that chain. On a host that
+  ran an earlier build and already shows that drift, adopt it once on that chain (Drift →
+  Adopt), or confirm any new version that touches the chain.
 
 - MVP: the privileged executor (atomic per-chain apply with `iptables-restore`, journal,
   backend-owned rollback timer, three-way merge rollback, phase-2 chain deletion) and the
