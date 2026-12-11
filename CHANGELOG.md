@@ -39,7 +39,7 @@ All notable changes to this project are documented here. The format follows
   (CRITICAL and HIGH) and started once before anything is pushed. Releases get `X.Y.Z`, `X.Y`,
   `X` and `latest`; `main` gets `edge` and `sha-<7>`. Pushes carry max-mode provenance and a
   BuildKit SBOM; SPDX SBOMs are attached to the GitHub release.
-- Fuzzing: a `fuzz` job (4 targets, 60 s each) on every PR and a nightly 10-minute run.
+- Fuzzing: a `fuzz` job (5 targets, 60 s each) on every PR and a nightly 10-minute run.
 - A `dependency-review` job on pull requests (fails on HIGH or worse).
 - `rulewarden-executor version` prints the build version; the release smoke run checks it.
 - Users and audit: Security settings (idle timeout 5–240 min, session lifetime 1–72 h,
@@ -128,6 +128,13 @@ All notable changes to this project are documented here. The format follows
 - `rulewarden restore` refuses when the executor answers with an error reply, not only when it
   returns its status.
 - A manual rollback is audited with the acting session.
+- Usernames are at most 64 characters. Sign-in refuses a longer name before any lookup, and the
+  login page and audit events keep at most 64 characters of what was typed. Setup shows a
+  message for a long name.
+- The access log and the internal-error log keep at most 512 bytes of the request path and 32
+  of the method.
+- A bad `RULEWARDEN_MIN_TIMER` or `RULEWARDEN_MAX_TIMER` no longer blocks start-up recovery or
+  `rulewarden-executor rollback-pending`; `serve` recovers first and then refuses to start.
 - The vendored htmx and SortableJS files have their SHA-256 recorded in
   `internal/web/vendor.sha256`, and a test checks them.
 - The status labels on History, the dashboard and the version page now read as the UI

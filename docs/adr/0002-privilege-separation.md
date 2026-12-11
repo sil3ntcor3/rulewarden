@@ -56,6 +56,10 @@ its mounts, load kernel modules, use `mount` or `ptrace`, or escape through `CAP
   chain's base hash).
 - Enforces a mandatory rollback timer in [15, 600] seconds, one pending apply at a time, and a
   rate limit on applies.
+  *As built (2026-12-11).* No apply rate limit was built. One pending apply at a time and the
+  mandatory timer bound what a peer can do, and the executor refuses to start with a timer
+  window outside [15, 600] seconds. A rate limit would not bound a compromised web service,
+  which can apply and confirm any valid rule (threat model E2).
 - Checks the peer uid with `SO_PEERCRED`. The socket is `0660` on a volume mounted only into the
   two services.
 - Logs every operation to stdout as structured JSON. This is a second audit trail that web
