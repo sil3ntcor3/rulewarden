@@ -38,6 +38,8 @@ type Deps struct {
 	Version string
 	TempDir string           // where the database copy goes; the CLI passes cfg.DataDir
 	Now     func() time.Time // default time.Now
+
+	afterPendingCheck func() // test hook: runs between the pending check and the snapshot
 }
 
 const retry = "confirm it or roll it back, then run the backup again"
@@ -81,6 +83,10 @@ func Create(ctx context.Context, d Deps, w io.Writer) (*archive.Manifest, error)
 		return nil, fmt.Errorf("check pending apply: %w", err)
 	}
 
+	if d.afterPendingCheck != nil {
+		d.afterPendingCheck()
+	}
+
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return nil, err
@@ -89,6 +95,13 @@ func Create(ctx context.Context, d Deps, w io.Writer) (*archive.Manifest, error)
 	defer func() { _ = os.Remove(tmp) }()
 	if err := d.Store.Backup(ctx, tmp); err != nil {
 		return nil, fmt.Errorf("copy database: %w", err)
+	}
+	// An apply may have started after the check above and before the snapshot.
+	switch pending, err := store.BackupFileHasPending(ctx, tmp); {
+	case err != nil:
+		return nil, fmt.Errorf("check database copy: %w", err)
+	case pending:
+		return nil, pendingErr("an apply started during the backup")
 	}
 	schema, err := d.Store.SchemaVersion(ctx)
 	if err != nil {

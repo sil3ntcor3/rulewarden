@@ -187,6 +187,30 @@ func TestCreateRefusesStorePending(t *testing.T) {
 	noTemp(t, d.TempDir)
 }
 
+func TestCreateRefusesApplyStartedAfterCheck(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	alice, _ := s.CreateUser(ctx, store.NewUser{Username: "alice", PasswordHash: "$argon2id$x", Role: store.RoleAdmin})
+	d := deps(t, s, &fakeExporter{exports: []*executor.ExportState{goodExport(), goodExport()}})
+	d.afterPendingCheck = func() {
+		v, err := s.InsertVersion(ctx, store.NewVersion{Kind: store.KindApply, Status: store.StatusPending, AuthorID: alice.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertApply(ctx, store.Apply{ApplyID: "ap-late", VersionID: v.ID, RequestedBy: alice.ID, RollbackSeconds: 60, Deadline: time.Now().Add(time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var buf bytes.Buffer
+	if _, err := Create(ctx, d, &buf); !errors.Is(err, ErrPending) {
+		t.Fatalf("err = %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Error("wrote output")
+	}
+	noTemp(t, d.TempDir)
+}
+
 func TestCreateDetectsChange(t *testing.T) {
 	cases := map[string]func(*executor.ExportState){
 		"hash":    func(e *executor.ExportState) { e.StateHash = "h2" },

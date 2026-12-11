@@ -115,3 +115,25 @@ func (s *Store) Backup(ctx context.Context, destPath string) (err error) {
 	}
 	return nil
 }
+
+// BackupFileHasPending reports whether the database copy at path, opened read-only,
+// holds an apply that is still pending. Backup uses it to prove the snapshot it took
+// carries no unconfirmed apply.
+func BackupFileHasPending(ctx context.Context, path string) (bool, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	u := url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return false, fmt.Errorf("store: open backup copy: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM applies WHERE outcome = ?`, string(OutcomePending)).Scan(&n); err != nil {
+		return false, fmt.Errorf("store: check backup copy: %w", err)
+	}
+	return n > 0, nil
+}
