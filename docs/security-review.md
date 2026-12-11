@@ -6,7 +6,7 @@
   changed this document.
 - **Result:** every threat in [threat-model.md](threat-model.md) §3 has a mitigation in the code
   and a test, a script or a configuration check that keeps running. The review fixed two Medium
-  and eight Low findings (F1–F10, §5) and corrected eleven rows of the threat model. It found
+  and nine Low findings (F1–F11, §5) and corrected eleven rows of the threat model. It found
   nothing rated High or Critical.
   Four of the six boxes in threat-model §5 are ticked. The nightly fuzz run and the image
   secret scans exist but had not run yet; their boxes stay open until they have.
@@ -52,8 +52,8 @@ Tests marked *(new)* were added by this review.
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| S1 | Per-IP bucket before any hashing `internal/auth/login.go:71`; names over 64 characters fail next, before any lookup or lockout key, after a dummy-hash check `internal/auth/login.go:77`; defaults 5/min, burst 10 `internal/auth/service.go:69`; lockout 10 failures `internal/auth/service.go:60`; hashing bounded `internal/auth/password.go:146`; every attempt that does a password check (one hash through the two-slot limiter) audited one row each, with the name cut to 64 characters `internal/web/h_auth.go:93`, `internal/web/h_auth.go:103`; attempts refused before any check are counted and audited as `auth.login_throttled` once per reason and refill period `internal/auth/throttle.go:46`, `internal/web/h_auth.go:144`: the per-IP limit per client `internal/auth/throttle.go:115`, and a request that ended waiting for a hashing slot or an attempt on a locked account (at login or the second factor) for the whole process `internal/auth/service.go:175`, `internal/auth/service.go:184` | `TestLoginRateLimitedBeforeHashing`, `TestLoginLockoutEscalation`, `TestLoginLockoutUnknownUserLooksTheSame`, `TestLoginSuccessAndGenericFailures`, `TestTOTPFailuresLockAccount`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginThrottleReportedOncePerWindow` *(new)*, `TestLoginBusyReportedOncePerWindow` *(new)*, `TestLockedRefusalsReportedOncePerWindow` *(new)*, `TestBusyLoginsAuditedOncePerWindow` *(new)*, `TestLoginRejectsOverLongUsername` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestUsernameLength` *(new)* | Fixed (F5, F7) |
-| S2 | `__Host-` cookie `internal/auth/session.go:20`, attributes `internal/auth/session.go:224`; IDs stored as SHA-256 `internal/auth/session.go:39`; rotation after 2FA `internal/auth/mfa.go:124`; pre-login session deleted `internal/auth/login.go:132`; role change ends all sessions `internal/auth/users.go:110` | `TestCookies`, `TestSessionTimeouts`, `TestSessionValidation` (includes the role change), `TestLoginRehashAndPreviousSession`, `TestEndSessions` | Holds, corrected (a role change ends the user's sessions; it does not rotate the ID) |
+| S1 | Per-IP bucket before any hashing `internal/auth/login.go:77`; names over 64 characters fail next, before any lookup or lockout key, after a dummy-hash check `internal/auth/login.go:83`; defaults 5/min, burst 10 `internal/auth/service.go:69`; lockout 10 failures `internal/auth/service.go:60`; hashing bounded `internal/auth/password.go:146`; every attempt whose password check finishes (one hash through the two-slot limiter) is counted and audited one row each, even if the client has gone since, with the name cut to 64 characters `internal/auth/login.go:166`, `internal/web/h_auth.go:93`, `internal/web/h_auth.go:105`; a request that ends before its check finishes is a busy refusal for every name alike, and the hash result is dropped (F11) `internal/auth/password.go:173`, `internal/auth/login.go:186`; attempts refused before any check are counted and audited as `auth.login_throttled` once per reason and refill period `internal/auth/throttle.go:46`, `internal/web/h_auth.go:146`: the per-IP limit per client `internal/auth/throttle.go:115`, and a request that ended waiting for a hashing slot or an attempt on a locked account (at login or the second factor) for the whole process `internal/auth/service.go:175`, `internal/auth/service.go:184` | `TestLoginRateLimitedBeforeHashing`, `TestLoginLockoutEscalation`, `TestLoginLockoutUnknownUserLooksTheSame`, `TestLoginSuccessAndGenericFailures`, `TestTOTPFailuresLockAccount`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginThrottleReportedOncePerWindow` *(new)*, `TestLoginBusyReportedOncePerWindow` *(new)*, `TestLockedRefusalsReportedOncePerWindow` *(new)*, `TestBusyLoginsAuditedOncePerWindow` *(new)*, `TestRequestEndingDuringHashIsBusy` *(new)*, `TestLoginEndingDuringHashIsBusy` *(new)*, `TestLoginAndSecondFactorLockoutsAreAudited` *(new)*, `TestLoginRejectsOverLongUsername` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestUsernameLength` *(new)* | Fixed (F5, F7, F11) |
+| S2 | `__Host-` cookie `internal/auth/session.go:20`, attributes `internal/auth/session.go:224`; IDs stored as SHA-256 `internal/auth/session.go:39`; rotation after 2FA `internal/auth/mfa.go:124`; pre-login session deleted `internal/auth/login.go:138`; role change ends all sessions `internal/auth/users.go:110` | `TestCookies`, `TestSessionTimeouts`, `TestSessionValidation` (includes the role change), `TestLoginRehashAndPreviousSession`, `TestEndSessions` | Holds, corrected (a role change ends the user's sessions; it does not rotate the ID) |
 | S3 | Token only while no users exist `internal/auth/setup.go:22`; constant-time compare `internal/auth/setup.go:46`; single use, one transaction `internal/auth/setup.go:83` | `TestFirstRunSetup`, `TestSetupTokens` | Holds |
 | S4 | `X-Forwarded-For` only from trusted peers, right-most untrusted hop `internal/web/middleware.go:69` | `TestClientIPFromTrustedProxies` *(new)*, `TestAccessLogHasClientIP` | Holds |
 | S5 | Mode 0660 `internal/executor/server.go:70`; `SO_PEERCRED` `internal/executor/server.go:119`; uid check `internal/executor/server.go:138`; socket volume shared by the two services only `docker-compose.yml:34` | `TestListenSocketMode` *(new)*, `TestServeConnOverUnixSocket` (peer refused), `TestSocketRoundTrip` (integration) | Holds, corrected (uid 0 is also admitted, for the local CLI) |
@@ -97,7 +97,7 @@ Tests marked *(new)* were added by this review.
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
 | D1 | Lockout analysis `internal/lockout/probes.go:48`; typed phrase `internal/web/h_draft.go:295`; rollback payload `--test` before apply `internal/executor/engine.go:252`; timer `internal/executor/engine.go:298`; scans don't re-insert a missing hook `internal/web/hookrepair.go:208` | `TestAnalyzeLockout`, `TestRiskyApplyNeedsPhrase`, `TestTimerFiresWithFakeClock`, `TestTimeoutRollsBack`, `TestShutdownRollsBack`, `TestRestartRollsBack`, `TestScanDoesNotReinsertMissingHook` | Holds |
-| D2 | Two hashes at a time on every path `internal/auth/limiter.go:25`. Before hashing: login spends a per-IP token `internal/auth/login.go:71`; setup checks the setup token, and exists only while there are no users `internal/auth/setup.go:72`; step-up `internal/auth/mfa.go:305`, password change `internal/auth/users.go:59` and the second factor `internal/auth/mfa.go:96` need a session that passed the password and stop at an account lockout, which their failures count towards. Audit rows: every `auth.login_failed` row stands for one hash through the limiter, so Argon2id throughput bounds them; refusals that hash nothing (per-IP limit, busy, locked account) are counted per window (F7). Body limit `internal/web/middleware.go:183`; header limit `cmd/rulewarden/main.go:333`; usernames at most 64 characters `internal/store/users.go:94`; request path and method cut in logs `internal/web/middleware.go:153` | `TestLimiterBoundsConcurrentHashes`, `TestLoginRateLimitedBeforeHashing`, `TestSetupChecksTokenBeforeHashing` *(new)*, `TestLoginBusyReportedOncePerWindow` *(new)*, `TestBusyLoginsAuditedOncePerWindow` *(new)*, `TestReauthLockoutIsAudited`, `TestTOTPFailuresLockAccount`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestAccessLogBoundsRequestFields` *(new)* | Fixed (F5, F6, F7, F8) and corrected (the per-IP limit guards login only; the other paths are bounded as listed) |
+| D2 | Two hashes at a time on every path `internal/auth/limiter.go:25`. Before hashing: login spends a per-IP token `internal/auth/login.go:77`; setup checks the setup token, and exists only while there are no users `internal/auth/setup.go:72`; step-up `internal/auth/mfa.go:315`, password change `internal/auth/users.go:59` and the second factor `internal/auth/mfa.go:96` need a session that passed the password and stop at an account lockout, which their failures count towards. Audit rows: at sign-in, each `auth.login_failed` row for a wrong name or password stands for one finished hash through the limiter, so Argon2id throughput bounds them; at the second step each wrong code counts towards the lockout, which ends the pending session; refusals that finish no check (per-IP limit, busy, locked account) are counted per window (F7, F11). Body limit `internal/web/middleware.go:183`; header limit `cmd/rulewarden/main.go:333`; usernames at most 64 characters `internal/store/users.go:94`; request path and method cut in logs `internal/web/middleware.go:153` | `TestLimiterBoundsConcurrentHashes`, `TestLoginRateLimitedBeforeHashing`, `TestSetupChecksTokenBeforeHashing` *(new)*, `TestLoginBusyReportedOncePerWindow` *(new)*, `TestBusyLoginsAuditedOncePerWindow` *(new)*, `TestRequestEndingDuringHashIsBusy` *(new)*, `TestReauthLockoutIsAudited`, `TestTOTPFailuresLockAccount`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestAccessLogBoundsRequestFields` *(new)* | Fixed (F5, F6, F7, F8, F11) and corrected (the per-IP limit guards login only; the other paths are bounded as listed) |
 | D3 | Bounded settings `internal/auth/security.go:50` | `TestSecurityValidate`, `TestUnlockWithoutStepUp`, `TestRecoverUnlock`, `TestPhantomLockouts` | Holds |
 | D3b | `recover` `internal/recovery/recovery.go:38` | `TestNoGrantSubcommands`, `TestRecoverResetPassword`, `TestRecoverReset2FA` | Accepted (as in the threat model) |
 | D4 | One pending apply `internal/executor/engine.go:181`; confirm by requester or admin `internal/web/h_draft.go:459`; any operator may roll back | `TestSinglePendingAndPolicy` (integration), `TestTimeoutRollsBack`, `TestOnlyRequesterOrAdminConfirms` *(new)* | Holds, corrected (any operator can roll back, not only an admin) |
@@ -138,8 +138,8 @@ in-memory maps. Each one is bounded:
 
 | Input | Where it goes | Bound |
 |---|---|---|
-| Login and setup username | Lookup, phantom-lockout key, audit, page | 64 characters (F5): `internal/auth/login.go:77`, `internal/store/users.go:94` |
-| Login password | Argon2id | Over 1,024 bytes it is checked as empty against the dummy hash `internal/auth/login.go:14` |
+| Login and setup username | Lookup, phantom-lockout key, audit, page | 64 characters (F5): `internal/auth/login.go:83`, `internal/store/users.go:94` |
+| Login password | Argon2id | Over 1,024 bytes it is checked as empty against the dummy hash `internal/auth/login.go:15` |
 | Setup password | Password policy, then Argon2id only after a valid token (F8) | 12–256 characters `internal/auth/policy.go:25` |
 | Setup token | SHA-256, constant-time compare, before any hashing (F8) | Never stored or logged in clear `internal/auth/setup.go:46` |
 | 2FA code and kind | Compared only (the session already passed the password) | Not stored or logged |
@@ -229,7 +229,7 @@ does not change settings (§6).
 ## 5. Fixed in this review
 
 Each fix is its own commit on the review PR, named here by its subject, with a test that
-failed first. Two Medium and eight Low; none was High or Critical.
+failed first. Two Medium and nine Low; none was High or Critical.
 
 - **F1** (Low) `fix(executor): limit the rollback timer window to 15-600 s at start-up`. The
   executor refuses to start unless `RULEWARDEN_MIN_TIMER` and `RULEWARDEN_MAX_TIMER` lie
@@ -251,9 +251,9 @@ failed first. Two Medium and eight Low; none was High or Critical.
   `TestVendoredJSChecksums` fails on any mismatch or unrecorded file.
 - **F5** (Medium) `fix(auth): bound the username length at login`. Usernames are at most 64
   characters, the forms' `maxlength`: the store refuses longer ones at creation and setup
-  (`internal/store/users.go:94`), login fails a longer name right after the per-IP bucket and
-  before any lookup or lockout key (`internal/auth/login.go:77`), and the login page and audit
-  events carry at most 64 characters of what was typed (`internal/auth/login.go:21`). Tests:
+  (`internal/store/users.go:94`), login fails a longer name after the per-IP bucket and a
+  dummy-hash check, before any lookup or lockout key (`internal/auth/login.go:83`), and the login page and audit
+  events carry at most 64 characters of what was typed (`internal/auth/login.go:22`). Tests:
   `TestLoginRejectsOverLongUsername`, `TestUsernameLength`, `TestLoginUsernameIsBounded`.
   `fix(web): name only the length rule in the username error` makes the setup and user-creation
   messages say what is checked (1–64 characters); no character rule was added.
@@ -266,17 +266,19 @@ failed first. Two Medium and eight Low; none was High or Critical.
   its bucket runs dry and then at most once per refill period (burst/rate, 2 minutes with the
   defaults) while it stays refused (`internal/auth/throttle.go:115`), and web audits that as
   `auth.login_throttled` with a reason and the number of refused attempts
-  (`internal/web/h_auth.go:144`). A follow-up commit before any release, `fix(web): report busy
+  (`internal/web/h_auth.go:146`). A follow-up commit before any release, `fix(web): report busy
   login refusals once per window`, closes the remaining per-request paths. The per-IP map has a
   cap, and a source with more addresses than the cap meets fresh buckets. So refusals that do
   no password check are now also counted for the whole process, one report per reason and
   window: a request that ended while waiting for a hashing slot (`busy`), and an attempt on a
   locked or simulated-locked account at login or at the second factor (`locked`)
   (`internal/auth/service.go:175`, `internal/auth/service.go:184`). A name over 64 characters
-  is checked against the dummy hash (`internal/auth/login.go:77`). Every `auth.login_failed`
-  row therefore stands for one hash through the two-slot limiter, and Argon2id throughput
-  bounds those rows. A pending count is reported by the next refusal after its window ends;
-  if refusals stop, it stays unreported. Tests: `TestLoginThrottleReportedOncePerWindow`,
+  is checked against the dummy hash (`internal/auth/login.go:83`). Every sign-in
+  `auth.login_failed` row for a wrong name or password therefore stands for one finished hash
+  through the two-slot limiter, and Argon2id throughput bounds those rows. A pending count is
+  reported by the next refusal of the same kind (for the per-IP limit, from the same client)
+  after its window ends; if those refusals stop, or the client's bucket is evicted, it stays
+  unreported. Tests: `TestLoginThrottleReportedOncePerWindow`,
   `TestLoginBusyReportedOncePerWindow`, `TestLockedRefusalsReportedOncePerWindow`,
   `TestOversizedLoginIsThrottledAndAudited`, `TestBusyLoginsAuditedOncePerWindow`.
 - **F8** (Low) `fix(auth): check the setup token before hashing the password`. Setup hashed
@@ -289,6 +291,20 @@ failed first. Two Medium and eight Low; none was High or Critical.
 - **F10** (Low) `test(executor): socket request decoding, hostile dispatch and export-state
   table tests, fuzz target`. The executor refuses data after the first JSON value of a
   request (`internal/executor/server.go:158`, `TestDecodeRequest`).
+- **F11** (Low) `fix(auth): treat a request that ends during hashing as busy`. This was already
+  on `main`. A sign-in request that ended while its password was being hashed still had its
+  result used. The store writes after it then failed, so for a known name the attempt was
+  neither counted towards the lockout nor audited, and it answered with an internal error,
+  while an unknown name answered as a wrong password. Now a hash that does not finish before
+  the request ends returns no result (`internal/auth/password.go:173`), and an ended request
+  never takes a free slot (`internal/auth/limiter.go:26`). The sign-in steps answer any error
+  caused by the request ending as a counted busy refusal, the same for every name
+  (`internal/auth/login.go:186`). A check that did finish is counted towards the lockout, and
+  its row written, even if the client has gone since (`internal/auth/login.go:166`). Step-up
+  and password change drop the result the same way and count nothing. Tests:
+  `TestRequestEndingDuringHashIsBusy`, `TestRecoveryCodeEndingDuringHashIsBusy`,
+  `TestLoginEndingDuringHashIsBusy`. `TestLoginAndSecondFactorLockoutsAreAudited` checks
+  that sign-in and second-factor lockouts still write `auth.locked`.
 
 ## 6. Accepted risks
 

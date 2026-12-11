@@ -139,13 +139,18 @@ All notable changes to this project are documented here. The format follows
 - Sign-in attempts refused before any password or code check are no longer audited one row
   each. They are counted and audited as `auth.login_throttled`, with a `reason` and the number
   of refused attempts, at most once per refill period (2 minutes with the defaults). The
-  per-IP limit (`ip_limit`) counts per client. A request that ended while waiting for a
-  hashing slot (`busy`) and an attempt on a locked account at sign-in (`locked`) count for the
-  whole process. A pending count is written by the next refusal after the period ends. Every
-  attempt that does a password check is still audited as `auth.login_failed`; a name over 64
+  per-IP limit (`ip_limit`) counts per client. A request that ended before its check finished
+  (`busy`) and an attempt on a locked account at sign-in (`locked`) count for the whole
+  process. A pending count is written by the next refusal of the same kind (for the per-IP
+  limit, from the same client) after the period ends; a per-IP count is dropped if the
+  client's bucket is evicted. Every attempt whose password check finishes is still counted
+  and audited as `auth.login_failed`; a name over 64
   characters is now checked against the dummy hash like an unknown name. Syslog forwards the
   new type at severity 4.
 - First-run setup checks the setup token before it hashes the password.
+- A sign-in request that ends while its password is being hashed is answered and counted as
+  busy, the same for every name. Before, a known name answered with an internal error and the
+  attempt was neither counted towards the lockout nor audited.
 - The access log and the internal-error log keep at most 512 bytes of the request path and 32
   of the method.
 - The vendored htmx and SortableJS files have their SHA-256 recorded in

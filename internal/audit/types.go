@@ -24,7 +24,7 @@ type Type string
 const (
 	AuthLogin          Type = "auth.login"
 	AuthLoginFailed    Type = "auth.login_failed"
-	AuthLoginThrottled Type = "auth.login_throttled" // the per-IP limit refused logins; once per window
+	AuthLoginThrottled Type = "auth.login_throttled" // sign-ins refused before any check (per-IP limit, busy, locked), counted; one event per reason and window
 	AuthLogout         Type = "auth.logout"
 	AuthLocked         Type = "auth.locked"
 	TwoFAEnabled       Type = "2fa.enabled"
