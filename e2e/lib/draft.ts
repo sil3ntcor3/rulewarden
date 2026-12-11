@@ -1,5 +1,5 @@
 import { expect, type Page, type Response, type TestInfo } from '@playwright/test';
-import { assertRunnerHost, liveChain } from './host.js';
+import { chainExists, liveChain } from './host.js';
 
 export interface RuleSpec {
   /** "all" or a protocol name from the Protocol list. */
@@ -177,16 +177,6 @@ export async function revertToBootstrap(page: Page): Promise<void> {
   await expect(page.getByText(/This draft restores/)).toBeVisible();
   await applyDraft(page, { comment: 'e2e revert to first version', timer: 60 });
   await confirmApply(page);
-}
-
-export function chainExists(chain: string): boolean {
-  assertRunnerHost();
-  try {
-    liveChain('filter', chain);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Live `-S` text of a chain, or '' when the chain does not exist. */

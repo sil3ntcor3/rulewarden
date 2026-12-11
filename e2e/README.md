@@ -40,7 +40,7 @@ rely on earlier ones. The per-test timeout is 120 s.
 | `04-lockout-warning` | A draft that drops 22/tcp shows the lockout analysis and keeps Apply disabled until the typed phrase is entered. It never applies. |
 | `05-revert` | Revert to the bootstrap version through the normal flow, leaving the ruleset as it was before the specs. |
 | `06-keyboard-reorder` | Move rules with the keyboard only; the diff shows the move. |
-| `07-accessibility` | An axe scan of the login page, dashboard, ruleset browser, history, drift, coexistence, audit, settings and rule editor, in both themes. Read-only. |
+| `07-accessibility` | An axe scan of the login page, dashboard, ruleset index (`/ruleset`, where it redirects), ruleset browser, history, drift, coexistence, audit, settings and rule editor, in both themes. Read-only. |
 
 Addresses are RFC 5737 documentation addresses and the user is `alice`.
 
