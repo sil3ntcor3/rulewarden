@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Security review against the threat model (`docs/security-review.md`): file:line evidence and a
+  test or check for every threat, a socket and a workflow attack pass, the live repository
+  settings, and the accepted risks. The threat model is corrected where it disagreed with the
+  code, and its §5 checklist links each lasting check.
+- Lasting security checks: a route-table test that every route and error path carries the
+  security headers, and that every route has an expected role and is denied below it; socket
+  tests and a fuzz target for executor request decoding (in the CI `fuzz` job and the nightly
+  run); `scripts/workflow-policy.sh` and actionlint in the CI `lint` job; Trivy secret scans of
+  both images in the CI `images` job and in the release; tests for login throttling, proxy
+  headers, output escaping, confirm rights, the self-signed certificate and the socket mode.
+- The CI coverage gate includes `internal/archive` and `internal/backup`.
 - Backup and restore: `rulewarden backup` writes one tar archive (manifest, the web database
   with an empty `sessions` table, the last confirmed ruleset and the apply outcomes) to stdout
   through a new read-only `export-state` executor operation, and refuses while an apply or hook
@@ -110,6 +121,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The executor checks `rollback_seconds` against 15–600 s before converting it to a duration,
+  and refuses data after the JSON request on its socket.
+- The executor refuses to start unless `RULEWARDEN_MIN_TIMER` and `RULEWARDEN_MAX_TIMER` lie
+  within 15–600 s and the minimum is not above the maximum.
+- `rulewarden restore` refuses when the executor answers with an error reply, not only when it
+  returns its status.
+- A manual rollback is audited with the acting session.
+- The vendored htmx and SortableJS files have their SHA-256 recorded in
+  `internal/web/vendor.sha256`, and a test checks them.
 - The status labels on History, the dashboard and the version page now read as the UI
   specification words them.
 - A LOG rule's `--log-prefix` is now rejected when it contains a quote or a backslash, for new
