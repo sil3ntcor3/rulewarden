@@ -15,7 +15,7 @@ import (
 
 // Errors returned by RestoreWeb.
 var (
-	ErrPeerRunning = errors.New("the executor is running: stop the stack first (docker compose stop)")
+	ErrPeerRunning = errors.New("the executor is running: stop the stack first (docker compose down)")
 	ErrNotEmpty    = errors.New("the data directory already holds a database: pass --replace to overwrite it")
 	ErrTooNew      = errors.New("the archive was made by a newer rulewarden: install that version or newer to restore it")
 )
@@ -70,9 +70,10 @@ func RestoreWeb(ctx context.Context, r io.Reader, dataDir string, replace bool, 
 		return nil, fmt.Errorf("%w: database schema %d does not match the manifest's %d", archive.ErrCorrupt, got, want)
 	}
 
-	// Every check passed: from here on the old database may go.
+	// Every check passed: from here on the old database's journals may go. The rename
+	// below replaces rulewarden.db itself atomically.
 	if replace {
-		for _, p := range []string{db, db + "-wal", db + "-shm"} {
+		for _, p := range []string{db + "-wal", db + "-shm"} {
 			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return nil, fmt.Errorf("remove %s: %w", p, err)
 			}

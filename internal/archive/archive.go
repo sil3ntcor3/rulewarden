@@ -318,12 +318,14 @@ func extractOne(tr *tar.Reader, hdr *tar.Header, listed map[string]Entry, seen, 
 	}
 	h := sha256.New()
 	var dst io.Writer = h
+	var tmp *os.File
 	if wantKeep[hdr.Name] {
 		f, cerr := os.CreateTemp(dir, ".restore-*")
 		if cerr != nil {
 			return fmt.Errorf("archive: temp file: %w", cerr)
 		}
 		files[hdr.Name] = f.Name()
+		tmp = f
 		defer func() {
 			if cerr := f.Close(); err == nil && cerr != nil {
 				err = fmt.Errorf("archive: close temp file: %w", cerr)
@@ -340,6 +342,11 @@ func extractOne(tr *tar.Reader, hdr *tar.Header, listed map[string]Entry, seen, 
 	}
 	if n != e.Size || hex.EncodeToString(h.Sum(nil)) != e.SHA256 {
 		return corrupt("member %s does not match its manifest entry", hdr.Name)
+	}
+	if tmp != nil {
+		if serr := tmp.Sync(); serr != nil {
+			return fmt.Errorf("archive: sync temp file: %w", serr)
+		}
 	}
 	return nil
 }
