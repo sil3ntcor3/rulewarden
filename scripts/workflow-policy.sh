@@ -2,7 +2,7 @@
 # Static policy checks for GitHub Actions workflows. Read-only; uses only awk and POSIX sh.
 #
 # Usage: sh scripts/workflow-policy.sh [DIR]     (DIR defaults to .github/workflows)
-# Exit 0 when every *.yml in DIR passes; otherwise prints "file:line: reason" and exits 1.
+# Exit 0 when every *.yml and *.yaml in DIR passes; otherwise prints "file:line: reason" and exits 1.
 #
 # Rules:
 #   1. No pull_request_target anywhere.
@@ -14,6 +14,9 @@
 # accepts @sha256:<64 lowercase hex> or a digest expression @${{ ... }} (release.yml scans the
 # digest its own publish job produced). `docker run` lines are out of scope: they run images built
 # in the same job, and the pin of the actionlint image is reviewed by hand.
+#
+# Limits: the checks are line-based by design. Flow-style steps (`- { uses: ... }`) and a space
+# before the colon (`uses :`) are not detected; actionlint does not flag them either.
 set -eu
 
 DIR="${1:-.github/workflows}"
@@ -21,7 +24,7 @@ DIR="${1:-.github/workflows}"
 
 status=0
 found=0
-for f in "$DIR"/*.yml; do
+for f in "$DIR"/*.yml "$DIR"/*.yaml; do
   [ -f "$f" ] || continue
   found=1
   awk -v name="$(basename "$f")" '
@@ -66,5 +69,5 @@ for f in "$DIR"/*.yml; do
     }
   ' "$f" || status=1
 done
-[ "$found" -eq 1 ] || { echo "workflow-policy: no *.yml files in $DIR" >&2; exit 2; }
+[ "$found" -eq 1 ] || { echo "workflow-policy: no *.yml or *.yaml files in $DIR" >&2; exit 2; }
 exit "$status"

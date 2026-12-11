@@ -33,6 +33,18 @@ expect_fail prt.yml "pull_request_target" 3
 expect_fail docker-tag.yml "@sha256:" 11
 expect_fail no-perms.yml "top-level permissions" 1
 
+expect_fail quoted-tag.yml "pinned to a 40-character commit SHA" 9
+expect_fail upper-sha.yml "pinned to a 40-character commit SHA" 9
+expect_pass sha-comment.yml
+expect_pass image-expr.yml
+# GitHub also runs *.yaml.
+expect_fail yaml-ext.yaml "pinned to a 40-character commit SHA" 9
+
+# Only *.yaml present still counts as workflows; an empty directory is an error.
+rm -rf "$TMP/e"; mkdir "$TMP/e"; rc=0
+sh "$SUT" "$TMP/e" >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "empty dir: expected exit 2, saw $rc"
+
 # A missing directory is an error, not a pass.
 rc=0; sh "$SUT" "$TMP/missing" >/dev/null 2>&1 || rc=$?
 [ "$rc" -ne 0 ] || fail "missing dir: expected non-zero exit"

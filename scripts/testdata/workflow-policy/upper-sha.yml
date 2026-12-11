@@ -1,0 +1,9 @@
+name: upper
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789ABCDEF0123456789ABCDEF01234567
