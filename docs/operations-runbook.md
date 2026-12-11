@@ -241,7 +241,9 @@ Two things start it:
 
 3. The gate job then checks that a CI run on a push succeeded for that exact commit, and that
    the commit is the tip of `main` or one of its ancestors. If either check fails, nothing is
-   built or pushed.
+   built or pushed. If you pushed the tag before CI on that commit finished, the gate fails:
+   wait until CI is green, then re-run the Release workflow run for the tag from the Actions
+   page.
 4. The `publish` job builds both images for linux/amd64 and linux/arm64, scans all four with
    Trivy (CRITICAL and HIGH, unfixed ones ignored) and starts each once with `version`, which
    must print exactly the version. Only after that does it log in and push. The push is a
@@ -279,7 +281,10 @@ Two things start it:
 - **Never** remove a required check from the branch protection settings, or bypass it, to get
   a change merged.
 - **E2E failures.** The `e2e` job uploads an artifact named `e2e-failure` (Playwright traces
-  and the compose logs; the test credentials file is not included). Download it and open a
-  trace with `npx playwright show-trace <trace.zip>`. The job also fails when the runner's
+  and the compose logs; the test credentials file is not included). The traces and
+  `compose.log` still contain the throwaway stack's admin password, TOTP secret and setup
+  token. That stack is discarded with the runner, so they open nothing, but treat the artifact
+  as sensitive and don't paste it into issues. Download it and open a trace with
+  `npx playwright show-trace <trace.zip>`. The job also fails when the runner's
   ruleset differs from its baseline after the tests, and the log then shows the diff. See
   [`e2e/README.md`](../e2e/README.md).

@@ -52,8 +52,10 @@ A failed job uploads the artifact `e2e-failure`, kept for 7 days:
   Playwright keeps with it.
 - `compose.log`: `docker compose logs` of the web and executor containers.
 
-The credentials file (`e2e/.auth/alice.json`) is not uploaded. Download and unzip the artifact,
-then open a trace:
+The credentials file (`e2e/.auth/alice.json`) is not uploaded, but the traces and `compose.log`
+still contain the throwaway stack's admin password, TOTP secret and setup token. The stack is
+discarded with the runner, so they open nothing, but treat the artifact as sensitive and don't
+paste it into issues. Download and unzip the artifact, then open a trace:
 
 ```bash
 cd e2e && npx playwright show-trace path/to/trace.zip
