@@ -22,9 +22,12 @@ test('revert to the bootstrap version', async ({ page }) => {
   await revertToBootstrap(page);
 
   // The final ruleset must equal the baseline taken before any spec ran, so the revert must
-  // also have removed the chain and hook that spec 02 created. If it did not, remove them
-  // through the UI here.
-  if (rwInputLeftover()) {
+  // also have removed the chain and hook that spec 02 created. A leftover is a revert
+  // regression: report it, but still remove them through the UI so the baseline compare and
+  // the later specs see a clean ruleset.
+  const leftover = rwInputLeftover();
+  expect.soft(leftover, 'revert to bootstrap left RW-INPUT or its hook behind').toBe(false);
+  if (leftover) {
     await removeRwInputViaUi(page);
   }
   expect(rwInputLeftover()).toBe(false);
