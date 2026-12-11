@@ -279,6 +279,12 @@ var cheap = auth.Params{Memory: 64, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWith(t, nil)
+}
+
+// newHarnessWith is newHarness with a hook to change the auth configuration.
+func newHarnessWith(t *testing.T, mutate func(*auth.Config)) *harness {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(filepath.Join(dir, "rw.db"))
 	if err != nil {
@@ -292,7 +298,11 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	clk := newTestClock()
-	as, err := auth.New(st, box, auth.Config{PasswordParams: cheap, RecoveryParams: cheap, Clock: clk})
+	acfg := auth.Config{PasswordParams: cheap, RecoveryParams: cheap, Clock: clk}
+	if mutate != nil {
+		mutate(&acfg)
+	}
+	as, err := auth.New(st, box, acfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,4 +619,27 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+// A manual rollback is audited with the acting session, like every other request (R1).
+func TestManualRollbackIsAuditedWithSession(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.post("/ruleset/filter/RW-INPUT/rules", url.Values{"mode": {"form"}, "proto": {"tcp"}, "dport": {"443"}, "target": {"ACCEPT"}}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {"allow https"}, "timer": {"60"}}, http.StatusOK)
+	h.exec.mu.Lock()
+	pending := h.exec.pending
+	h.exec.mu.Unlock()
+	if pending == nil {
+		t.Fatal("apply did not reach the executor")
+	}
+	h.post("/apply/rollback", url.Values{"apply_id": {pending.ApplyID}}, http.StatusOK)
+	req, rb := h.auditRecords(audit.ApplyRequested), h.auditRecords(audit.ApplyRolledBack)
+	if len(req) != 1 || len(rb) != 1 {
+		t.Fatalf("apply.requested=%d apply.rolled_back=%d, want 1 each", len(req), len(rb))
+	}
+	if rb[0].ActorName != "alice" || rb[0].ActorIP != "127.0.0.1" || rb[0].Session == "" || rb[0].Session != req[0].Session {
+		t.Fatalf("apply.rolled_back = actor %q ip %q session %q, want alice, 127.0.0.1 and session %q",
+			rb[0].ActorName, rb[0].ActorIP, rb[0].Session, req[0].Session)
+	}
 }

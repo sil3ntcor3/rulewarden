@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -95,6 +96,7 @@ type Service struct {
 	policy    *PasswordPolicy
 	ipLimit   *IPLimiter
 	phantoms  *phantomLockouts
+	refusals  refusalCounts
 	dummyHash string
 	fallback  limits // defaults merged with Config overrides, used when no valid setting exists
 }
@@ -153,4 +155,38 @@ func (s *Service) HashPassword(ctx context.Context, password, username string) (
 		return "", err
 	}
 	return s.passwords.Hash(ctx, password)
+}
+
+// HashLimiter returns the limiter shared by password and recovery-code hashing.
+func (s *Service) HashLimiter() *Limiter { return s.limiter }
+
+// refusalCounts holds the process-wide report windows for sign-in refusals that are not
+// tied to one client: a request that ended before its check finished (waiting for a
+// hashing slot, during the hash, or in a store call), and an attempt on a locked account.
+// Neither finishes a password check, so neither is audited one row per request; the per-IP
+// map can be cycled past its cap, so a per-client count would not bound them either.
+type refusalCounts struct {
+	mu     sync.Mutex
+	busy   windowCount
+	locked windowCount
+}
+
+// lockedRefusal is the error for a sign-in attempt on a locked account.
+func (s *Service) lockedRefusal(retry time.Duration) error {
+	s.refusals.mu.Lock()
+	defer s.refusals.mu.Unlock()
+	report, n := s.refusals.locked.note(s.now(), s.ipLimit.refill())
+	return &ThrottledError{RetryAfter: retry, Account: true, Report: report, Refused: n}
+}
+
+// hashErr turns ErrBusy from a sign-in hash check into a counted *BusyError; other errors
+// pass through.
+func (s *Service) hashErr(err error) error {
+	if !errors.Is(err, ErrBusy) {
+		return err
+	}
+	s.refusals.mu.Lock()
+	defer s.refusals.mu.Unlock()
+	report, n := s.refusals.busy.note(s.now(), s.ipLimit.refill())
+	return &BusyError{Report: report, Refused: n, Err: err}
 }

@@ -1,0 +1,17 @@
+name: good
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567 # v4.0.0
+      - name: quoted
+        uses: "actions/setup-go@0123456789abcdef0123456789abcdef01234567"
+      - uses: ./.github/actions/local
+      - uses: docker://alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      - uses: example/thing@0123456789abcdef0123456789abcdef01234567
+        with:
+          image: docker.io/example/img:1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          other: sil3ntcor3/rulewarden@${{ needs.publish.outputs.web-digest }}

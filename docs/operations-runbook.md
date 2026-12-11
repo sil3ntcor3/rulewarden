@@ -152,9 +152,9 @@ An admin sets this up in Settings → Syslog (this needs a recent password confi
 
 What the collector receives: RFC 5424 messages, facility 13 (log audit), the event type as the
 message ID, and as the message body the event's NDJSON export line, byte for byte. Severity is
-4 (warning) for `auth.login_failed`, `auth.locked`, `apply.failed`, `apply.rolled_back` and
-`drift.detected`, and 5 (notice) for everything else. tcp and tls use octet-counting framing;
-udp sends one datagram per event.
+4 (warning) for `auth.login_failed`, `auth.login_throttled`, `auth.locked`, `apply.failed`,
+`apply.rolled_back` and `drift.detected`, and 5 (notice) for everything else. tcp and tls use
+octet-counting framing; udp sends one datagram per event.
 
 Delivery, and what to expect:
 

@@ -130,24 +130,45 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(3 * time.Minute))
 	uid, err := peerUID(c)
-	if err != nil || (uid != s.PeerUID && uid != 0) {
-		s.Log.Warn("rejected executor connection", "uid", uid, "err", err)
+	s.serveConn(ctx, c, uid, err)
+}
+
+// serveConn serves one request on c, given the peer credentials that peerUID returned.
+func (s *Server) serveConn(ctx context.Context, c net.Conn, uid int, uidErr error) {
+	if uidErr != nil || (uid != s.PeerUID && uid != 0) {
+		s.Log.Warn("rejected executor connection", "uid", uid, "err", uidErr)
 		writeResp(c, Response{Error: errf(CodeBadRequest, "peer not allowed")})
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(c, MaxRequestBytes+1))
-	if err != nil || len(body) > MaxRequestBytes {
-		writeResp(c, Response{Error: errf(CodeBadRequest, "request too large or unreadable")})
+	if err != nil {
+		writeResp(c, Response{Error: errf(CodeBadRequest, "request unreadable")})
 		return
 	}
-	var req Request
-	dec := json.NewDecoder(bytesReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		writeResp(c, Response{Error: errf(CodeBadRequest, "invalid JSON: %v", err)})
+	req, derr := decodeRequest(body)
+	if derr != nil {
+		writeResp(c, Response{Error: derr})
 		return
 	}
 	writeResp(c, s.dispatch(ctx, req))
+}
+
+// decodeRequest parses one request body: a single JSON object with no unknown fields, followed
+// by nothing but whitespace.
+func decodeRequest(body []byte) (Request, *Error) {
+	var req Request
+	if len(body) > MaxRequestBytes {
+		return req, errf(CodeBadRequest, "request too large")
+	}
+	dec := json.NewDecoder(bytesReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		return Request{}, errf(CodeBadRequest, "invalid JSON: %v", err)
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return Request{}, errf(CodeBadRequest, "trailing data after request")
+	}
+	return req, nil
 }
 
 func (s *Server) dispatch(ctx context.Context, req Request) Response {
@@ -174,6 +195,11 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 	case OpApply:
 		if req.ChangeSet == nil {
 			return Response{Error: errf(CodeBadRequest, "change_set required")}
+		}
+		// Check the bounds in whole seconds, before the conversion to a Duration can overflow.
+		lo, hi := int64(s.Engine.cfg.MinTimer/time.Second), int64(s.Engine.cfg.MaxTimer/time.Second)
+		if secs := int64(req.RollbackSeconds); secs < lo || secs > hi {
+			return Response{Error: errf(CodeBadRequest, "rollback_seconds must be between %d and %d", lo, hi)}
 		}
 		res, err := s.Engine.Apply(ctx, req.ApplyID, req.Actor, *req.ChangeSet, time.Duration(req.RollbackSeconds)*time.Second)
 		if err != nil {

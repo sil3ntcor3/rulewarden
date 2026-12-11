@@ -45,6 +45,51 @@ func envInt(k string, def int) int {
 	return def
 }
 
+// timerBounds reads the rollback timer window from RULEWARDEN_MIN_TIMER and
+// RULEWARDEN_MAX_TIMER (seconds; defaults 15 and 600). Both must lie within 15-600 s and the
+// minimum must not exceed the maximum (CLAUDE.md invariant 3); anything else is a start-up error.
+func timerBounds(getenv func(string) string) (minTimer, maxTimer time.Duration, err error) {
+	const lo, hi = 15, 600
+	read := func(k string, def int) (int, error) {
+		v := getenv(k)
+		if v == "" {
+			return def, nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < lo || n > hi {
+			return 0, fmt.Errorf("%s must be a whole number of seconds from %d to %d, got %q", k, lo, hi, v)
+		}
+		return n, nil
+	}
+	minS, err := read("RULEWARDEN_MIN_TIMER", lo)
+	if err != nil {
+		return 0, 0, err
+	}
+	maxS, err := read("RULEWARDEN_MAX_TIMER", hi)
+	if err != nil {
+		return 0, 0, err
+	}
+	if minS > maxS {
+		return 0, 0, fmt.Errorf("RULEWARDEN_MIN_TIMER (%d) is greater than RULEWARDEN_MAX_TIMER (%d)", minS, maxS)
+	}
+	return time.Duration(minS) * time.Second, time.Duration(maxS) * time.Second, nil
+}
+
+// timerConfig returns the timer window for the engine and, separately, an error that stops
+// serve after start-up recovery. A bad window must never block recovery: rollback-pending arms
+// no timer and ignores the variables, and serve recovers with the defaults before it refuses.
+func timerConfig(cmd string, getenv func(string) string) (minTimer, maxTimer time.Duration, refuse error) {
+	const lo, hi = 15 * time.Second, 600 * time.Second
+	if cmd == "rollback-pending" {
+		return lo, hi, nil
+	}
+	minTimer, maxTimer, err := timerBounds(getenv)
+	if err != nil {
+		return lo, hi, fmt.Errorf("refusing to serve (start-up recovery has run): %w", err)
+	}
+	return minTimer, maxTimer, nil
+}
+
 func parsePrefixes(s string) ([]owners.Prefix, error) {
 	var out []owners.Prefix
 	for _, part := range strings.Split(s, ",") {
@@ -125,6 +170,7 @@ func run(cmd, socket string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	minTimer, maxTimer, timerErr := timerConfig(cmd, os.Getenv)
 
 	backend, warnings, err := executor.DetectBackend(ctx, env("RULEWARDEN_BACKEND", "auto"),
 		env("RULEWARDEN_HOST_ALTERNATIVES", "/host/etc/alternatives"),
@@ -149,8 +195,8 @@ func run(cmd, socket string, log *slog.Logger) error {
 	eng := executor.NewEngine(executor.Config{
 		StateDir:      stateDir,
 		ForeignEdits:  foreign == "allow",
-		MinTimer:      time.Duration(envInt("RULEWARDEN_MIN_TIMER", 15)) * time.Second,
-		MaxTimer:      time.Duration(envInt("RULEWARDEN_MAX_TIMER", 600)) * time.Second,
+		MinTimer:      minTimer,
+		MaxTimer:      maxTimer,
 		ExtraPrefixes: extra,
 		Backend:       backend,
 		ReadOnly:      readOnly,
@@ -167,6 +213,9 @@ func run(cmd, socket string, log *slog.Logger) error {
 	if cmd == "rollback-pending" {
 		log.Info("rollback-pending complete")
 		return nil
+	}
+	if timerErr != nil {
+		return timerErr
 	}
 
 	srv := &executor.Server{

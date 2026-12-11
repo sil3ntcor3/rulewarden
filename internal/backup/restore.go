@@ -28,11 +28,14 @@ type Peer interface {
 const dbName = "rulewarden.db"
 
 // RestoreWeb puts the web database from the archive on r into dataDir. It refuses while the
-// executor answers, and refuses to overwrite an existing database unless replace is set. The
-// existing database is untouched until every check on the archive has passed. It never
-// touches dataDir/tls and restores nothing of the executor's state.
+// executor answers (with its status or with an error reply), and refuses to overwrite an
+// existing database unless replace is set. The existing database is untouched until every
+// check on the archive has passed. It never touches dataDir/tls and restores nothing of the
+// executor's state.
 func RestoreWeb(ctx context.Context, r io.Reader, dataDir string, replace bool, peer Peer) (*archive.Manifest, error) {
-	if _, err := peer.Status(ctx); err == nil {
+	// An error reply (for example "peer not allowed") still means the executor is running.
+	var reply *executor.Error
+	if _, err := peer.Status(ctx); err == nil || errors.As(err, &reply) {
 		return nil, ErrPeerRunning
 	}
 	db := filepath.Join(dataDir, dbName)

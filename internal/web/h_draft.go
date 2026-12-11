@@ -493,7 +493,7 @@ func (s *Server) applyRollback(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, "/apply", "Roll back failed: "+errMessage(err))
 		return
 	}
-	s.finishFromOutcome(r.Context(), *o, sc.User.ID, sc.User.Username, clientIP(r).String())
+	s.finishFromOutcome(r.Context(), *o, requestEvent(r, "", "", nil))
 	redirectFlash(w, r, "/apply", "Rolled back. Your draft is unchanged, so you can fix it and try again.")
 }
 
@@ -505,8 +505,9 @@ func errMessage(err error) string {
 	return "the executor is unreachable"
 }
 
-// finishFromOutcome records an executor outcome for an apply still pending in the store.
-func (s *Server) finishFromOutcome(ctx context.Context, o executor.Outcome, actorID int64, actor, ip string) {
+// finishFromOutcome records an executor outcome for an apply still pending in the store. by
+// carries the actor fields (user, address and session) of the audit event.
+func (s *Server) finishFromOutcome(ctx context.Context, o executor.Outcome, by audit.Event) {
 	a, err := s.Store.GetApply(ctx, o.ApplyID)
 	if err != nil || a.Outcome != store.OutcomePending {
 		return
@@ -515,7 +516,7 @@ func (s *Server) finishFromOutcome(ctx context.Context, o executor.Outcome, acto
 	typ := audit.ApplyRolledBack
 	switch o.Result {
 	case "confirmed":
-		res.Outcome, res.By, typ = store.OutcomeConfirmed, actorID, audit.ApplyConfirmed
+		res.Outcome, res.By, typ = store.OutcomeConfirmed, by.ActorID, audit.ApplyConfirmed
 	case "failed":
 		res.Outcome, typ = store.OutcomeFailed, audit.ApplyFailed
 	default:
@@ -525,9 +526,9 @@ func (s *Server) finishFromOutcome(ctx context.Context, o executor.Outcome, acto
 		s.Log.Error("finish apply", "err", err)
 		return
 	}
-	s.auditEvent(ctx, audit.Event{ActorID: actorID, ActorName: actor, ActorIP: ip, Type: typ,
-		Target:  "v" + strconv.FormatInt(a.VersionID, 10),
-		Details: map[string]any{"apply_id": o.ApplyID, "reason": o.Reason, "fallback": o.Fallback, "conflicts": o.Conflicts}})
+	by.Type, by.Target = typ, "v"+strconv.FormatInt(a.VersionID, 10)
+	by.Details = map[string]any{"apply_id": o.ApplyID, "reason": o.Reason, "fallback": o.Fallback, "conflicts": o.Conflicts}
+	s.auditEvent(ctx, by)
 }
 
 // Reconcile records outcomes the executor decided on its own (timer, restart, shutdown).
@@ -548,13 +549,13 @@ func (s *Server) Reconcile(ctx context.Context) {
 	}
 	for _, o := range st.Recent {
 		if o.ApplyID == a.ApplyID {
-			s.finishFromOutcome(ctx, o, 0, "executor", "")
+			s.finishFromOutcome(ctx, o, audit.Event{ActorName: "executor"})
 			return
 		}
 	}
 	// The executor has no record (state volume lost): treat as rolled back, it never got confirmed.
 	if time.Since(a.Deadline) > time.Minute {
-		s.finishFromOutcome(ctx, executor.Outcome{ApplyID: a.ApplyID, Result: "rolled_back", Reason: "executor has no record of this apply", At: time.Now().UTC()}, 0, "executor", "")
+		s.finishFromOutcome(ctx, executor.Outcome{ApplyID: a.ApplyID, Result: "rolled_back", Reason: "executor has no record of this apply", At: time.Now().UTC()}, audit.Event{ActorName: "executor"})
 	}
 }
 

@@ -1,0 +1,11 @@
+name: docker-tag
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: example/thing@0123456789abcdef0123456789abcdef01234567
+        with:
+          image: docker.io/example/img:latest

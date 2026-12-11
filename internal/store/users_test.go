@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,6 +42,8 @@ func TestCreateAndGetUser(t *testing.T) {
 		{"padded name", NewUser{Username: " bob", PasswordHash: "h", Role: RoleViewer}, ErrInvalid},
 		{"no hash", NewUser{Username: "bob", Role: RoleViewer}, ErrInvalid},
 		{"bad role", NewUser{Username: "bob", PasswordHash: "h", Role: "root"}, ErrInvalid},
+		{"name over 64 characters", NewUser{Username: strings.Repeat("b", 65), PasswordHash: "h", Role: RoleViewer}, ErrInvalid},
+		{"name over 64 multi-byte characters", NewUser{Username: strings.Repeat("é", 65), PasswordHash: "h", Role: RoleViewer}, ErrInvalid},
 	}
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
@@ -371,5 +374,20 @@ func TestRecordLoginFailureEscalates(t *testing.T) {
 	}
 	if err := s.RecordLoginSuccess(ctx, 99); !errors.Is(err, ErrNotFound) {
 		t.Errorf("RecordLoginSuccess(missing) = %v", err)
+	}
+}
+
+// A username is at most MaxUsernameLength characters (code points); setup uses the same rule.
+func TestUsernameLength(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	if MaxUsernameLength != 64 {
+		t.Fatalf("MaxUsernameLength = %d, want 64 (the forms' maxlength)", MaxUsernameLength)
+	}
+	if _, err := s.CreateUser(ctx, NewUser{Username: strings.Repeat("é", 64), PasswordHash: "h", Role: RoleViewer}); err != nil {
+		t.Fatalf("64 characters: %v", err)
+	}
+	if _, err := s.CreateUser(ctx, NewUser{Username: strings.Repeat("c", 65), PasswordHash: "h", Role: RoleViewer}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("65 characters: %v, want ErrInvalid", err)
 	}
 }

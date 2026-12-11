@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Security review against the threat model (`docs/security-review.md`): file:line evidence and a
+  test or check for every threat, a socket and a workflow attack pass, the live repository
+  settings, and the accepted risks. The threat model is corrected where it disagreed with the
+  code, and its §5 checklist links each lasting check.
+- Lasting security checks: a route-table test that every route and error path carries the
+  security headers, and that every route has an expected role and is denied below it; socket
+  tests and a fuzz target for executor request decoding (in the CI `fuzz` job and the nightly
+  run); `scripts/workflow-policy.sh` and actionlint in the CI `lint` job; Trivy secret scans of
+  both images in the CI `images` job and in the release; tests for login throttling, proxy
+  headers, output escaping, confirm rights, the self-signed certificate and the socket mode.
+- The CI coverage gate includes `internal/archive` and `internal/backup`.
 - Backup and restore: `rulewarden backup` writes one tar archive (manifest, the web database
   with an empty `sessions` table, the last confirmed ruleset and the apply outcomes) to stdout
   through a new read-only `export-state` executor operation, and refuses while an apply or hook
@@ -28,7 +39,7 @@ All notable changes to this project are documented here. The format follows
   (CRITICAL and HIGH) and started once before anything is pushed. Releases get `X.Y.Z`, `X.Y`,
   `X` and `latest`; `main` gets `edge` and `sha-<7>`. Pushes carry max-mode provenance and a
   BuildKit SBOM; SPDX SBOMs are attached to the GitHub release.
-- Fuzzing: a `fuzz` job (4 targets, 60 s each) on every PR and a nightly 10-minute run.
+- Fuzzing: a `fuzz` job (5 targets, 60 s each) on every PR and a nightly 10-minute run.
 - A `dependency-review` job on pull requests (fails on HIGH or worse).
 - `rulewarden-executor version` prints the build version; the release smoke run checks it.
 - Users and audit: Security settings (idle timeout 5–240 min, session lifetime 1–72 h,
@@ -110,6 +121,43 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The executor checks `rollback_seconds` against 15–600 s before converting it to a duration,
+  and refuses data after the JSON request on its socket.
+- The executor refuses to start unless `RULEWARDEN_MIN_TIMER` and `RULEWARDEN_MAX_TIMER` lie
+  within 15–600 s and the minimum is not above the maximum. A bad value never blocks start-up
+  recovery or `rulewarden-executor rollback-pending`: `serve` rolls back a pending apply first
+  and then refuses to start.
+- `rulewarden restore` refuses when the executor answers with an error reply, not only when it
+  returns its status.
+- A manual rollback is audited with the acting session.
+- Usernames are now limited to 64 characters at sign-in and when an account is created (setup
+  and Users). Sign-in refuses a longer name before any lookup, so an account with a longer name
+  (only possible through a crafted request or an old backup) can no longer sign in. The login
+  page and audit events keep at most 64 characters of what was typed, and the setup and Users
+  pages say "Usernames are 1–64 characters." (they no longer claim a character rule that was
+  never checked).
+- Sign-in attempts refused before any password or code check are no longer audited one row
+  each. They are counted and audited as `auth.login_throttled`, with a `reason` and the number
+  of refused attempts, at most once per refill period (2 minutes with the defaults). The
+  per-IP limit (`ip_limit`) counts per client. A request that ended before its check finished
+  (`busy`) and an attempt on a locked account at sign-in (`locked`) count for the whole
+  process. A pending count is written by the next refusal of the same kind (for the per-IP
+  limit, from the same client) after the period ends; a per-IP count is dropped if the
+  client's bucket is evicted. Every attempt whose password check finishes is still counted
+  and audited as `auth.login_failed`; a name over 64
+  characters is now checked against the dummy hash like an unknown name. Syslog forwards the
+  new type at severity 4.
+- First-run setup checks the setup token before it hashes the password.
+- A sign-in request that ends while its password is being hashed is answered and counted as
+  busy, the same for every name. Before, a known name answered with an internal error and the
+  attempt was neither counted towards the lockout nor audited. A finished check is counted
+  under the configured lockout policy for unknown names too, and audit rows are written even
+  when the client has hung up (a sign-in, a recovery-code use or a failed step-up could lose
+  its row).
+- The access log and the internal-error log keep at most 512 bytes of the request path and 32
+  of the method.
+- The vendored htmx and SortableJS files have their SHA-256 recorded in
+  `internal/web/vendor.sha256`, and a test checks them.
 - The status labels on History, the dashboard and the version page now read as the UI
   specification words them.
 - A LOG rule's `--log-prefix` is now rejected when it contains a quote or a backslash, for new
