@@ -217,7 +217,7 @@ compare the newest id in the copy with the UI's chain status when that matters.
 
 This is for the maintainer. The Release workflow (`.github/workflows/release.yml`) publishes
 `sil3ntcor3/rulewarden` and `sil3ntcor3/rulewarden-executor` to Docker Hub. The Docker Hub
-credentials exist only in the GitHub environment `dockerhub`.
+credentials exist only in the GitHub environment `dockerhub`, which only the `push` job uses.
 
 Two things start it:
 
@@ -244,14 +244,19 @@ Two things start it:
    built or pushed. If you pushed the tag before CI on that commit finished, the gate fails:
    wait until CI is green, then re-run the Release workflow run for the tag from the Actions
    page.
-4. The `publish` job builds both images for linux/amd64 and linux/arm64, scans all four with
-   Trivy (CRITICAL and HIGH, unfixed ones ignored) and starts each once with `version`, which
-   must print exactly the version. Only after that does it log in and push. The push is a
-   second build that reuses the builder's cache. It is not a copy of the scanned tarballs.
-   Pushes carry max-mode provenance and a BuildKit SBOM. Both images are pushed, web first.
-5. For a release, SPDX SBOMs are attached to the GitHub release. They describe the amd64
-   image.
-6. Check the result:
+4. The `images` job (`.github/workflows/images.yml`, no secrets; it also runs on every pull
+   request) builds both images for linux/amd64 and linux/arm64 into tarballs, scans all four
+   with Trivy (CRITICAL and HIGH, unfixed ones ignored) and starts each once with `version`,
+   which must print exactly the version.
+5. Only if all of that passed does the `push` job log in. It pushes both images **by digest,
+   without tags**. The push is a second build from the `images` job's layer cache, so the job
+   then compares each platform's pushed layers (`rootfs.diff_ids`) with the scanned tarball's
+   (`RootFS.Layers`) and fails on any difference. Only then does it tag both images, back to
+   back, with `docker buildx imagetools create`, and check that every tag resolves to the
+   checked digest. Pushes carry max-mode provenance and a BuildKit SBOM.
+6. For a release, the read-only `sbom` job writes SPDX SBOMs of the pushed digests and
+   `release-assets` attaches them to the GitHub release. They describe the amd64 image.
+7. Check the result:
 
    ```bash
    docker manifest inspect sil3ntcor3/rulewarden:X.Y.Z            # lists linux/amd64 and linux/arm64
@@ -261,16 +266,20 @@ Two things start it:
 
 ### 8.2 Things not to do
 
-- **Publish failed after one image was pushed.** The images are pushed web first, then
-  executor, so a failure in between leaves only the web image published. Re-run the workflow
-  run; it republishes both.
+- **`push` failed.** Before the tag step, nothing anyone pulls has changed: the digests it
+  pushed have no tags. A layer mismatch ("pushed layers differ from the scanned tarball's")
+  means the second build missed the cache; re-run the whole workflow run, not only the failed
+  job. If the tag step itself failed after tagging web, re-run the failed jobs; that re-tags
+  both.
 - **Never tag an older commit with a newer version than an existing release**, and never re-run
   an old tag's release. Either one moves `latest`, `X` and `X.Y` backwards.
-- **Helper images are bumped by hand.** The helper images pinned by digest in `release.yml`
-  (the QEMU binfmt image, BuildKit and the BuildKit SBOM scanner) and the Dockerfile's
-  `# syntax=` frontend are not covered by Dependabot. Look up a new digest with
-  `docker buildx imagetools inspect <image>:<tag>`, and review the change like any other. These
-  images run in the job that holds the Docker Hub credentials.
+- **Helper images are bumped by hand.** The helper images pinned by digest in `images.yml`
+  and `release.yml` (the QEMU binfmt image, BuildKit and the BuildKit SBOM scanner) and the
+  Dockerfile's `# syntax=` frontend are not covered by Dependabot. Look up a new digest with
+  `docker buildx imagetools inspect <image>:<tag>`, and review the change like any other.
+  BuildKit, the frontend and the SBOM scanner also run in the `push` job, which holds the
+  Docker Hub credentials. Keep BuildKit's pin the same in both files, so the push build
+  reuses the `images` job's cache.
 
 ## 9. A required check is stuck
 
