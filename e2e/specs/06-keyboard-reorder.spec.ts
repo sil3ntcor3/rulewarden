@@ -64,6 +64,10 @@ test('reorder with the keyboard only', async ({ page }) => {
         if (rwInputLeftover()) await removeRwInputViaUi(page);
       },
     ];
+    if (page.isClosed()) {
+      console.error('page already closed (test timed out): skipping UI cleanup; the ruleset compare will flag any leftover');
+      steps.length = 0;
+    }
     for (const step of steps) {
       try {
         await step();

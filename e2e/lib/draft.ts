@@ -78,7 +78,16 @@ export async function applyDraft(page: Page, opts: { comment: string; timer: num
   await page.goto('/draft');
   await page.getByLabel('Comment').fill(opts.comment);
   await page.getByLabel('Roll back automatically after (seconds)').fill(String(opts.timer));
-  await page.getByRole('button', { name: 'Apply with rollback timer' }).click();
+  const apply = page.getByRole('button', { name: 'Apply with rollback timer' });
+  try {
+    await expect(apply).toBeEnabled({ timeout: 15_000 });
+  } catch {
+    // Name the reason in the failure instead of timing out on a disabled button.
+    const alerts = [...(await page.getByRole('alert').allInnerTexts()), ...(await page.getByRole('status').allInnerTexts())];
+    const main = (await page.locator('main').innerText()).slice(0, 4000);
+    throw new Error(`Apply is disabled on /draft.\nAlerts and status banners:\n${alerts.join('\n---\n')}\nPage text:\n${main}`);
+  }
+  await apply.click();
   await expect(page).toHaveURL(/\/apply$/);
   await expect(page.getByRole('button', { name: 'Confirm: keep the change' })).toBeVisible();
 }
