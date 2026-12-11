@@ -114,3 +114,15 @@ func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	}
 	return int(v.Int64), nil
 }
+
+// LatestSchemaVersion returns the highest migration version embedded in this binary.
+func LatestSchemaVersion() (int, error) {
+	ms, err := loadMigrations(migrationFiles, "migrations")
+	if err != nil {
+		return 0, err
+	}
+	if len(ms) == 0 {
+		return 0, nil
+	}
+	return ms[len(ms)-1].version, nil
+}
