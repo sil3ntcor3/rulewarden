@@ -346,8 +346,8 @@ jobs:
           sudo iptables -D INPUT -j RW-INPUT
           sudo iptables -F RW-INPUT
           sudo iptables -X RW-INPUT
-          sudo iptables -S > "$RUNNER_TEMP/after-x.rules"
-          if grep -E -- '^-N RW-|-j RW-' "$RUNNER_TEMP/after-x.rules"; then
+          after="$(sudo iptables -S)"
+          if printf '%s\n' "$after" | grep -E -- '^-N RW-|-j RW-'; then
             echo "rulewarden chains or hooks are still present" >&2
             exit 1
           fi
