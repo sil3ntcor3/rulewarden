@@ -258,7 +258,7 @@ jobs:
         run: |
           set -eu
           archive="$RUNNER_TEMP/rw.tar"
-          docker compose exec -T web rulewarden backup > "$archive"
+          (umask 077 && docker compose exec -T web rulewarden backup > "$archive")
           chmod 600 "$archive"
           expected="$(printf '%s\n' manifest.json web/rulewarden.db executor/last-confirmed.rules executor/outcomes.json)"
           listed="$(tar -tf "$archive")"
@@ -298,10 +298,11 @@ jobs:
           set -eu
           for side in web executor; do
             set +e
-            docker compose run --rm --no-deps -T "$side" restore < "$RUNNER_TEMP/rw-tampered.tar"
+            docker compose run --rm --no-deps -T "$side" restore < "$RUNNER_TEMP/rw-tampered.tar" 2> "$RUNNER_TEMP/err.txt"
             rc=$?
             set -e
-            [ "$rc" -eq 1 ] || { echo "$side restore of a tampered archive: expected exit 1, got $rc" >&2; exit 1; }
+            [ "$rc" -eq 1 ] || { echo "$side restore of a tampered archive: expected exit 1, got $rc" >&2; cat "$RUNNER_TEMP/err.txt" >&2; exit 1; }
+            grep -q 'corrupt' "$RUNNER_TEMP/err.txt" || { echo "$side restore of a tampered archive: stderr does not say corrupt:" >&2; cat "$RUNNER_TEMP/err.txt" >&2; exit 1; }
           done
       - name: Restore on the same host
         run: |
@@ -311,10 +312,11 @@ jobs:
           docker compose run --rm --no-deps -T executor restore < "$archive"
           for side in web executor; do
             set +e
-            docker compose run --rm --no-deps -T "$side" restore < "$archive"
+            docker compose run --rm --no-deps -T "$side" restore < "$archive" 2> "$RUNNER_TEMP/err.txt"
             rc=$?
             set -e
-            [ "$rc" -eq 1 ] || { echo "$side restore without --replace: expected exit 1, got $rc" >&2; exit 1; }
+            [ "$rc" -eq 1 ] || { echo "$side restore without --replace: expected exit 1, got $rc" >&2; cat "$RUNNER_TEMP/err.txt" >&2; exit 1; }
+            grep -q -e '--replace' "$RUNNER_TEMP/err.txt" || { echo "$side restore without --replace: stderr does not mention --replace:" >&2; cat "$RUNNER_TEMP/err.txt" >&2; exit 1; }
           done
           docker compose run --rm --no-deps -T web restore --replace < "$archive"
           docker compose run --rm --no-deps -T executor restore --replace < "$archive"
@@ -344,7 +346,8 @@ jobs:
           sudo iptables -D INPUT -j RW-INPUT
           sudo iptables -F RW-INPUT
           sudo iptables -X RW-INPUT
-          if sudo iptables -S | grep -E -- '^-N RW-|-j RW-'; then
+          sudo iptables -S > "$RUNNER_TEMP/after-x.rules"
+          if grep -E -- '^-N RW-|-j RW-' "$RUNNER_TEMP/after-x.rules"; then
             echo "rulewarden chains or hooks are still present" >&2
             exit 1
           fi
