@@ -59,13 +59,15 @@ You need Docker with Compose on an Ubuntu or Debian host.
 
 ### From Docker Hub
 
-No build step. `edge` is the latest commit on `main` that passed CI. Once a release is
-tagged, set `RULEWARDEN_VERSION` to its version (for example `1.0.0`) instead.
+No build step. `edge` is the latest commit on `main` that passed CI. No release has been
+tagged yet, so there is no `latest` image. Once a release is tagged, set `RULEWARDEN_VERSION` in
+`.env` to its version (for example `1.0.0`) instead of `edge`.
 
 ```bash
 git clone https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
 cp .env.example .env        # then set RULEWARDEN_SECRET_KEY (openssl rand -base64 32) and RULEWARDEN_LISTEN
-RULEWARDEN_VERSION=edge docker compose up -d
+sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=edge/' .env
+docker compose up -d
 docker compose logs web | grep setup_token
 ```
 
@@ -76,13 +78,15 @@ git clone https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
 docker build --target executor -t sil3ntcor3/rulewarden-executor:dev .
 docker build --target web -t sil3ntcor3/rulewarden:dev .
 cp .env.example .env        # then set RULEWARDEN_SECRET_KEY (openssl rand -base64 32) and RULEWARDEN_LISTEN
-RULEWARDEN_VERSION=dev docker compose up -d
+sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=dev/' .env
+docker compose up -d
 docker compose logs web | grep setup_token
 ```
 
-Either way, open `https://<RULEWARDEN_LISTEN>/setup`, check the certificate fingerprint printed in the
-log, enter the setup token and create the first admin. Every apply rolls back automatically
-unless you confirm it. If you ever lose access, run
+Either way, every later `docker compose` command reads `RULEWARDEN_VERSION` from `.env`, so it
+uses the same images. Open `https://<RULEWARDEN_LISTEN>/setup`, check the certificate
+fingerprint printed in the log, enter the setup token and create the first admin. Every apply
+rolls back automatically unless you confirm it. If you ever lose access, run
 `docker compose run --rm executor rollback-pending` from a console (see the
 [operations runbook](docs/operations-runbook.md)).
 
