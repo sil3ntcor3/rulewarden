@@ -15,7 +15,7 @@ import (
 
 // ErrStateDirLocked means another process (a running executor, or another restore) holds the
 // state directory lock.
-var ErrStateDirLocked = errors.New("the executor is running: stop the stack first (docker compose stop)")
+var ErrStateDirLocked = errors.New("the executor is running: stop the stack first (docker compose down)")
 
 // ErrStateNotEmpty means the state directory already holds confirmed state or outcomes.
 var ErrStateNotEmpty = errors.New("the executor's state directory already holds data: pass --replace to overwrite it")

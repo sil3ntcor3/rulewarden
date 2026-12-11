@@ -37,7 +37,7 @@ func restoreCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "restore failed:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "restored the web database from an archive made %s by rulewarden %s; start the stack with docker compose up -d\n",
+	fmt.Fprintf(stdout, "restored the web database from an archive made %s by rulewarden %s; next restore the executor state (docker compose run --rm --no-deps -T executor restore ... < the same archive), then start the stack with docker compose up -d\n",
 		m.CreatedAt.Format(time.RFC3339), m.RulewardenVersion)
 	return 0
 }

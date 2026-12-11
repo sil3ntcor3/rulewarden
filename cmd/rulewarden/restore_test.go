@@ -39,7 +39,8 @@ func TestRestoreCmd(t *testing.T) {
 	if code := restoreCmd(nil, bytes.NewReader(arch.Bytes()), &out, &errb); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, errb.String())
 	}
-	if !strings.Contains(out.String(), "restored the web database") || !strings.Contains(out.String(), "v-test") {
+	if !strings.Contains(out.String(), "restored the web database") || !strings.Contains(out.String(), "v-test") ||
+		!strings.Contains(out.String(), "executor") || !strings.Contains(out.String(), "docker compose up -d") {
 		t.Errorf("stdout = %q", out.String())
 	}
 

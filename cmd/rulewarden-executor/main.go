@@ -13,6 +13,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -104,6 +105,9 @@ func run(cmd, socket string, log *slog.Logger) error {
 	if cmd == "serve" {
 		// Held until run returns, so an offline restore cannot overlap a running executor.
 		release, err := executor.LockStateDir(stateDir)
+		if errors.Is(err, executor.ErrStateDirLocked) {
+			return fmt.Errorf("state directory %s: another executor or a restore is using the state directory", stateDir)
+		}
 		if err != nil {
 			return fmt.Errorf("state directory %s: %w", stateDir, err)
 		}
