@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type TestInfo } from '@playwright/test';
 import { assertRunnerHost, liveChain } from './host.js';
 
 export interface RuleSpec {
@@ -54,13 +54,32 @@ export async function ensureRwInput(page: Page): Promise<void> {
   }
 }
 
+/** Rolls back an apply that is still pending, so a failed test cannot block the next spec. */
+export async function rollbackIfPending(page: Page): Promise<void> {
+  await page.goto('/apply');
+  const rollback = page.getByRole('button', { name: 'Roll back now' });
+  if (await rollback.isVisible()) {
+    await rollback.click();
+    await expect(page.getByText(/The change was rolled back/)).toBeVisible({ timeout: 45_000 });
+  }
+}
+
+/** Shared afterEach for every spec: roll back a pending apply, then discard the draft. */
+export async function cleanupAfterEach({ page }: { page: Page }, _info?: TestInfo): Promise<void> {
+  try {
+    await rollbackIfPending(page);
+  } finally {
+    await discardDraftIfAny(page);
+  }
+}
+
 /** Applies the current draft with a rollback timer and waits for the pending page. */
 export async function applyDraft(page: Page, opts: { comment: string; timer: number }): Promise<void> {
   await page.goto('/draft');
   await page.getByLabel('Comment').fill(opts.comment);
   await page.getByLabel('Roll back automatically after (seconds)').fill(String(opts.timer));
   await page.getByRole('button', { name: 'Apply with rollback timer' }).click();
-  await expect(page.getByRole('heading', { name: 'Apply', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/apply$/);
   await expect(page.getByText(/unless confirmed/)).toBeVisible();
 }
 
@@ -79,18 +98,18 @@ export async function revertToBootstrap(page: Page): Promise<void> {
   await page.goto('/history');
   await page
     .getByRole('row')
-    .filter({ hasText: 'bootstrap' })
+    .filter({ has: page.getByRole('cell', { name: 'bootstrap', exact: true }) })
     .getByRole('link', { name: /^v\d+$/ })
     .first()
     .click();
   await page.getByLabel('Replace my current draft if I have one').check();
   await page.getByRole('button', { name: 'Prepare revert draft' }).click();
   await expect(page.getByText(/This draft restores/)).toBeVisible();
-  await applyDraft(page, { comment: 'e2e revert to bootstrap', timer: 60 });
+  await applyDraft(page, { comment: 'e2e revert to first version', timer: 60 });
   await confirmApply(page);
 }
 
-function chainExists(chain: string): boolean {
+export function chainExists(chain: string): boolean {
   assertRunnerHost();
   try {
     liveChain('filter', chain);

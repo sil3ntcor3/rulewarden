@@ -1,11 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { checkA11y } from '../lib/a11y.js';
-import { addRule, discardDraftIfAny, ensureRwInput } from '../lib/draft.js';
+import { addRule, cleanupAfterEach, ensureRwInput } from '../lib/draft.js';
 import { loadCreds, login } from '../lib/session.js';
 
-test.afterEach(async ({ page }) => {
-  await discardDraftIfAny(page);
-});
+test.afterEach(cleanupAfterEach);
 
 // This spec never applies: dropping 22/tcp on the CI runner would cut off its SSH.
 test('dropping SSH needs the typed phrase', async ({ page }) => {

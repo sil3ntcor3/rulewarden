@@ -1,12 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { checkA11y } from '../lib/a11y.js';
-import { addRule, applyDraft, discardDraftIfAny, ensureRwInput } from '../lib/draft.js';
+import { addRule, applyDraft, chainExists, cleanupAfterEach, ensureRwInput } from '../lib/draft.js';
 import { liveChain } from '../lib/host.js';
 import { loadCreds, login } from '../lib/session.js';
 
-test.afterEach(async ({ page }) => {
-  await discardDraftIfAny(page);
-});
+test.afterEach(cleanupAfterEach);
 
 test('unconfirmed apply rolls back after 15 s', async ({ page }) => {
   await login(page, loadCreds());
@@ -21,7 +19,9 @@ test('unconfirmed apply rolls back after 15 s', async ({ page }) => {
   // Do not confirm. The page polls every 2 s and shows the notice once the executor rolls back.
   await expect(page.getByText(/The change was rolled back/)).toBeVisible({ timeout: 45_000 });
 
-  await expect.poll(() => liveChain('filter', 'RW-INPUT')).not.toContain('198.51.100.8');
+  await expect
+    .poll(() => (chainExists('RW-INPUT') ? liveChain('filter', 'RW-INPUT') : ''))
+    .not.toContain('198.51.100.8');
 
   await page.goto('/history');
   await expect(page.getByRole('row').filter({ hasText: comment })).toContainText('rolled back ↩');

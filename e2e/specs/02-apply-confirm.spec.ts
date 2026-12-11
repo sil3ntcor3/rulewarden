@@ -1,11 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { addRule, applyDraft, confirmApply, discardDraftIfAny, ensureRwInput } from '../lib/draft.js';
+import { addRule, applyDraft, confirmApply, cleanupAfterEach, ensureRwInput } from '../lib/draft.js';
 import { liveChain } from '../lib/host.js';
 import { loadCreds, login } from '../lib/session.js';
 
-test.afterEach(async ({ page }) => {
-  await discardDraftIfAny(page);
-});
+test.afterEach(cleanupAfterEach);
 
 test('apply and confirm a rule', async ({ page }) => {
   await login(page, loadCreds());

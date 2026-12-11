@@ -3,6 +3,7 @@ import {
   addRule,
   applyDraft,
   confirmApply,
+  cleanupAfterEach,
   discardDraftIfAny,
   ensureRwInput,
   removeRwInputViaUi,
@@ -11,9 +12,7 @@ import {
 } from '../lib/draft.js';
 import { loadCreds, login } from '../lib/session.js';
 
-test.afterEach(async ({ page }) => {
-  await discardDraftIfAny(page);
-});
+test.afterEach(cleanupAfterEach);
 
 test('reorder with the keyboard only', async ({ page }) => {
   await login(page, loadCreds());
@@ -53,11 +52,24 @@ test('reorder with the keyboard only', async ({ page }) => {
     await page.goto('/draft');
     const diff = page.getByRole('group', { name: 'filter RW-INPUT diff' });
     await expect(diff).toContainText(/↕\s*moved/);
-    const text = await diff.innerText();
-    expect(text.indexOf('203.0.113.2/32')).toBeGreaterThanOrEqual(0);
+    await expect(diff).toContainText(/203\.0\.113\.2\/32[\s\S]*203\.0\.113\.1\/32/);
   } finally {
-    await discardDraftIfAny(page);
-    if (rwInputLeftover()) await revertToBootstrap(page);
-    if (rwInputLeftover()) await removeRwInputViaUi(page);
+    // Each cleanup step is isolated so the original failure is the one reported.
+    const steps: Array<() => Promise<void>> = [
+      () => discardDraftIfAny(page),
+      async () => {
+        if (rwInputLeftover()) await revertToBootstrap(page);
+      },
+      async () => {
+        if (rwInputLeftover()) await removeRwInputViaUi(page);
+      },
+    ];
+    for (const step of steps) {
+      try {
+        await step();
+      } catch (err) {
+        console.error('cleanup step failed:', err);
+      }
+    }
   }
 });

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
-  discardDraftIfAny,
+  chainExists,
+  cleanupAfterEach,
   removeRwInputViaUi,
   revertToBootstrap,
   rwInputLeftover,
@@ -8,9 +9,7 @@ import {
 import { liveChain } from '../lib/host.js';
 import { loadCreds, login } from '../lib/session.js';
 
-test.afterEach(async ({ page }) => {
-  await discardDraftIfAny(page);
-});
+test.afterEach(cleanupAfterEach);
 
 test('revert to the bootstrap version', async ({ page }) => {
   await login(page, loadCreds());
@@ -27,5 +26,5 @@ test('revert to the bootstrap version', async ({ page }) => {
     await removeRwInputViaUi(page);
   }
   expect(rwInputLeftover()).toBe(false);
-  expect(liveChain('filter', 'INPUT')).not.toContain('198.51.100.7');
+  expect(chainExists('RW-INPUT') ? liveChain('filter', 'RW-INPUT') : '').not.toContain('198.51.100.7');
 });
