@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -112,7 +114,7 @@ func TestSecurityHeadersOnErrorPaths(t *testing.T) {
 		}
 		if strings.HasPrefix(path, "/static/") && resp.StatusCode >= 400 {
 			// http.FileServer strips Cache-Control from its error responses, so a static 404 has
-			// none. Every other header must still be present (reported as a finding, not a defect).
+			// none. That is accepted for static 404s. Every other header must still be present.
 			if resp.Header.Get("Cache-Control") != "" {
 				t.Errorf("%s: Cache-Control = %q, expected none from the file server error path", label, resp.Header.Get("Cache-Control"))
 			}
@@ -139,5 +141,202 @@ func TestSecurityHeadersOnErrorPaths(t *testing.T) {
 	id := rec.Header().Get("X-Request-Id")
 	if want := "Internal error. Reference: " + id; strings.TrimSpace(body) != want {
 		t.Errorf("panic body = %q, want only %q", body, want)
+	}
+}
+
+// expectedAccess is the reviewed second copy of who may use each route, keyed by the exact
+// pattern. A new route fails TestEveryRouteHasExpectedAccess until it is added here.
+var expectedAccess = map[string]string{
+	"GET /static/":                                   "public",
+	"GET /healthz":                                   "public",
+	"GET /setup":                                     "public",
+	"POST /setup":                                    "public",
+	"GET /login":                                     "public",
+	"POST /login":                                    "public",
+	"GET /login/2fa":                                 "session", // anonymous: 303 to /login
+	"POST /login/2fa":                                "session", // anonymous: 303 to /login
+	"GET /account/2fa/enroll":                        "session", // anonymous: 303 to /login
+	"POST /account/2fa/enroll":                       "session", // anonymous: 303 to /login
+	"POST /account/reauth":                           "session", // anonymous: 303 to /login
+	"POST /logout":                                   "public",
+	"GET /{$}":                                       "viewer",
+	"GET /ruleset":                                   "viewer",
+	"GET /ruleset/nft":                               "viewer",
+	"GET /ruleset/{table}":                           "viewer",
+	"GET /ruleset/{table}/{chain}":                   "viewer",
+	"POST /ruleset/{table}/chains":                   "operator",
+	"POST /ruleset/{table}/{chain}/delete":           "operator",
+	"POST /ruleset/{table}/{chain}/policy":           "operator",
+	"GET /ruleset/{table}/{chain}/rules/new":         "operator",
+	"GET /ruleset/{table}/{chain}/rules/{n}/edit":    "operator",
+	"POST /ruleset/{table}/{chain}/rules/preview":    "operator",
+	"POST /ruleset/{table}/{chain}/rules":            "operator",
+	"POST /ruleset/{table}/{chain}/rules/{n}/delete": "operator",
+	"POST /ruleset/{table}/{chain}/rules/{n}/move":   "operator",
+	"GET /draft":                                     "operator",
+	"POST /draft/discard":                            "operator",
+	"POST /draft/rebase":                             "operator",
+	"POST /draft/apply":                              "operator",
+	"GET /apply":                                     "viewer",
+	"GET /apply/status":                              "viewer",
+	"POST /apply/confirm":                            "operator",
+	"POST /apply/rollback":                           "operator",
+	"GET /history":                                   "viewer",
+	"GET /history/{id}":                              "viewer",
+	"POST /history/{id}/revert":                      "operator",
+	"GET /history/{id}/export":                       "viewer",
+	"GET /transfer":                                  "viewer",
+	"GET /transfer/export":                           "viewer",
+	"POST /transfer/import":                          "operator",
+	"GET /coexistence":                               "viewer",
+	"POST /coexistence/ack":                          "admin",
+	"GET /wizards":                                   "operator",
+	"GET /wizards/{name}":                            "operator",
+	"POST /wizards/{name}":                           "operator",
+	"GET /templates":                                 "viewer",
+	"GET /templates/new":                             "operator",
+	"POST /templates":                                "operator",
+	"GET /templates/{id}/edit":                       "operator",
+	"POST /templates/{id}":                           "operator",
+	"POST /templates/{id}/delete":                    "operator",
+	"GET /templates/{id}/use":                        "operator",
+	"POST /templates/{id}/use":                       "operator",
+	"GET /drift":                                     "viewer",
+	"POST /drift/adopt":                              "operator",
+	"POST /drift/discard":                            "operator",
+	"POST /drift/hooks/repair":                       "operator",
+	"GET /audit":                                     "admin",
+	"GET /audit/export":                              "admin",
+	"GET /admin/users":                               "admin",
+	"POST /admin/users":                              "admin",
+	"POST /admin/users/{id}/{action}":                "admin",
+	"GET /admin/settings":                            "admin",
+	"POST /admin/settings/protection":                "admin",
+	"POST /admin/settings/drift":                     "admin",
+	"POST /admin/settings/hook-repair":               "admin",
+	"POST /admin/settings/security":                  "admin",
+	"POST /admin/settings/syslog":                    "admin",
+	"POST /admin/settings/syslog/test":               "admin",
+	"POST /admin/persist/rewrite":                    "admin",
+	"POST /admin/reauth":                             "admin",
+	"GET /account":                                   "viewer",
+	"GET /account/password":                          "session", // anonymous: 303 to /login
+	"POST /account/password":                         "session", // anonymous: 303 to /login
+	"POST /account/2fa/disable":                      "viewer",
+	"POST /account/2fa/recovery":                     "viewer",
+	"POST /account/sessions/revoke":                  "viewer",
+}
+
+func TestEveryRouteHasExpectedAccess(t *testing.T) {
+	h := newHarness(t)
+	inTable := map[string]bool{}
+	for _, rt := range h.srv.routeTable() {
+		inTable[rt.pattern] = true
+		want, ok := expectedAccess[rt.pattern]
+		if !ok {
+			t.Errorf("%s: no entry in expectedAccess", rt.pattern)
+			continue
+		}
+		if rt.access != want {
+			t.Errorf("%s: access %q, expectedAccess says %q", rt.pattern, rt.access, want)
+		}
+	}
+	var stale []string
+	for p := range expectedAccess {
+		if !inTable[p] {
+			stale = append(stale, p)
+		}
+	}
+	sort.Strings(stale)
+	for _, p := range stale {
+		t.Errorf("%s: stale expectedAccess entry, no such route", p)
+	}
+}
+
+func TestRolesDeniedBelowMinimum(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	pwRe := regexp.MustCompile(`<code>([^<]+)</code>`)
+	newPW := "granite-willow-copper-77"
+	signIn := func(name, role string) *http.Client {
+		body := h.post("/admin/users", url.Values{"username": {name}, "role": {role}}, http.StatusOK)
+		m := pwRe.FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("no temporary password shown for %s\n%s", name, excerpt(body))
+		}
+		c := newClient(h)
+		resp, err := c.PostForm(h.ts.URL+"/login", url.Values{"username": {name}, "password": {m[1]}})
+		h.check(resp, err, http.StatusOK)
+		resp, err = c.PostForm(h.ts.URL+"/account/password", url.Values{"current": {m[1]}, "new": {newPW}, "new2": {newPW}})
+		h.check(resp, err, http.StatusOK)
+		return c
+	}
+	clients := map[string]*http.Client{
+		"anonymous": newClient(h),
+		"viewer":    signIn("carol", "viewer"),
+		"operator":  signIn("bob", "operator"),
+	}
+	rank := map[string]int{"viewer": 1, "operator": 2, "admin": 3}
+
+	do := func(c *http.Client, method, path string) (int, string, string) {
+		t.Helper()
+		req, err := http.NewRequest(method, h.ts.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if method == http.MethodPost {
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		cc := *c
+		cc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		resp, err := cc.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Location"), string(b)
+	}
+
+	guarded := 0
+	for _, rt := range h.srv.routeTable() {
+		method, path := samplePath(rt.pattern)
+		switch rt.access {
+		case "public":
+			continue
+		case "session":
+			// The handler checks the session itself: an anonymous request must not succeed.
+			// Today each one answers 303 to /login; only "not 200" is required here.
+			if code, _, _ := do(clients["anonymous"], method, path); code == http.StatusOK {
+				t.Errorf("anonymous %s: status 200 on a session route", rt.pattern)
+			}
+			continue
+		}
+		min, ok := rank[rt.access]
+		if !ok {
+			t.Errorf("%s: unknown access %q", rt.pattern, rt.access)
+			continue
+		}
+		guarded++
+		code, loc, _ := do(clients["anonymous"], method, path)
+		if method == http.MethodGet && (code != http.StatusSeeOther || loc != "/login") {
+			t.Errorf("anonymous %s: %d to %q, want 303 to /login", rt.pattern, code, loc)
+		}
+		if method == http.MethodPost && code != http.StatusUnauthorized {
+			t.Errorf("anonymous %s: status %d, want 401", rt.pattern, code)
+		}
+		for _, role := range []string{"viewer", "operator"} {
+			if rank[role] >= min {
+				continue
+			}
+			code, _, body := do(clients[role], method, path)
+			if code != http.StatusForbidden || !strings.Contains(body, "cannot do this") {
+				t.Errorf("%s %s: status %d, want 403 with \"cannot do this\"", role, rt.pattern, code)
+			}
+		}
+	}
+	if guarded == 0 {
+		t.Fatal("no role-guarded routes were checked")
 	}
 }

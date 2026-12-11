@@ -213,7 +213,7 @@ func (s *Server) routeTable() []route {
 		ses("GET /account/2fa/enroll", s.enrollForm), // also for sessions that must enrol
 		ses("POST /account/2fa/enroll", s.enrollSubmit),
 		ses("POST /account/reauth", s.accountReauth), // authenticated or enrolling sessions
-		ses("POST /logout", s.logout),                // clears the cookie and works with or without a session
+		pub("POST /logout", s.logout),                // needs no session: it clears the cookie and ends a session only if one exists
 
 		v("GET /{$}", s.dashboard),
 		v("GET /ruleset", s.rulesetRedirect),
