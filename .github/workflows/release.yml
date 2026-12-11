@@ -46,6 +46,7 @@ jobs:
       short: ${{ steps.gate.outputs.short }}
       version: ${{ steps.gate.outputs.version }}
       channel: ${{ steps.gate.outputs.channel }}
+      publish: ${{ steps.gate.outputs.publish }}
     steps:
       - id: gate
         env:
@@ -82,6 +83,17 @@ jobs:
               ;;
           esac
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "commit SHA is malformed"
+          publish=true
+          if [ "$channel" = edge ]; then
+            # edge must not move backwards: CI runs on main are not cancelled, so an older
+            # commit's run can finish after a newer one's. Publish only main's current tip.
+            tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || fail "could not read main's tip"
+            if [ "$tip" != "$sha" ]; then
+              publish=false
+              echo "::notice::A newer main commit ($tip) exists; not publishing edge for $sha"
+            fi
+          fi
           if [ "$channel" = release ]; then
             # CI must have succeeded for this exact commit on a push (CI runs on pushes to main only).
             runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&status=success" --jq .total_count)
@@ -97,12 +109,14 @@ jobs:
             echo "short=$short"
             echo "version=$version"
             echo "channel=$channel"
+            echo "publish=$publish"
           } >> "$GITHUB_OUTPUT"
-          echo "Publishing $channel $version from $sha"
+          echo "Publishing $channel $version from $sha: $publish"
 
   publish:
     # One job for both images, so nothing is pushed unless all four platform scans pass.
     needs: gate
+    if: needs.gate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: dockerhub
@@ -116,10 +130,16 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+      # These two images run in the job that later holds the Docker Hub credentials (binfmt
+      # runs privileged), so they are pinned by digest. Dependabot can't bump them: update
+      # by hand (docker buildx imagetools inspect <image>:<tag>).
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       # 1. Build each target for each platform into a tarball. context: . builds the checked-out
       #    gate commit (the action's default Git context would build github.sha instead).
@@ -297,7 +317,7 @@ jobs:
   release-assets:
     # Tag path only: SPDX SBOM per published image, attached to the GitHub release.
     needs: [gate, publish]
-    if: needs.gate.outputs.channel == 'release'
+    if: needs.gate.outputs.publish == 'true' && needs.gate.outputs.channel == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
