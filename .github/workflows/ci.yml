@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -42,10 +42,33 @@ jobs:
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
       - name: Coverage gate (parsing, validation, diff, lockout, syslog)
         run: sh scripts/coverage-gate.sh coverage.out 80 internal/rules internal/diff internal/lockout internal/drift internal/hooks internal/persist internal/syslog
-      - name: Fuzz (short)
-        run: |
-          go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 20s ./internal/rules
-          go test -run '^$' -fuzz '^FuzzMergeRollback$' -fuzztime 20s ./internal/diff
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fuzz FuzzParse
+        run: go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 60s ./internal/rules
+      - name: Fuzz FuzzRenderRoundTrip
+        run: go test -run '^$' -fuzz '^FuzzRenderRoundTrip$' -fuzztime 60s ./internal/rules
+      - name: Fuzz FuzzRenderSafety
+        run: go test -run '^$' -fuzz '^FuzzRenderSafety$' -fuzztime 60s ./internal/rules
+      - name: Fuzz FuzzMergeRollback
+        run: go test -run '^$' -fuzz '^FuzzMergeRollback$' -fuzztime 60s ./internal/diff
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
 
   integration:
     # Kernel tests run as root inside a throwaway network namespace, never against the
