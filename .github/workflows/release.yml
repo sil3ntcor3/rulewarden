@@ -17,9 +17,18 @@ on:
 permissions:
   contents: read
 
-# For workflow_run, github.sha is the default branch's tip, not the commit CI ran on.
+# Edge publishes share one group, so they run one at a time and the gate of the later run,
+# which re-reads main's tip, decides what edge ends up on: an older commit's publish can't
+# finish after a newer one's and move edge back. GitHub keeps at most one pending run per group
+# and cancels an older pending one, which is fine here because the newer run re-checks the tip.
+# A CI run that will be skipped (failed, cancelled, or not a push) gets a group of its own so it
+# can't cancel a pending edge publish. A tag run gets a group per tag.
 concurrency:
-  group: release-${{ github.event.workflow_run.head_sha || github.sha }}
+  group: >-
+    ${{ github.event_name == 'workflow_run'
+      && (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+          && 'release-edge' || format('release-skip-{0}', github.run_id))
+      || format('release-tag-{0}', github.ref_name) }}
   cancel-in-progress: false
 
 defaults:
