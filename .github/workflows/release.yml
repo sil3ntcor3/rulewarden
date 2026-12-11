@@ -74,7 +74,8 @@ jobs:
               ;;
             push)
               case "$REF" in refs/tags/*) ;; *) fail "not a tag push" ;; esac
-              [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag is not vX.Y.Z"
+              # Strict semver (no leading zeros), as metadata-action parses it.
+              [[ "$REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "tag is not vX.Y.Z"
               sha=$PUSH_SHA
               channel=release
               ;;
@@ -83,12 +84,13 @@ jobs:
               ;;
           esac
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "commit SHA is malformed"
+          # main's tip, read from the fully qualified branch ref (a tag named main can't shadow it).
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || fail "could not read main's tip"
           publish=true
           if [ "$channel" = edge ]; then
             # edge must not move backwards: CI runs on main are not cancelled, so an older
             # commit's run can finish after a newer one's. Publish only main's current tip.
-            tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-            [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || fail "could not read main's tip"
             if [ "$tip" != "$sha" ]; then
               publish=false
               echo "::notice::A newer main commit ($tip) exists; not publishing edge for $sha"
@@ -99,7 +101,7 @@ jobs:
             runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&status=success" --jq .total_count)
             [ "$runs" -ge 1 ] || fail "CI has not succeeded for $sha on a push to main"
             # The commit must be main's tip or one of its ancestors.
-            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$sha" --jq .status)
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$tip...$sha" --jq .status)
             case "$status" in identical|behind) ;; *) fail "$sha is not on main ($status)" ;; esac
           fi
           short=${sha:0:7}
@@ -130,9 +132,11 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
-      # These two images run in the job that later holds the Docker Hub credentials (binfmt
-      # runs privileged), so they are pinned by digest. Dependabot can't bump them: update
-      # by hand (docker buildx imagetools inspect <image>:<tag>).
+      # GitHub hands this job's secrets to the runner when the job starts, so every step and
+      # every image run here is inside the Docker Hub credential trust boundary. The images
+      # these steps pull (binfmt runs privileged; BuildKit; the SBOM scanner below; the
+      # Dockerfile frontend in the Dockerfile's syntax line) are pinned by digest. Dependabot
+      # can't bump these pins: update by hand (docker buildx imagetools inspect <image>:<tag>).
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -296,7 +300,7 @@ jobs:
             org.opencontainers.image.version=${{ needs.gate.outputs.version }}
           tags: ${{ steps.meta-web.outputs.tags }}
           push: true
-          sbom: true
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
           provenance: mode=max
       - id: push-executor
         name: Push executor
@@ -311,7 +315,7 @@ jobs:
             org.opencontainers.image.version=${{ needs.gate.outputs.version }}
           tags: ${{ steps.meta-executor.outputs.tags }}
           push: true
-          sbom: true
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
           provenance: mode=max
 
   release-assets:

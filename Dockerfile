@@ -1,9 +1,10 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #
 # Two images from one Dockerfile:
 #   docker build --target web      -t sil3ntcor3/rulewarden .
 #   docker build --target executor -t sil3ntcor3/rulewarden-executor .
-# Base images are pinned by digest; Dependabot keeps them current.
+# Base images are pinned by digest; Dependabot keeps them current. The syntax line (Dockerfile
+# frontend) is pinned by digest too; update it by hand, Dependabot is not relied on for it.
 
 FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001 AS build
 ARG TARGETOS
