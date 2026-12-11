@@ -124,17 +124,26 @@ All notable changes to this project are documented here. The format follows
 - The executor checks `rollback_seconds` against 15–600 s before converting it to a duration,
   and refuses data after the JSON request on its socket.
 - The executor refuses to start unless `RULEWARDEN_MIN_TIMER` and `RULEWARDEN_MAX_TIMER` lie
-  within 15–600 s and the minimum is not above the maximum.
+  within 15–600 s and the minimum is not above the maximum. A bad value never blocks start-up
+  recovery or `rulewarden-executor rollback-pending`: `serve` rolls back a pending apply first
+  and then refuses to start.
 - `rulewarden restore` refuses when the executor answers with an error reply, not only when it
   returns its status.
 - A manual rollback is audited with the acting session.
-- Usernames are at most 64 characters. Sign-in refuses a longer name before any lookup, and the
-  login page and audit events keep at most 64 characters of what was typed. Setup shows a
-  message for a long name.
+- Usernames are now limited to 64 characters at sign-in and when an account is created (setup
+  and Users). Sign-in refuses a longer name before any lookup, so an account with a longer name
+  (only possible through a crafted request or an old backup) can no longer sign in. The login
+  page and audit events keep at most 64 characters of what was typed, and the setup and Users
+  pages say "Usernames are 1–64 characters." (they no longer claim a character rule that was
+  never checked).
+- Sign-in attempts refused by the per-IP limit are no longer audited one row each. A client is
+  audited as `auth.login_throttled`, with the number of refused attempts, when the limit first
+  refuses it and then at most once per refill period (2 minutes with the defaults). Every
+  attempt that reaches the password check is still audited as `auth.login_failed`. Syslog
+  forwards the new type at severity 4.
+- First-run setup checks the setup token before it hashes the password.
 - The access log and the internal-error log keep at most 512 bytes of the request path and 32
   of the method.
-- A bad `RULEWARDEN_MIN_TIMER` or `RULEWARDEN_MAX_TIMER` no longer blocks start-up recovery or
-  `rulewarden-executor rollback-pending`; `serve` recovers first and then refuses to start.
 - The vendored htmx and SortableJS files have their SHA-256 recorded in
   `internal/web/vendor.sha256`, and a test checks them.
 - The status labels on History, the dashboard and the version page now read as the UI

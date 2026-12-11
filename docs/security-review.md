@@ -1,13 +1,13 @@
 # Security review against the threat model
 
 - **Date:** 2026-12-11.
-- **Code reviewed:** commit `18492e9` on `chore/security-review`. That is `main` at `0bb0107`
-  plus the review's tests and fixes (§5). Every `path:line` below resolves at the commit that
-  last changed this document; the code there is the same as at `18492e9`.
+- **Code reviewed:** `main` plus the review's tests and fixes (§5), on the security review PR
+  (branch `chore/security-review`). Every `path:line` below resolves at the commit that last
+  changed this document.
 - **Result:** every threat in [threat-model.md](threat-model.md) §3 has a mitigation in the code
-  and a test, a script or a configuration check that keeps running. The review fixed one Medium
-  and six Low findings and corrected ten rows of the threat model. It found nothing rated High
-  or Critical.
+  and a test, a script or a configuration check that keeps running. The review fixed two Medium
+  and eight Low findings (F1–F10, §5) and corrected eleven rows of the threat model. It found
+  nothing rated High or Critical.
   Four of the six boxes in threat-model §5 are ticked. The nightly fuzz run and the image
   secret scans exist but had not run yet; their boxes stay open until they have.
 
@@ -26,6 +26,9 @@ repository settings.
 3. Read the live repository settings with `gh api` GET requests only (§4). Nothing was changed.
 4. Rate each finding Critical, High, Medium, Low or Accepted. Medium and Low findings are fixed
    test-first (§5) or accepted with a reason (§6).
+5. Each fix is a separate commit on the review PR, with a test that failed first. `main` takes
+   pull requests as one squashed commit, so §5 names each fix by its F-number and its commit
+   subject rather than by a commit ID.
 
 **Tools.** The checks CI already runs: golangci-lint with gosec, `go vet`, govulncheck, CodeQL
 (Go, JavaScript/TypeScript, Actions), Trivy (image and repository vulnerabilities, repository
@@ -41,16 +44,17 @@ upgrade-restore jobs were not run locally; they run in CI on GitHub-hosted runne
 
 Verdicts: **Holds** (the code does what the threat model says), **Holds, corrected** (the code
 is sound and the threat model's text was wrong; the correction is in the threat model now),
-**Fixed** (a Low finding fixed in this review, §5), **Accepted** (a residual risk, §6).
+**Fixed** (a finding fixed in this review; §5 has its rating), **Accepted** (a residual risk,
+§6).
 Tests marked *(new)* were added by this review.
 
 ### Spoofing
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| S1 | Per-IP bucket before any hashing `internal/auth/login.go:70`; names over 64 characters fail next, before any lookup or lockout key `internal/auth/login.go:74`; defaults 5/min, burst 10 `internal/auth/service.go:68`; lockout 10 failures `internal/auth/service.go:59`; hashing bounded `internal/auth/password.go:146`; every failure audited with the name cut to 64 characters `internal/web/h_auth.go:92`, `internal/web/h_auth.go:98` | `TestLoginRateLimitedBeforeHashing`, `TestLoginLockoutEscalation`, `TestLoginLockoutUnknownUserLooksTheSame`, `TestLoginSuccessAndGenericFailures`, `TestTOTPFailuresLockAccount`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginRejectsOverLongUsername` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestUsernameLength` *(new)* | Fixed (F5) |
+| S1 | Per-IP bucket before any hashing `internal/auth/login.go:70`; names over 64 characters fail next, before any lookup or lockout key `internal/auth/login.go:74`; defaults 5/min, burst 10 `internal/auth/service.go:68`; lockout 10 failures `internal/auth/service.go:59`; hashing bounded `internal/auth/password.go:146`; every attempt that reaches the password check or an account lockout audited with the name cut to 64 characters `internal/web/h_auth.go:92`, `internal/web/h_auth.go:108`; a client the per-IP bucket refuses is reported once per refill period with a count `internal/auth/throttle.go:96`, audited as `auth.login_throttled` `internal/web/h_auth.go:103` | `TestLoginRateLimitedBeforeHashing`, `TestLoginLockoutEscalation`, `TestLoginLockoutUnknownUserLooksTheSame`, `TestLoginSuccessAndGenericFailures`, `TestTOTPFailuresLockAccount`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginThrottleReportedOncePerWindow` *(new)*, `TestLoginRejectsOverLongUsername` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestUsernameLength` *(new)* | Fixed (F5, F7) |
 | S2 | `__Host-` cookie `internal/auth/session.go:20`, attributes `internal/auth/session.go:224`; IDs stored as SHA-256 `internal/auth/session.go:39`; rotation after 2FA `internal/auth/mfa.go:124`; pre-login session deleted `internal/auth/login.go:126`; role change ends all sessions `internal/auth/users.go:110` | `TestCookies`, `TestSessionTimeouts`, `TestSessionValidation` (includes the role change), `TestLoginRehashAndPreviousSession`, `TestEndSessions` | Holds, corrected (a role change ends the user's sessions; it does not rotate the ID) |
-| S3 | Token only while no users exist `internal/auth/setup.go:22`; constant-time compare `internal/auth/setup.go:46`; single use, one transaction `internal/auth/setup.go:68` | `TestFirstRunSetup`, `TestSetupTokens` | Holds |
+| S3 | Token only while no users exist `internal/auth/setup.go:22`; constant-time compare `internal/auth/setup.go:46`; single use, one transaction `internal/auth/setup.go:83` | `TestFirstRunSetup`, `TestSetupTokens` | Holds |
 | S4 | `X-Forwarded-For` only from trusted peers, right-most untrusted hop `internal/web/middleware.go:69` | `TestClientIPFromTrustedProxies` *(new)*, `TestAccessLogHasClientIP` | Holds |
 | S5 | Mode 0660 `internal/executor/server.go:70`; `SO_PEERCRED` `internal/executor/server.go:119`; uid check `internal/executor/server.go:138`; socket volume shared by the two services only `docker-compose.yml:34` | `TestListenSocketMode` *(new)*, `TestServeConnOverUnixSocket` (peer refused), `TestSocketRoundTrip` (integration) | Holds, corrected (uid 0 is also admitted, for the local CLI) |
 | S6 | Self-signed certificate `internal/web/tlsboot.go:30`; fingerprint logged `cmd/rulewarden/main.go:292` and shown on the setup page | `TestLoadOrCreateCert` *(new)* | Accepted (as in the threat model) |
@@ -75,25 +79,25 @@ Tests marked *(new)* were added by this review.
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| R1 | Every request event carries user, IP and session `internal/web/server.go:366`; apply events `internal/web/h_draft.go:342`; rollback events `internal/web/h_draft.go:510` | `TestOnlyRequesterOrAdminConfirms` *(new)*, `TestManualRollbackIsAuditedWithSession` *(new)*, `TestImportPreviewAddApply`, `TestUserTemplates`, `TestAuditExportAudited`, `TestReauthLockoutIsAudited`, `TestRepairAuditedAfterCancel` | Fixed (F3) and corrected (apply events name the version; the full diff is stored with that version) |
+| R1 | Every request event carries user, IP and session `internal/web/server.go:367`; apply events `internal/web/h_draft.go:342`; rollback events `internal/web/h_draft.go:510` | `TestOnlyRequesterOrAdminConfirms` *(new)*, `TestManualRollbackIsAuditedWithSession` *(new)*, `TestImportPreviewAddApply`, `TestUserTemplates`, `TestAuditExportAudited`, `TestReauthLockoutIsAudited`, `TestRepairAuditedAfterCancel` | Fixed (F3) and corrected (apply events name the version; the full diff is stored with that version) |
 | R2 | Per-user 2FA requirement and "admins require 2FA" `internal/auth/session.go:77` | `TestStateAdminsRequire2FA`, `TestAdminsRequire2FA` | Holds (process-dependent) |
 
 ### Information disclosure
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| I1 | No anonymous route; viewer exports `internal/web/server.go:245`; audit export admin only `internal/web/server.go:268` | `TestEveryRouteHasExpectedAccess`, `TestRolesDeniedBelowMinimum`, `TestExports` | Accepted (as in the threat model) |
+| I1 | No anonymous route; viewer exports `internal/web/server.go:246`; audit export admin only `internal/web/server.go:269` | `TestEveryRouteHasExpectedAccess`, `TestRolesDeniedBelowMinimum`, `TestExports` | Accepted (as in the threat model) |
 | I2 | Audit details redacted `internal/audit/canonical.go:74`; key from a file `internal/auth/secretbox.go:17`; only the setup token is logged, on purpose `cmd/rulewarden/main.go:307` | `TestSecretsAreRedacted`, `TestLoadSecretKey`, Trivy secret scans, GitHub secret scanning and push protection (§4) | Holds, corrected (there is no slog-level redaction) |
 | I3 | AES-256-GCM `internal/auth/secretbox.go:30`; recovery codes Argon2id-hashed | `TestSecretBox`, `TestRecoveryCodes`, `TestCorruptTOTPSecret` | Holds |
 | I4 | Web on host networking, no capabilities, nonroot, read-only `docker-compose.yml:47` | `scripts/e2e-inspect.sh` in the `e2e` job | Accepted (as in the threat model) |
-| I5 | Generic error page `internal/web/server.go:450`; panic recovery `internal/web/middleware.go:161` | `TestSecurityHeadersOnErrorPaths` (the panic body is only the reference) | Holds |
+| I5 | Generic error page `internal/web/server.go:451`; panic recovery `internal/web/middleware.go:161` | `TestSecurityHeadersOnErrorPaths` (the panic body is only the reference) | Holds |
 
 ### Denial of service
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
 | D1 | Lockout analysis `internal/lockout/probes.go:48`; typed phrase `internal/web/h_draft.go:295`; rollback payload `--test` before apply `internal/executor/engine.go:252`; timer `internal/executor/engine.go:298`; scans don't re-insert a missing hook `internal/web/hookrepair.go:208` | `TestAnalyzeLockout`, `TestRiskyApplyNeedsPhrase`, `TestTimerFiresWithFakeClock`, `TestTimeoutRollsBack`, `TestShutdownRollsBack`, `TestRestartRollsBack`, `TestScanDoesNotReinsertMissingHook` | Holds |
-| D2 | Two hashes at a time `internal/auth/limiter.go:25`; body limit `internal/web/middleware.go:183`; header limit `cmd/rulewarden/main.go:333`; usernames at most 64 characters `internal/store/users.go:94`; request path and method cut in logs `internal/web/middleware.go:153` | `TestLimiterBoundsConcurrentHashes`, `TestLoginRateLimitedBeforeHashing`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestAccessLogBoundsRequestFields` *(new)* | Fixed (F5, F6) |
+| D2 | Two hashes at a time on every path `internal/auth/limiter.go:25`. Before hashing: login spends a per-IP token `internal/auth/login.go:70`; setup checks the setup token, and exists only while there are no users `internal/auth/setup.go:72`; step-up `internal/auth/mfa.go:302`, password change `internal/auth/users.go:59` and the second factor `internal/auth/mfa.go:96` need a session that passed the password and stop at an account lockout, which their failures count towards. Body limit `internal/web/middleware.go:183`; header limit `cmd/rulewarden/main.go:333`; usernames at most 64 characters `internal/store/users.go:94`; request path and method cut in logs `internal/web/middleware.go:153` | `TestLimiterBoundsConcurrentHashes`, `TestLoginRateLimitedBeforeHashing`, `TestSetupChecksTokenBeforeHashing` *(new)*, `TestReauthLockoutIsAudited`, `TestTOTPFailuresLockAccount`, `TestOversizedLoginIsThrottledAndAudited` *(new)*, `TestLoginUsernameIsBounded` *(new)*, `TestAccessLogBoundsRequestFields` *(new)* | Fixed (F5, F6, F8) and corrected (the per-IP limit guards login only; the other paths are bounded as listed) |
 | D3 | Bounded settings `internal/auth/security.go:50` | `TestSecurityValidate`, `TestUnlockWithoutStepUp`, `TestRecoverUnlock`, `TestPhantomLockouts` | Holds |
 | D3b | `recover` `internal/recovery/recovery.go:38` | `TestNoGrantSubcommands`, `TestRecoverResetPassword`, `TestRecoverReset2FA` | Accepted (as in the threat model) |
 | D4 | One pending apply `internal/executor/engine.go:181`; confirm by requester or admin `internal/web/h_draft.go:459`; any operator may roll back | `TestSinglePendingAndPolicy` (integration), `TestTimeoutRollsBack`, `TestOnlyRequesterOrAdminConfirms` *(new)* | Holds, corrected (any operator can roll back, not only an admin) |
@@ -106,8 +110,8 @@ Tests marked *(new)* were added by this review.
 
 | ID | Mitigation (code) | Evidence | Verdict |
 |---|---|---|---|
-| E1 | Route table `internal/web/server.go:188`; `minRole` `internal/web/server.go:145`; role re-read on every request `internal/web/server.go:343` | `TestEveryRouteHasExpectedAccess`, `TestRolesDeniedBelowMinimum`, `TestRolesAndCSRF`, `TestOnlyRequesterOrAdminConfirms` *(new)* | Holds |
-| E2 | Structured ops only `internal/executor/server.go:158`; timer bounds `internal/executor/server.go:201`; apply checks `internal/executor/engine.go:174`; start-up timer window `cmd/rulewarden-executor/main.go:51`, checked only after start-up recovery `cmd/rulewarden-executor/main.go:81`, `cmd/rulewarden-executor/main.go:217` | Task 3 tests (§3), `TestProtectionPolicy`, `TestTimerBounds` *(new)*, `TestTimerConfigNeverBlocksRecovery` *(new)* | Accepted (as in the threat model), fixed (F1, F7) and corrected (there is no apply rate limit; ADR-0002 has an as-built note) |
+| E1 | Route table `internal/web/server.go:189`; `minRole` `internal/web/server.go:145`; role re-read on every request `internal/web/server.go:344` | `TestEveryRouteHasExpectedAccess`, `TestRolesDeniedBelowMinimum`, `TestRolesAndCSRF`, `TestOnlyRequesterOrAdminConfirms` *(new)* | Holds |
+| E2 | Structured ops only `internal/executor/server.go:158`; timer bounds `internal/executor/server.go:201`; apply checks `internal/executor/engine.go:174`; start-up timer window `cmd/rulewarden-executor/main.go:51`, checked only after start-up recovery `cmd/rulewarden-executor/main.go:81`, `cmd/rulewarden-executor/main.go:217`; `rollback_seconds` bounded before conversion `internal/executor/server.go:201`; trailing data refused `internal/executor/server.go:158` | Task 3 tests (§3), `TestProtectionPolicy`, `TestTimerBounds` *(new)*, `TestTimerConfigNeverBlocksRecovery` *(new)* | Accepted (as in the threat model), fixed (F1, F9, F10) and corrected (there is no apply rate limit; ADR-0002 has an as-built note) |
 | E2b | Web-side gate `internal/web/coexist.go:101` | `TestApplyBlockedUntilAck`, `TestAckRequiresAdmin`, `TestAckNeedsStepUp` | Accepted (as in the threat model) |
 | E3 | `cap_drop: [ALL]`, `NET_ADMIN` only, `no-new-privileges`, read-only root `docker-compose.yml:19` | `scripts/e2e-inspect.sh` in the `e2e` and `upgrade-restore` jobs; Trivy in `images` and `release.yml` | Holds |
 | E4 | Step-up check `internal/web/h_admin.go:45`; 10-minute window `internal/auth/mfa.go:14` | `TestStepUpRequired`, `TestUnlockWithoutStepUp`, `TestSecurityNeedsStepUp`, `TestAckNeedsStepUp`, `TestHookRepairSettingStepUp`, `TestEnrollStepUp` | Holds, corrected (the hook-repair setting and the ufw/firewalld acknowledgement also need step-up) |
@@ -116,16 +120,16 @@ Tests marked *(new)* were added by this review.
 
 | Input | Verdict |
 |---|---|
-| `POST /login` with a body over 1 MiB | Holds. The form parse fails, so the attempt runs with an empty username. It costs a token from the per-IP bucket, runs the dummy hash, is audited as `auth.login_failed` with the client IP and no target, and charges no real account. `TestOversizedLoginIsThrottledAndAudited` proves it. A typed name over 64 characters is refused the same way and audited cut to 64 characters (F5). |
+| `POST /login` with a body over 1 MiB | Holds. The form parse fails, so the attempt runs with an empty username. It costs a token from the per-IP bucket, runs the dummy hash, is audited as `auth.login_failed` with the client IP and no target, and charges no real account. Once the bucket is empty, the refusals are audited as one `auth.login_throttled` event per refill period with a count (F7). `TestOversizedLoginIsThrottledAndAudited` proves both. A typed name over 64 characters is refused the same way and audited cut to 64 characters (F5). |
 | `POST /drift/hooks/repair` is operator-level | Policy. ADR-0005 §5 gives operators the Repair now button. It only puts a rulewarden hook back where the last confirmed version had it. Turning automatic repair on or off stays admin-only with step-up. |
 | Viewer exports of full rulesets | Policy, under I1. |
 | Static 404s carry no `Cache-Control` | Accepted (§6). |
-| `rollback_seconds` bounded before conversion (`921a3f0`); trailing data after the JSON request refused (`0fcf559`) | Fixed earlier on this branch (Low). Listed in §5. |
+| `rollback_seconds` bounded before conversion; trailing data after the JSON request refused | Fixed (F9, F10, both Low). Listed in §5. |
 | Workflow policy limits | Accepted (§6). |
 | Local test runs have no `-race` | Accepted (§6). CI's `test` job runs `go test -race`. |
 | Web `restore` and a running web container; fail-open on an executor error reply | The fail-open is fixed (F2). The web-container case is accepted (§6). |
 | Coverage gate includes `internal/archive` and `internal/backup` | Holds. `.github/workflows/ci.yml:50`. |
-| Secret scans | Holds. §4. |
+| Secret scans | Pending. The scans are in place (§4) but had not run yet; the threat-model §5 box stays open until they pass. |
 
 ### Unauthenticated inputs
 
@@ -136,11 +140,11 @@ in-memory maps. Each one is bounded:
 |---|---|---|
 | Login and setup username | Lookup, phantom-lockout key, audit, page | 64 characters (F5): `internal/auth/login.go:74`, `internal/store/users.go:94` |
 | Login password | Argon2id | Over 1,024 bytes it is checked as empty against the dummy hash `internal/auth/login.go:14` |
-| Setup password | Password policy | 12–256 characters `internal/auth/policy.go:25` |
-| Setup token | SHA-256, constant-time compare | Never stored or logged in clear `internal/auth/setup.go:46` |
+| Setup password | Password policy, then Argon2id only after a valid token (F8) | 12–256 characters `internal/auth/policy.go:25` |
+| Setup token | SHA-256, constant-time compare, before any hashing (F8) | Never stored or logged in clear `internal/auth/setup.go:46` |
 | 2FA code and kind | Compared only (the session already passed the password) | Not stored or logged |
 | `X-Forwarded-For` | Client address for limits, logs and audit | Parsed to an IP address `internal/web/middleware.go:84` |
-| Client address | Per-IP bucket key | At most 10,000 buckets (and phantom-lockout entries) `internal/auth/throttle.go:15` |
+| Client address | Per-IP bucket key; audit | At most 10,000 buckets (and phantom-lockout entries) `internal/auth/throttle.go:15`; refusals cost one `auth.login_throttled` event per client per refill period (F7) `internal/auth/throttle.go:96` |
 | `User-Agent` | Session row, after a successful sign-in only | Cut to 256 bytes `internal/auth/session.go:100` |
 | Session cookie | SHA-256 lookup | Never stored or logged |
 | Flash cookie | Shown escaped on the next page | Not stored or logged `internal/web/helpers.go:41` |
@@ -169,8 +173,8 @@ The owner acknowledgement and `RULEWARDEN_FOREIGN_EDITS` are also covered by
 `TestApplyFailures` (deny) and `TestProtectionPolicy` (integration, both settings).
 
 **Findings.** `rollback_seconds` could wrap into the allowed range when converted to a
-duration; fixed in `921a3f0` (`internal/executor/server.go:201`). Data after the JSON
-request is refused since `0fcf559` (`internal/executor/server.go:158`). Both are Low: a peer
+duration (F9, fixed: `internal/executor/server.go:201`). Data after the JSON request is now
+refused (F10, fixed: `internal/executor/server.go:158`). Both are Low: a peer
 that can reach the socket can already ask for any value in the allowed range. This review
 found one more Low item on the executor side: the timer window itself came from unbounded
 environment variables (F1).
@@ -224,38 +228,64 @@ does not change settings (§6).
 
 ## 5. Fixed in this review
 
-Each fix has its own commit and a test that failed first.
+Each fix is its own commit on the review PR, named here by its subject, with a test that
+failed first. Two Medium and eight Low; none was High or Critical.
 
-- **F1** `fix(executor): limit the rollback timer window to 15-600 s at start-up`. The
+- **F1** (Low) `fix(executor): limit the rollback timer window to 15-600 s at start-up`. The
   executor refuses to start unless `RULEWARDEN_MIN_TIMER` and `RULEWARDEN_MAX_TIMER` lie
   within 15–600 s and min ≤ max (`cmd/rulewarden-executor/main.go:51`, `TestTimerBounds`).
-- **F2** `fix(backup): treat an executor error reply as a running executor`. The web restore
-  now refuses when the executor answers with an error, such as "peer not allowed"
+  A follow-up commit, `fix(executor): run start-up recovery before refusing a bad timer
+  window`, corrects the first version of this fix before any release: `rollback-pending`
+  ignores the timer variables, and `serve` rolls back a pending apply with the default window
+  before it refuses to start (`cmd/rulewarden-executor/main.go:81`,
+  `TestTimerConfigNeverBlocksRecovery`). It is part of F1, not a finding against `main`.
+- **F2** (Low) `fix(backup): treat an executor error reply as a running executor`. The web
+  restore now refuses when the executor answers with an error, such as "peer not allowed"
   (`internal/backup/restore.go:38`, `TestRestoreWebRefusesWhenExecutorRepliesWithError`).
-- **F3** `fix(web): audit a manual rollback with the acting session`. `apply.rolled_back`
-  from Roll back now carries the session reference (`internal/web/h_draft.go:510`,
-  `TestManualRollbackIsAuditedWithSession`).
-- **F4** `fix(web): record and check the vendored JS checksums`. `internal/web/vendor.sha256`
-  records the SHA-256 of the vendored htmx and SortableJS files. They match the npm releases
-  htmx.org 2.0.11 and sortablejs 1.15.7. `TestVendoredJSChecksums` fails on any mismatch or
-  unrecorded file.
+- **F3** (Low) `fix(web): audit a manual rollback with the acting session`.
+  `apply.rolled_back` from Roll back now carries the session reference
+  (`internal/web/h_draft.go:510`, `TestManualRollbackIsAuditedWithSession`).
+- **F4** (Low) `fix(web): record and check the vendored JS checksums`.
+  `internal/web/vendor.sha256` records the SHA-256 of the vendored htmx and SortableJS files.
+  They match the npm releases htmx.org 2.0.11 and sortablejs 1.15.7.
+  `TestVendoredJSChecksums` fails on any mismatch or unrecorded file.
 - **F5** (Medium) `fix(auth): bound the username length at login`. Usernames are at most 64
   characters, the forms' `maxlength`: the store refuses longer ones at creation and setup
   (`internal/store/users.go:94`), login fails a longer name right after the per-IP bucket and
   before any lookup or lockout key (`internal/auth/login.go:74`), and the login page and audit
   events carry at most 64 characters of what was typed (`internal/auth/login.go:21`). Tests:
   `TestLoginRejectsOverLongUsername`, `TestUsernameLength`, `TestLoginUsernameIsBounded`.
-- **F6** `fix(web): bound the request path and method in logs`. The access log and the
+  `fix(web): name only the length rule in the username error` makes the setup and user-creation
+  messages say what is checked (1–64 characters); no character rule was added.
+- **F6** (Low) `fix(web): bound the request path and method in logs`. The access log and the
   internal-error log keep at most 512 bytes of the path and 32 of the method
   (`internal/web/middleware.go:153`, `TestAccessLogBoundsRequestFields`).
-- **F7** `fix(executor): run start-up recovery before refusing a bad timer window`.
-  `rollback-pending` ignores the timer variables, and `serve` rolls back a pending apply with
-  the default window before it refuses to start (`cmd/rulewarden-executor/main.go:81`,
-  `TestTimerConfigNeverBlocksRecovery`).
-- Earlier on this branch: `921a3f0` bounds `rollback_seconds` before converting it, and
-  `0fcf559` refuses trailing data after the JSON request.
+- **F7** (Medium) `fix(web): audit a throttled source once per window`. Every login the
+  per-IP limit refused wrote its own `auth.login_failed` row, so an unauthenticated client could
+  grow the audit table by one row per request. Now the limiter reports a client the first time
+  its bucket runs dry and then at most once per refill period (burst/rate, 2 minutes with the
+  defaults) while it stays refused (`internal/auth/throttle.go:96`), and web audits that as
+  `auth.login_throttled` with the number of refused attempts (`internal/web/h_auth.go:103`).
+  Every attempt that reaches the password check or an account lockout is still audited. Tests:
+  `TestLoginThrottleReportedOncePerWindow`, `TestOversizedLoginIsThrottledAndAudited`.
+- **F8** (Low) `fix(auth): check the setup token before hashing the password`. Setup hashed
+  the password with Argon2id before it looked at the token, on a page that has no per-IP
+  limit. The token is now checked first, in constant time (`internal/auth/setup.go:72`,
+  `TestSetupChecksTokenBeforeHashing`).
+- **F9** (Low) `fix(executor): bound rollback_seconds before converting it`. The executor
+  checks `rollback_seconds` against the timer window in whole seconds before converting it to
+  a duration (`internal/executor/server.go:201`, `TestDispatchRejectsHostileRequests`).
+- **F10** (Low) `test(executor): socket request decoding, hostile dispatch and export-state
+  table tests, fuzz target`. The executor refuses data after the first JSON value of a
+  request (`internal/executor/server.go:158`, `TestDecodeRequest`).
 
 ## 6. Accepted risks
+
+None of these hands an unauthenticated client a working attack. Each needs host access, a
+compromised web service or account, a change merged by the maintainer, or (S6) a position on
+the network path before a trusted certificate is installed. The others are gaps in test or
+tooling coverage with nothing to exploit: the plain-HTTP 400, static 404s, `-race` and the
+CodeQL false positives.
 
 Carried over from the threat model, unchanged:
 
@@ -282,10 +312,6 @@ New in this review:
   code has none. One pending apply at a time and the mandatory timer bound what a peer can do.
   A rate limit would not bound E2: a compromised web can apply and confirm any valid rule.
   The threat model now says what the code does, and ADR-0002 has an as-built note.
-- **Every failed login is audited**, including ones the per-IP limit refuses (S1, by design).
-  Each event is small: the typed name is cut to 64 characters (F5), and the access log cuts the
-  path and method (F6). The number of events grows with the number of attempts, as the access
-  log does. Keep the UI on a management address (`RULEWARDEN_LISTEN`) and watch disk use.
 - **Web `restore` does not detect a running web container.** It refuses while the executor
   answers (and, after F2, when it answers with an error). The runbook says to stop the stack
   first, and restore needs host access, which is the trust boundary. A lock file taken by
