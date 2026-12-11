@@ -218,6 +218,38 @@ func TestValidateRuleRejects(t *testing.T) {
 	}
 }
 
+// A free-text value the renderer would have to backslash-escape is rejected, so that a
+// validated rule always renders without escapes (iptables-save escapes ", \ and ').
+func TestValidateFreeTextRejectsEscapedCharacters(t *testing.T) {
+	cases := []struct{ spec, msg string }{
+		{`-j LOG --log-prefix "'"`, "quotes or backslashes"},
+		{`-j LOG --log-prefix "it\'s: "`, "quotes or backslashes"},
+		{`-j LOG --log-prefix "\\"`, "quotes or backslashes"},
+		{`-j LOG --log-prefix "a\\b"`, "quotes or backslashes"},
+		{`-m comment --comment "'" -j ACCEPT`, `contains '\''`},
+		{`-m comment --comment "\\" -j ACCEPT`, `contains '\\'`},
+	}
+	for _, tc := range cases {
+		r := mustRule(t, tc.spec)
+		iss := ValidateRule("filter", "RW-X", r)
+		found := false
+		for _, i := range iss {
+			found = found || strings.Contains(i.Msg, tc.msg)
+		}
+		if !found {
+			t.Errorf("ValidateRule(%q) = %v, want ...%s... (renders as %q)", tc.spec, iss, tc.msg, RenderRule(r))
+		}
+	}
+	// Other printable ASCII stays allowed and renders without an escape.
+	r := mustRule(t, `-j LOG --log-prefix "[drop #1] (ssh)=!?: "`)
+	if iss := ValidateRule("filter", "RW-X", r); len(iss) > 0 {
+		t.Fatalf("punctuation prefix rejected: %v", iss)
+	}
+	if out := RenderRule(r); strings.Contains(out, `\`) {
+		t.Fatalf("punctuation prefix renders an escape: %q", out)
+	}
+}
+
 func TestValidateRuleHandBuilt(t *testing.T) {
 	opt := func(name string, args ...string) Option { return Option{Name: name, Args: args} }
 	cases := []struct {
