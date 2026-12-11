@@ -156,15 +156,16 @@ func (s *Service) login(ctx context.Context, req LoginRequest) (LoginResult, err
 // loginFailed counts a failure against the real or phantom account and returns the
 // generic error.
 func (s *Service) loginFailed(ctx context.Context, res *LoginResult, username string, now time.Time) error {
+	// The check has finished: count it, under the policy in force, even if the request has
+	// ended since, so a real and an unknown name lock the same way.
+	wctx := context.WithoutCancel(ctx)
+	policy := s.limits(wctx).lockout
 	var f store.LoginFailure
 	if res.User.ID == 0 {
-		f = s.phantoms.fail(username, now, s.limits(ctx).lockout)
+		f = s.phantoms.fail(username, now, policy)
 	} else {
 		var err error
-		// The check has finished: count it even if the request has ended since, as the
-		// phantom path above does (which never depends on the request).
-		wctx := context.WithoutCancel(ctx)
-		if f, err = s.st.RecordLoginFailure(wctx, res.User.ID, s.limits(wctx).lockout); err != nil {
+		if f, err = s.st.RecordLoginFailure(wctx, res.User.ID, policy); err != nil {
 			return err
 		}
 	}

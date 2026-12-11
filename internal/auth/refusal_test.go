@@ -230,3 +230,34 @@ func TestRecoveryCodeEndingDuringHashIsBusy(t *testing.T) {
 		}
 	}
 }
+
+// A finished check is counted under the policy in force even if the request has ended since,
+// and an unknown name locks exactly like a real account.
+func TestFailureAfterRequestEndsUsesThePolicyInForce(t *testing.T) {
+	e := newEnv(t)
+	alice := e.user(t, "alice", alicePassword, RoleAdmin)
+	sec := Security{IdleMinutes: 30, LifetimeHours: 12, LockoutThreshold: 5, LockoutFirstMinutes: 20, LockoutMaxHours: 24}
+	if err := e.st.SetSetting(e.ctx, SettingSecurity, sec, 0); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(e.ctx)
+	cancel()
+	now := e.svc.now()
+	for i := 1; i <= 5; i++ {
+		known := LoginResult{User: alice}
+		unknown := LoginResult{}
+		if err := e.svc.loginFailed(ended, &known, "alice", now); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("known failure %d = %v", i, err)
+		}
+		if err := e.svc.loginFailed(ended, &unknown, "carol", now); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("unknown failure %d = %v", i, err)
+		}
+		if known.LockedNow != unknown.LockedNow || !known.LockedUntil.Equal(unknown.LockedUntil) {
+			t.Fatalf("failure %d: known locked %v until %v, unknown locked %v until %v",
+				i, known.LockedNow, known.LockedUntil, unknown.LockedNow, unknown.LockedUntil)
+		}
+		if want := i == 5; known.LockedNow != want {
+			t.Fatalf("failure %d: locked = %v, want %v (threshold 5)", i, known.LockedNow, want)
+		}
+	}
+}

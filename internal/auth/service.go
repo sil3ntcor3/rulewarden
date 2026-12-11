@@ -161,10 +161,10 @@ func (s *Service) HashPassword(ctx context.Context, password, username string) (
 func (s *Service) HashLimiter() *Limiter { return s.limiter }
 
 // refusalCounts holds the process-wide report windows for sign-in refusals that are not
-// tied to one client: a request that ended while waiting for a hashing slot, and an
-// attempt on a locked account. Neither does password work, so neither is audited one row
-// per request; the per-IP map can be cycled past its cap, so a per-client count would not
-// bound them either.
+// tied to one client: a request that ended before its check finished (waiting for a
+// hashing slot, during the hash, or in a store call), and an attempt on a locked account.
+// Neither finishes a password check, so neither is audited one row per request; the per-IP
+// map can be cycled past its cap, so a per-client count would not bound them either.
 type refusalCounts struct {
 	mu     sync.Mutex
 	busy   windowCount
