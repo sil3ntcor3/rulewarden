@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -269,5 +271,29 @@ func TestVendoredJSChecksums(t *testing.T) {
 	}
 	for name := range want {
 		t.Errorf("vendor.sha256 lists %s, which is not embedded", name)
+	}
+}
+
+// D2: the access log keeps at most maxLoggedPath bytes of a request path and maxLoggedMethod
+// bytes of a method, so an unauthenticated request cannot write a 64 KiB log line.
+func TestAccessLogBoundsRequestFields(t *testing.T) {
+	var buf strings.Builder
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	h := accessLog(log, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }))
+	req := httptest.NewRequest(http.MethodGet, "/"+strings.Repeat("p", 60<<10), nil)
+	req.Method = strings.Repeat("M", 4096)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	var entry struct{ Method, Path string }
+	if err := json.Unmarshal([]byte(buf.String()), &entry); err != nil {
+		t.Fatalf("log line: %v\n%.300s", err, buf.String())
+	}
+	if len(entry.Path) > maxLoggedPath+len("…") || !strings.HasPrefix(entry.Path, "/ppp") {
+		t.Fatalf("logged path is %d bytes, want at most %d", len(entry.Path), maxLoggedPath)
+	}
+	if len(entry.Method) > maxLoggedMethod+len("…") {
+		t.Fatalf("logged method is %d bytes, want at most %d", len(entry.Method), maxLoggedMethod)
+	}
+	if got := logField("/short", maxLoggedPath); got != "/short" {
+		t.Fatalf("a short path changed: %q", got)
 	}
 }

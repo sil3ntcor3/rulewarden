@@ -456,7 +456,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, status int, msg st
 }
 
 func (s *Server) internal(w http.ResponseWriter, r *http.Request, err error) {
-	s.Log.Error("internal error", "request_id", reqID(r), "path", r.URL.Path, "err", err)
+	s.Log.Error("internal error", "request_id", reqID(r), "path", logField(r.URL.Path, maxLoggedPath), "err", err)
 	s.fail(w, r, http.StatusInternalServerError, "Something went wrong. Reference: "+reqID(r))
 }
 
