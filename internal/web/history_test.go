@@ -48,3 +48,33 @@ func TestHistoryShowsRolledBackLabel(t *testing.T) {
 		}
 	}
 }
+
+// The dashboard's status line must not lead with ✓ when the latest version was rolled back.
+func TestDashboardRolledBackLatestHasNoCheck(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.post("/ruleset/filter/RW-INPUT/rules", url.Values{"mode": {"form"}, "proto": {"tcp"}, "dport": {"443"}, "target": {"ACCEPT"}}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"timer": {"60"}}, http.StatusOK)
+	h.exec.mu.Lock()
+	id := h.exec.pending.ApplyID
+	h.exec.mu.Unlock()
+	h.post("/apply/rollback", url.Values{"apply_id": {id}}, http.StatusOK)
+
+	body := h.get("/", http.StatusOK)
+	i := strings.Index(body, "Latest version")
+	if i < 0 {
+		t.Fatalf("dashboard lacks the latest version line\n%s", excerpt(body))
+	}
+	start := strings.LastIndex(body[:i], "<p>")
+	end := strings.Index(body[i:], "</p>")
+	if start < 0 || end < 0 {
+		t.Fatalf("latest version line is not a paragraph\n%s", excerpt(body))
+	}
+	line := body[start : i+end]
+	if !strings.Contains(line, "rolled back ↩") {
+		t.Errorf("latest version line lacks the rolled-back label: %s", line)
+	}
+	if strings.Contains(line, "✓") {
+		t.Errorf("latest version line shows ✓ for a rolled-back version: %s", line)
+	}
+}
