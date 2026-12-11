@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -272,4 +273,44 @@ func FuzzDecodeRequest(f *testing.F) {
 			t.Fatalf("round trip: %s != %s (%v)", b, b2, merr)
 		}
 	})
+}
+
+// S5: the socket is created with mode 0660 in the shared group, replaces a stale socket from a
+// previous run, and refuses to start when it cannot get the required group.
+func TestListenSocketMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "executor.sock")
+	stale, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.(*net.UnixListener).SetUnlinkOnClose(false)
+	_ = stale.Close()
+
+	s := &Server{Path: path, SockGID: os.Getgid(), Log: quietLog()}
+	l, err := s.Listen()
+	if err != nil {
+		t.Fatalf("listen over a stale socket: %v", err)
+	}
+	defer l.Close()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSocket == 0 || fi.Mode().Perm() != 0o660 {
+		t.Fatalf("socket mode = %v, want a socket with 0660", fi.Mode())
+	}
+
+	if os.Getuid() != 0 { // root may chown to any group
+		gid := 54321 // a group this process is not in
+		groups, _ := os.Getgroups()
+		for slices.Contains(groups, gid) || gid == os.Getgid() {
+			gid++
+		}
+		other := &Server{Path: filepath.Join(dir, "other.sock"), SockGID: gid, Log: quietLog()}
+		if l2, err := other.Listen(); err == nil {
+			_ = l2.Close()
+			t.Fatal("listen with a group the process cannot set: want an error")
+		}
+	}
 }
