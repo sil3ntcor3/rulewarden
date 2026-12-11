@@ -7,6 +7,8 @@
 //	rulewarden healthcheck probe /healthz on the local listener (for the container HEALTHCHECK)
 //	rulewarden recover     unlock, reset-2fa, reset-password, security-defaults or list-admins
 //	                       for an admin locked out of the UI (run on the host; see the runbook)
+//	rulewarden backup      write one archive of web and executor state to stdout
+//	                       (docker compose exec -T web rulewarden backup > rulewarden-<ts>.tar)
 //	rulewarden verify-audit [file]
 //	                       check a remote copy of the audit log (syslog lines or NDJSON; stdin
 //	                       when the file is omitted or "-"); needs no configuration
@@ -60,12 +62,14 @@ func main() {
 		}
 	case "recover":
 		os.Exit(recoverCmd(os.Args[2:]))
+	case "backup":
+		os.Exit(backupCmd(os.Args[2:], os.Stdout, os.Stderr, isTerminal(os.Stdout)))
 	case "verify-audit":
 		os.Exit(verifyAuditCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "version":
 		fmt.Println(version)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, healthcheck, recover, verify-audit or version)\n", cmd)
+		fmt.Fprintf(os.Stderr, "unknown command %q (want serve, healthcheck, recover, backup, verify-audit or version)\n", cmd)
 		os.Exit(2)
 	}
 }
