@@ -3,7 +3,8 @@ import type { Page } from '@playwright/test';
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
-/** Runs axe on the current screen in light and dark themes and fails on any violation. */
+/** Runs axe on the current screen in light and dark themes and fails on any violation.
+ * The page is left in the dark theme afterwards. */
 export async function checkA11y(page: Page, screen: string): Promise<void> {
   const problems: string[] = [];
   for (const theme of ['light', 'dark']) {

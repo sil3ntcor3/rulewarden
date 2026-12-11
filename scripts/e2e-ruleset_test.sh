@@ -38,4 +38,14 @@ fi
 grep -q '^--- ' "$TMP/diff.out" || fail "no unified diff header: $(cat "$TMP/diff.out")"
 grep -qF -- '-A RW-INPUT -s 198.51.100.7/32 -j ACCEPT' "$TMP/diff.out" || fail "diff does not show the rule"
 
+# normalize must not touch bracketed text inside a rule.
+printf '%s\n' '-A RW-INPUT -m comment --comment "[1:2]" -j ACCEPT' > "$TMP/rule.rules"
+"$SUT" normalize < "$TMP/rule.rules" > "$TMP/rule.out"
+cmp "$TMP/rule.rules" "$TMP/rule.out" || fail "rule line with [1:2] was altered"
+
+# check-dump: accepts a dump with *filter, rejects empty or filter-less input.
+"$SUT" check-dump < "$TMP/in.rules" >/dev/null || fail "check-dump rejected a valid dump"
+if "$SUT" check-dump < /dev/null >/dev/null 2>&1; then fail "check-dump accepted empty input"; fi
+if "$SUT" check-dump < "$TMP/rule.rules" >/dev/null 2>&1; then fail "check-dump accepted input without *filter"; fi
+
 echo "ok"

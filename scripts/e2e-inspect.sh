@@ -1,6 +1,7 @@
 #!/bin/sh
 # Asserts the compose stack's hardening on a running stack (docker inspect only, read-only).
 # Exit 0 when every assertion holds; each failure prints what was seen.
+# Run from the repo root with .env present: docker compose interpolates RULEWARDEN_SECRET_KEY.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"

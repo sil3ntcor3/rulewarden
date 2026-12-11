@@ -34,5 +34,5 @@ test('freshTotp waits for the next step when the code was already used', async (
   const code = await freshTotp(SECRET, '287082', clock);
   assert.notEqual(code, '287082');
   assert.equal(code, totp(SECRET, 60_000));
-  assert.deepEqual(slept.length > 0, true);
+  assert.ok(slept.length > 0);
 });
