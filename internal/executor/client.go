@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
@@ -64,6 +66,24 @@ func (c Client) Status(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	return r.Status, nil
+}
+
+// ExportState returns the confirmed state and outcomes for a backup. It is read-only.
+func (c Client) ExportState(ctx context.Context) (*ExportState, error) {
+	r, err := c.do(ctx, Request{Op: OpExportState})
+	if err != nil {
+		return nil, err
+	}
+	if r.Export == nil {
+		return nil, fmt.Errorf("executor returned no export state")
+	}
+	return r.Export, nil
+}
+
+// IsUnknownOp reports whether err is an executor's "unknown op" refusal (an older executor).
+func IsUnknownOp(err error) bool {
+	var ee *Error
+	return errors.As(err, &ee) && ee.Code == CodeBadRequest && strings.HasPrefix(ee.Message, "unknown op")
 }
 
 // Snapshot returns the live state.

@@ -28,6 +28,8 @@ const (
 	OpRewrite  = "rewrite-boot-file" // write the boot file again from the last confirmed state
 	// OpRepairHooks puts rulewarden's hooks back first in their parent, with no timer.
 	OpRepairHooks = "repair-hooks"
+	// OpExportState is read-only: the confirmed state and outcomes a backup copies.
+	OpExportState = "export-state"
 )
 
 // Request is one JSON request on the executor socket.
@@ -75,6 +77,7 @@ type Response struct {
 	Snapshot *Snapshot    `json:"snapshot,omitempty"`
 	Apply    *ApplyResult `json:"apply,omitempty"`
 	Outcome  *Outcome     `json:"outcome,omitempty"`
+	Export   *ExportState `json:"export,omitempty"`
 }
 
 // Status describes the executor.
