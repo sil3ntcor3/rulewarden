@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -95,16 +96,10 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		UserAgent: r.UserAgent(), PreviousToken: auth.SessionTokenFromRequest(r),
 	})
 	if err != nil {
-		var te *auth.ThrottledError
-		switch ipRefused := errors.As(err, &te) && !te.Account; {
-		case ipRefused && te.Report:
-			// The per-IP limit refused before any password check: one event for the client
-			// per window, with the refusals since the last one, never one per request.
-			s.auditEvent(r.Context(), audit.Event{ActorIP: clientIP(r).String(), Type: audit.AuthLoginThrottled,
-				Details: map[string]any{"refused": te.Refused}})
-		case ipRefused:
-			// Already reported in this window; the next report carries the count.
-		default:
+		if ref, refused := auth.RefusalOf(err); refused {
+			s.auditRefusal(r, ref)
+		} else {
+			// The attempt did a password check (one hash through the limiter): one row each.
 			ev := audit.Event{ActorID: res.User.ID, ActorName: user, ActorIP: clientIP(r).String(), Type: audit.AuthLoginFailed, Target: user}
 			s.auditEvent(r.Context(), ev)
 			if res.LockedNow {
@@ -113,7 +108,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		msg := "Wrong username or password."
-		if te != nil || errors.Is(err, auth.ErrTooManyAttempts) {
+		if errors.Is(err, auth.ErrTooManyAttempts) {
 			msg = "Too many attempts. Wait a few minutes and try again."
 		} else if errors.Is(err, auth.ErrBusy) {
 			msg = "The server is busy. Try again in a moment."
@@ -143,6 +138,21 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// auditRefusal records sign-in attempts refused before any password or code check
+// (auth.RefusalOf): one auth.login_throttled event per reason and window with the count,
+// never one row per request. Only the per-IP count belongs to one client address.
+func (s *Server) auditRefusal(r *http.Request, ref auth.Refusal) {
+	if !ref.Report {
+		return // counted; the next report carries it
+	}
+	ev := audit.Event{Type: audit.AuthLoginThrottled, Details: map[string]any{"reason": ref.Reason, "refused": ref.Refused}}
+	if ref.Reason == auth.RefusedIPLimit {
+		ev.ActorIP = clientIP(r).String()
+	}
+	// A busy refusal arrives after the request context ended; the report is still written.
+	s.auditEvent(context.WithoutCancel(r.Context()), ev)
+}
+
 func (s *Server) mfaForm(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
 	if sc == nil || sc.State != auth.StateNeedsTOTP {
@@ -168,12 +178,16 @@ func (s *Server) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	base := audit.Event{ActorID: sc.User.ID, ActorName: sc.User.Username, ActorIP: clientIP(r).String(), Target: sc.User.Username}
 	if err != nil {
-		ev := base
-		ev.Type, ev.Details = audit.AuthLoginFailed, map[string]any{"stage": "2fa"}
-		s.auditEvent(r.Context(), ev)
-		if res.LockedNow {
-			ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
+		if ref, refused := auth.RefusalOf(err); refused {
+			s.auditRefusal(r, ref)
+		} else {
+			ev := base
+			ev.Type, ev.Details = audit.AuthLoginFailed, map[string]any{"stage": "2fa"}
 			s.auditEvent(r.Context(), ev)
+			if res.LockedNow {
+				ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
+				s.auditEvent(r.Context(), ev)
+			}
 		}
 		if errors.Is(err, auth.ErrSessionInvalid) {
 			http.SetCookie(w, auth.ClearSessionCookie())
@@ -183,6 +197,8 @@ func (s *Server) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		msg := "That code is not valid."
 		if errors.Is(err, auth.ErrTooManyAttempts) {
 			msg = "Too many attempts. Wait a few minutes and try again."
+		} else if errors.Is(err, auth.ErrBusy) {
+			msg = "The server is busy. Try again in a moment."
 		}
 		s.render(w, r, http.StatusUnauthorized, "mfa", "Two-factor authentication", authForm{Error: msg})
 		return

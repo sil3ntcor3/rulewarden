@@ -29,8 +29,28 @@ type IPLimiter struct {
 type ipBucket struct {
 	lim      *rate.Limiter
 	lastSeen time.Time
+	reports  windowCount
+}
+
+// windowCount turns a stream of refusals into at most one report per window: the first
+// refusal is reported, later ones are counted, and the first refusal after the window has
+// passed is reported with the count. A count still pending when refusals stop is reported
+// only by the next refusal.
+type windowCount struct {
 	reported time.Time // when a refusal was last reported (zero: never)
 	refused  int       // refusals since then
+}
+
+// note records one refusal and says whether to report it, with the refusals since the
+// last report (this one included).
+func (w *windowCount) note(now time.Time, every time.Duration) (report bool, refused int) {
+	w.refused++
+	if !w.reported.IsZero() && now.Sub(w.reported) < every {
+		return false, 0
+	}
+	refused = w.refused
+	w.reported, w.refused = now, 0
+	return true, refused
 }
 
 // ipDecision is the outcome of one attempt against a client's bucket.
@@ -92,16 +112,13 @@ func (l *IPLimiter) take(ip string) ipDecision {
 		}
 		r.CancelAt(now)
 	}
-	b.refused++
-	if b.reported.IsZero() || now.Sub(b.reported) >= l.refill() {
-		d.report, d.refused = true, b.refused
-		b.reported, b.refused = now, 0
-	}
+	d.report, d.refused = b.reports.note(now, l.refill())
 	return d
 }
 
 // refill is how long an empty bucket takes to fill up again: the reporting window for
-// refusals, and the age after which an idle bucket is the same as a new one.
+// refusals (per client here, and process-wide for the other refusal reasons), and the age
+// after which an idle bucket is the same as a new one.
 func (l *IPLimiter) refill() time.Duration {
 	return time.Duration(float64(l.burst) / float64(l.limit) * float64(time.Second))
 }

@@ -94,7 +94,7 @@ func (s *Service) pendingMFA(ctx context.Context, token string) (store.Session, 
 		return se, u, ErrMFANotEnabled
 	}
 	if now := s.now(); u.LockedAt(now) {
-		return se, u, &ThrottledError{RetryAfter: u.LockedUntil.Sub(now), Account: true}
+		return se, u, s.lockedRefusal(u.LockedUntil.Sub(now))
 	}
 	return se, u, nil
 }
@@ -148,6 +148,9 @@ func (s *Service) CompleteRecoveryCode(ctx context.Context, token, code string) 
 	left, checkErr := s.checkRecoveryCode(ctx, u, code)
 	if checkErr == nil {
 		res.UsedRecoveryCode, res.RecoveryCodesLeft = true, left
+	}
+	if errors.Is(checkErr, ErrBusy) {
+		return res, s.hashErr(checkErr)
 	}
 	return res, s.finishMFA(ctx, se, &res, checkErr)
 }

@@ -62,16 +62,22 @@ type LoginResult struct {
 //  3. Argon2id verification under the hashing concurrency limit, against a dummy hash
 //     when the user does not exist, so timing does not reveal existence.
 //
-// Failures return ErrInvalidCredentials or a *ThrottledError (ErrTooManyAttempts) and
-// never say which part was wrong. On success a new session is issued; if the user has
-// TOTP enabled, the failure counter is only reset once the second factor succeeds.
+// Failures return ErrInvalidCredentials, a *ThrottledError (ErrTooManyAttempts) or a
+// *BusyError (ErrBusy) and never say which part was wrong; RefusalOf tells the refusals
+// that did no password check from the rest. On success a new session is issued; if the
+// user has TOTP enabled, the failure counter is only reset once the second factor succeeds.
 func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, error) {
 	var res LoginResult
 	if d := s.ipLimit.take(req.IP); !d.ok {
 		return res, &ThrottledError{RetryAfter: d.retry, Report: d.report, Refused: d.refused}
 	}
-	// No account has a longer name: fail before the name reaches a lookup or a lockout key.
+	// No account has a longer name: fail before the name reaches a lookup or a lockout key,
+	// after the same dummy-hash check as an unknown name, so every failure audited one row
+	// each has done one hash through the limiter.
 	if utf8.RuneCountInString(req.Username) > MaxUsernameLength {
+		if _, err := s.passwords.Verify(ctx, s.dummyHash, ""); err != nil {
+			return res, s.hashErr(err)
+		}
 		return res, ErrInvalidCredentials
 	}
 	now := s.now()
@@ -85,13 +91,13 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, err
 		res.User = u
 	}
 
-	// Lockout check, without hashing.
+	// Lockout check, without hashing. Refusals are counted, not reported one by one.
 	if known && u.LockedAt(now) {
-		return res, &ThrottledError{RetryAfter: u.LockedUntil.Sub(now), Account: true}
+		return res, s.lockedRefusal(u.LockedUntil.Sub(now))
 	}
 	if !known {
 		if until := s.phantoms.lockedUntil(req.Username, now); !until.IsZero() {
-			return res, &ThrottledError{RetryAfter: until.Sub(now), Account: true}
+			return res, s.lockedRefusal(until.Sub(now))
 		}
 	}
 
@@ -110,7 +116,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, err
 		match = false
 	}
 	if err != nil {
-		return res, err
+		return res, s.hashErr(err)
 	}
 	if !known || !match || u.Disabled || len(req.Password) > maxPasswordInput {
 		return res, s.loginFailed(ctx, &res, req.Username, now)

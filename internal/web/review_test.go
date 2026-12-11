@@ -67,27 +67,35 @@ func TestOversizedLoginIsThrottledAndAudited(t *testing.T) {
 	if len(thr) != 1 || thr[0].ActorIP != "127.0.0.1" || thr[0].ActorID != 0 || thr[0].Target != "" {
 		t.Fatalf("auth.login_throttled events = %+v, want one for 127.0.0.1", thr)
 	}
-	if d := details(t, thr[0]); d["refused"] != float64(1) {
-		t.Fatalf("first throttled event details = %v, want refused 1", d)
+	if d := details(t, thr[0]); d["refused"] != float64(1) || d["reason"] != "ip_limit" {
+		t.Fatalf("first throttled event details = %v, want reason ip_limit, refused 1", d)
 	}
-	// After the window (burst/rate = 2 min) the next refusal is reported with the count held back.
+	// After the window (burst/rate = 2 min) the bucket has refilled, but the ten failures
+	// locked the (empty, unknown) name. Lock refusals do no password check: they are
+	// counted and reported once per window too. The next per-IP refusal is reported with
+	// the count held back.
 	h.clk.advance(2 * time.Minute)
 	for i := 0; i < 10; i++ {
-		post()
+		if body := post(); !strings.Contains(body, "Too many attempts") {
+			t.Fatalf("locked name: want the refusal\n%s", excerpt(body))
+		}
 	}
 	if body := post(); !strings.Contains(body, "Too many attempts") {
 		t.Fatalf("after the window: want the rate limit\n%s", excerpt(body))
 	}
-	thr = h.auditRecords(audit.AuthLoginThrottled)
-	if len(thr) != 2 {
-		t.Fatalf("auth.login_throttled events = %d, want 2", len(thr))
+	byReason := map[string][]float64{}
+	for _, r := range h.auditRecords(audit.AuthLoginThrottled) {
+		d := details(t, r)
+		byReason[d["reason"].(string)] = append(byReason[d["reason"].(string)], d["refused"].(float64))
 	}
-	refusedTotal := details(t, thr[0])["refused"].(float64) + details(t, thr[1])["refused"].(float64)
-	if refusedTotal != 6 {
-		t.Fatalf("refused counts add up to %v, want 6", refusedTotal)
+	if ip := byReason["ip_limit"]; len(ip) != 2 || ip[0]+ip[1] != 6 {
+		t.Fatalf("ip_limit reports = %v, want two adding up to 6", ip)
 	}
-	if n := len(h.auditRecords(audit.AuthLoginFailed)); n != 20 {
-		t.Fatalf("auth.login_failed events = %d, want 20", n)
+	if lk := byReason["locked"]; len(lk) != 1 || lk[0] != 1 {
+		t.Fatalf("locked reports = %v, want one with refused 1", lk)
+	}
+	if n := len(h.auditRecords(audit.AuthLoginFailed)); n != 10 {
+		t.Fatalf("auth.login_failed events = %d, want 10", n)
 	}
 	u, err := h.st.GetUserByUsername(context.Background(), "alice")
 	if err != nil {
@@ -333,5 +341,58 @@ func TestAccessLogBoundsRequestFields(t *testing.T) {
 	}
 	if got := logField("/short", maxLoggedPath); got != "/short" {
 		t.Fatalf("a short path changed: %q", got)
+	}
+}
+
+// S1, D2: a login that ends while waiting for a hashing slot writes no row of its own. The
+// whole process reports such refusals once per window, whatever the source address.
+func TestBusyLoginsAuditedOncePerWindow(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	lim := h.auth.HashLimiter()
+	for i := 0; i < lim.Capacity(); i++ {
+		release, err := lim.Acquire(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+	}
+	handler := h.srv.Handler()
+	post := func(ip string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		form := url.Values{"username": {"alice"}, "password": {"not-the-password"}}
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode())).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.RemoteAddr = ip + ":40000"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "The server is busy") {
+			t.Fatalf("from %s: status %d, want the busy page\n%s", ip, rec.Code, excerpt(rec.Body.String()))
+		}
+	}
+	for i := 0; i < 20; i++ {
+		post(fmt.Sprintf("198.51.100.%d", i+1))
+	}
+	if n := len(h.auditRecords(audit.AuthLoginFailed)); n != 0 {
+		t.Fatalf("auth.login_failed events = %d, want 0", n)
+	}
+	thr := h.auditRecords(audit.AuthLoginThrottled)
+	if len(thr) != 1 || thr[0].ActorIP != "" {
+		t.Fatalf("auth.login_throttled events = %+v, want one with no address", thr)
+	}
+	if d := details(t, thr[0]); d["reason"] != "busy" || d["refused"] != float64(1) {
+		t.Fatalf("details = %v, want reason busy, refused 1", d)
+	}
+	h.clk.advance(2 * time.Minute)
+	post("203.0.113.9")
+	thr = h.auditRecords(audit.AuthLoginThrottled)
+	if len(thr) != 2 {
+		t.Fatalf("auth.login_throttled events = %d, want 2", len(thr))
+	}
+	total := details(t, thr[0])["refused"].(float64) + details(t, thr[1])["refused"].(float64)
+	if total != 21 {
+		t.Fatalf("refused counts add up to %v, want 21", total)
 	}
 }
