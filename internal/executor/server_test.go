@@ -54,7 +54,8 @@ COMMIT
 		f := &fakeRunner{saves: []string{save, after}}
 		return &Server{Engine: unitEngine(t, f, mod), Log: quietLog()}
 	}
-	lo, hi := 15, 600 // NewEngine defaults
+	cfg := mk(unitBase, nil).Engine.cfg
+	lo, hi := int(cfg.MinTimer/time.Second), int(cfg.MaxTimer/time.Second)
 
 	for _, tc := range []struct {
 		name string
@@ -85,6 +86,13 @@ COMMIT
 		}
 		if f := tc.srv.Engine.run.(*fakeRunner); len(f.calls) != 0 {
 			t.Errorf("%s: restore called for a rejected request", tc.name)
+		}
+	}
+
+	// The bounds themselves are accepted.
+	for _, secs := range []int{lo, hi} {
+		if r := mk(unitBase, nil).dispatch(ctx, apply(secs)); r.Error != nil {
+			t.Errorf("timer %d refused: %+v", secs, r.Error)
 		}
 	}
 
@@ -169,46 +177,50 @@ func TestExportStateIgnoresRequestFields(t *testing.T) {
 }
 
 func TestServeConnOverUnixSocket(t *testing.T) {
-	// A short path: the t.TempDir() of a long test name can exceed the sun_path limit.
-	dir, err := os.MkdirTemp("", "rw")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "s")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	s := &Server{Engine: unitEngine(t, &fakeRunner{saves: []string{unitBase}}, nil), Log: quietLog(), PeerUID: os.Getuid()}
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go s.handle(context.Background(), c)
-		}
-	}()
-	send := func(body string) Response {
-		t.Helper()
-		c, err := net.Dial("unix", sock)
+	// serve starts a server that admits only peer; PeerUID is set before the accept loop starts.
+	serve := func(peer int) func(string) Response {
+		// A short path: the t.TempDir() of a long test name can exceed the sun_path limit.
+		dir, err := os.MkdirTemp("", "rw")
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer c.Close()
-		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-		go func() {
-			_, _ = c.Write([]byte(body))
-			_ = c.(*net.UnixConn).CloseWrite()
-		}()
-		var r Response
-		if err := json.NewDecoder(c).Decode(&r); err != nil {
-			t.Fatalf("response: %v", err)
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		sock := filepath.Join(dir, "s")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return r
+		t.Cleanup(func() { _ = ln.Close() })
+		s := &Server{Engine: unitEngine(t, &fakeRunner{saves: []string{unitBase}}, nil), Log: quietLog(), PeerUID: peer}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go s.handle(context.Background(), c)
+			}
+		}()
+		return func(body string) Response {
+			t.Helper()
+			c, err := net.Dial("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+			go func() {
+				_, _ = c.Write([]byte(body))
+				_ = c.(*net.UnixConn).CloseWrite()
+			}()
+			var r Response
+			if err := json.NewDecoder(c).Decode(&r); err != nil {
+				t.Fatalf("response: %v", err)
+			}
+			return r
+		}
 	}
+	send := serve(os.Getuid())
 	if r := send(`{"v":1,"op":"status"}`); !r.OK || r.Status == nil {
 		t.Errorf("status: %+v", r)
 	}
@@ -222,8 +234,7 @@ func TestServeConnOverUnixSocket(t *testing.T) {
 		t.Errorf("two values: %+v", r)
 	}
 	if os.Getuid() != 0 {
-		s.PeerUID = os.Getuid() + 1
-		if r := send(`{"v":1,"op":"status"}`); r.Error == nil || !strings.Contains(r.Error.Message, "peer not allowed") {
+		if r := serve(os.Getuid() + 1)(`{"v":1,"op":"status"}`); r.Error == nil || !strings.Contains(r.Error.Message, "peer not allowed") {
 			t.Errorf("other peer: %+v", r)
 		}
 	}
@@ -237,6 +248,8 @@ func FuzzDecodeRequest(f *testing.F) {
 		f.Add([]byte(tc.body))
 	}
 	f.Add([]byte(`{"v":1,"op":"apply","rollback_seconds":9223372037}`))
+	f.Add([]byte(`{"v":1,"op":"status","hooks":[]}`))
+	f.Add([]byte(`{"v":1,"op":"apply","change_set":{"owner_acks":[]}}`))
 	f.Fuzz(func(t *testing.T, body []byte) {
 		req, err := decodeRequest(body)
 		if err != nil {
@@ -253,8 +266,10 @@ func FuzzDecodeRequest(f *testing.F) {
 		if err != nil {
 			t.Fatalf("re-decode: %v", err)
 		}
-		if !reflect.DeepEqual(req, again) {
-			t.Fatalf("round trip: %+v != %+v", req, again)
+		// Compare encodings: an empty non-nil slice decodes, re-encodes as absent and comes back nil.
+		b2, merr := json.Marshal(again)
+		if merr != nil || !bytes.Equal(b, b2) {
+			t.Fatalf("round trip: %s != %s (%v)", b, b2, merr)
 		}
 	})
 }
