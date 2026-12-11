@@ -372,8 +372,11 @@ func requestEvent(r *http.Request, t audit.Type, target string, details map[stri
 	return ev
 }
 
+// auditEvent appends ev. The write is detached from ctx's cancellation: an action that has
+// happened is recorded even if the client hung up since. Every write follows work the
+// request already did, so this adds no rows of its own.
 func (s *Server) auditEvent(ctx context.Context, ev audit.Event) {
-	if _, err := s.Audit.Append(ctx, ev); err != nil {
+	if _, err := s.Audit.Append(context.WithoutCancel(ctx), ev); err != nil {
 		s.Log.Error("audit append failed", "type", ev.Type, "err", err)
 	}
 }

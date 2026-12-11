@@ -509,3 +509,76 @@ func TestLoginAndSecondFactorLockoutsAreAudited(t *testing.T) {
 		t.Fatalf("auth.locked after the sign-in lockout = %+v, want a second one, for bob", locked)
 	}
 }
+
+// R1: an audit row is written even when the request that caused it has ended.
+func TestAuditRowsSurviveAnEndedRequest(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	before := len(h.auditRecords(audit.AuthLogout))
+	h.srv.auditEvent(ended, audit.Event{ActorName: "alice", ActorIP: "192.0.2.5", Type: audit.AuthLogout, Target: "alice"})
+	req := httptest.NewRequest(http.MethodPost, "/logout", nil).WithContext(ended)
+	h.srv.audit(req, audit.AuthLogout, "alice", nil)
+	if n := len(h.auditRecords(audit.AuthLogout)) - before; n != 2 {
+		t.Fatalf("auth.logout rows written for an ended request = %d, want 2", n)
+	}
+}
+
+// headerCancel cancels the request context on the n-th call to Header (n counts from 1).
+type headerCancel struct {
+	http.ResponseWriter
+	n, calls int
+	cancel   func()
+	seen     []bool // per call: Set-Cookie already present when called
+}
+
+func (w *headerCancel) Header() http.Header {
+	w.calls++
+	hdr := w.ResponseWriter.Header()
+	w.seen = append(w.seen, len(hdr.Values("Set-Cookie")) > 0)
+	if w.calls == w.n {
+		w.cancel()
+	}
+	return hdr
+}
+
+// R1: a sign-in whose request ends just after the session cookie is set still writes its
+// auth.login row.
+func TestLoginRowSurvivesAnEndedRequest(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	handler := h.srv.Handler()
+	login := func(n int) *headerCancel {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		form := url.Values{"username": {"alice"}, "password": {pw}}
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode())).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := &headerCancel{ResponseWriter: httptest.NewRecorder(), n: n, cancel: cancel}
+		handler.ServeHTTP(w, req)
+		if rec := w.ResponseWriter.(*httptest.ResponseRecorder); rec.Code != http.StatusSeeOther {
+			t.Fatalf("login: status %d, want 303", rec.Code)
+		}
+		return w
+	}
+	// A first sign-in finds the Header call that sets the session cookie: the call before
+	// the first one that sees it.
+	dry := login(0)
+	setCookie := 0
+	for i, seen := range dry.seen {
+		if seen {
+			setCookie = i // 0-based index of the first call that sees it = 1-based index of the call before
+			break
+		}
+	}
+	if setCookie == 0 {
+		t.Fatal("no Header call after the session cookie was set")
+	}
+	before := len(h.auditRecords(audit.AuthLogin))
+	login(setCookie) // the context ends as the cookie is set, before the row is written
+	if n := len(h.auditRecords(audit.AuthLogin)) - before; n != 1 {
+		t.Fatalf("auth.login rows for a sign-in whose request ended = %d, want 1", n)
+	}
+}
