@@ -170,6 +170,22 @@ func TestRestoreWebRefusesWhileExecutorAnswers(t *testing.T) {
 	}
 }
 
+// An executor that answers with an error reply (for example "peer not allowed" when the
+// restore runs as another uid) is still running: the restore must refuse.
+func TestRestoreWebRefusesWhenExecutorRepliesWithError(t *testing.T) {
+	for _, code := range []string{executor.CodeBadRequest, executor.CodeInternal} {
+		dir := t.TempDir()
+		peer := fakePeer{err: &executor.Error{Code: code, Message: "peer not allowed"}}
+		_, err := RestoreWeb(context.Background(), bytes.NewReader(makeArchive(t)), dir, true, peer)
+		if !errors.Is(err, ErrPeerRunning) {
+			t.Fatalf("%s: err = %v, want ErrPeerRunning", code, err)
+		}
+		if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+			t.Errorf("%s: dir not empty: %v", code, ents)
+		}
+	}
+}
+
 // dbArchive writes an archive of a fresh database with the given manifest schema.
 func dbArchive(t *testing.T, schema int) []byte {
 	t.Helper()
