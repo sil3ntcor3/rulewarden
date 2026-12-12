@@ -361,10 +361,13 @@ func (s *Server) draftApply(w http.ResponseWriter, r *http.Request) {
 	// phase 2 removes them at confirm. The version records the state it confirms, so it
 	// leaves them out (otherwise drift would report them forever).
 	observed := rules.AfterPhase2(res.ObservedText, cs)
-	if err := s.Store.SetVersionSnapshot(r.Context(), v.ID, observed); err != nil {
+	// The change is live: record it even if the client has gone, or a confirmed version
+	// could lack its snapshot and its tool edits would never be watched.
+	keep := context.WithoutCancel(r.Context())
+	if err := s.Store.SetVersionSnapshot(keep, v.ID, observed); err != nil {
 		s.Log.Error("set version snapshot", "err", err)
 	}
-	s.recordToolEdits(r.Context(), v.ID, ls, observed, cs)
+	s.recordToolEdits(keep, v.ID, ls, observed, cs)
 	s.audit(r, audit.ApplyApplied, "v"+strconv.FormatInt(v.ID, 10), map[string]any{"apply_id": applyID, "deadline": res.Deadline})
 	redirectFlash(w, r, "/apply", "")
 }
