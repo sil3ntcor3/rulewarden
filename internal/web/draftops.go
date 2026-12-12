@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 )
@@ -263,4 +264,72 @@ func RebaseDraft(live *rules.Ruleset, cs rules.ChangeSet) (rules.ChangeSet, []st
 		out.Changes = append(out.Changes, ch)
 	}
 	return out, conflicts
+}
+
+// Moving an unowned rule into rulewarden's chain (design §6.2).
+var (
+	ErrMoveReturn     = errors.New("RETURN rules can't be moved: inside rulewarden's chain RETURN continues the built-in chain instead of applying its policy")
+	ErrMoveGoto       = errors.New("goto (-g) rules can't be moved: their return would land somewhere else")
+	ErrMoveNotUnowned = errors.New("only unowned rules can be moved into rulewarden's chain")
+	ErrMoveNotBuiltin = errors.New("only rules in built-in chains can be moved into rulewarden's chain")
+)
+
+// MovableIntoManaged reports why rule r of chain c can't move into rulewarden's chain, or nil.
+func MovableIntoManaged(c *rules.Chain, r *rules.Rule) error {
+	switch {
+	case c == nil || r == nil:
+		return ErrMoveNotUnowned
+	case strings.HasPrefix(c.Name, rules.ManagedPrefix):
+		return ErrMoveNotUnowned
+	case !c.Builtin:
+		return ErrMoveNotBuiltin
+	case r.Owner.Kind == rules.OwnerTool || r.Owner.Kind == rules.OwnerRulewarden,
+		r.Target != nil && strings.HasPrefix(r.Target.Name, rules.ManagedPrefix):
+		return ErrMoveNotUnowned
+	case r.Target != nil && r.Target.Goto:
+		return ErrMoveGoto
+	case r.Target != nil && r.Target.Name == "RETURN":
+		return ErrMoveReturn
+	}
+	return nil
+}
+
+// MoveIntoManaged moves the rule at 0-based idx of the built-in chain into the end of
+// RW-<builtin>, creating the chain and its hook in the draft when they are missing. On error
+// the draft is left as it was.
+func MoveIntoManaged(base *rules.Ruleset, cs *rules.ChangeSet, table, builtin string, idx int) error {
+	switch table {
+	case "filter", "nat", "mangle", "raw":
+	default:
+		return fmt.Errorf("unknown table %s", table)
+	}
+	c := DraftChain(base, cs, table, builtin)
+	if c == nil {
+		return fmt.Errorf("chain %s does not exist in table %s", builtin, table)
+	}
+	if idx < 0 || idx >= len(c.Rules) {
+		return fmt.Errorf("rule %d does not exist", idx+1)
+	}
+	if err := MovableIntoManaged(c, c.Rules[idx]); err != nil {
+		return err
+	}
+	moved := c.Rules[idx].Clone()
+	moved.Owner = rules.Owner{}
+	before := len(c.Rules)
+	saved := append([]rules.ChainChange(nil), cs.Changes...)
+	err := func() error {
+		if _, err := ensureManaged(base, cs, table, builtin); err != nil {
+			return err
+		}
+		// The hook goes first into the built-in chain itself unless it lives in DOCKER-USER.
+		at := idx + len(DraftChain(base, cs, table, builtin).Rules) - before
+		if err := DeleteRule(base, cs, table, builtin, at); err != nil {
+			return err
+		}
+		return InsertRule(base, cs, table, managedChain(builtin), -1, moved)
+	}()
+	if err != nil {
+		cs.Changes = saved
+	}
+	return err
 }

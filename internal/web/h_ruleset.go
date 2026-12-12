@@ -109,6 +109,8 @@ type rowView struct {
 	Locked   bool
 	Hook     string // RW chain this rule hooks, if any
 	Runtime  bool   // edit to a tool-owned rule: runtime only
+	Movable  bool   // shows "Move into rulewarden's chain" (unowned rule of a built-in chain)
+	MoveWhy  string // why the item is disabled; "" when it can be used
 }
 
 type chainPage struct {
@@ -209,6 +211,12 @@ func (s *Server) chainView(w http.ResponseWriter, r *http.Request) {
 		rv.Runtime = rv.Owner.Kind == rules.OwnerTool && !rv.Locked
 		if rv.Rule.Target != nil && strings.HasPrefix(rv.Rule.Target.Name, rules.ManagedPrefix) && !strings.HasPrefix(c, rules.ManagedPrefix) {
 			rv.Hook = rv.Rule.Target.Name
+		}
+		if rv.Editable && dc.Builtin && rv.Hook == "" && rv.Owner.Kind != rules.OwnerTool && rv.Owner.Kind != rules.OwnerRulewarden {
+			rv.Movable = true
+			if err := MovableIntoManaged(dc, rv.Rule); err != nil {
+				rv.MoveWhy = err.Error()
+			}
 		}
 		p.Rows = append(p.Rows, rv)
 	}
@@ -540,6 +548,25 @@ func (s *Server) ruleMove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.commit(w, r, d, chainURL(t, c), "Rule moved from position "+strconv.Itoa(n)+" to "+strconv.Itoa(to)+" in your draft.")
+}
+
+// ruleMoveManaged moves an unowned rule of a built-in chain into rulewarden's chain, in the
+// draft only.
+func (s *Server) ruleMoveManaged(w http.ResponseWriter, r *http.Request) {
+	ls, d, t, c, ok := s.editCtx(w, r)
+	if !ok {
+		return
+	}
+	n, _ := pathInt(r, "n")
+	if _, err := s.ruleAt(ls, &d, t, c, n); err != nil {
+		redirectFlash(w, r, chainURL(t, c), err.Error())
+		return
+	}
+	if err := MoveIntoManaged(ls.RS, &d.ChangeSet, t, c, n-1); err != nil {
+		redirectFlash(w, r, chainURL(t, c), err.Error())
+		return
+	}
+	s.commit(w, r, d, chainURL(t, c), "Rule "+strconv.Itoa(n)+" moves into "+managedChain(c)+" in your draft. Review the order, then apply.")
 }
 
 // lockoutEnv builds the lockout analysis environment for this request.

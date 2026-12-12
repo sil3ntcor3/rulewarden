@@ -235,6 +235,7 @@ func (s *Server) routeTable() []route {
 		o("POST /ruleset/{table}/{chain}/rules", s.ruleSave),
 		o("POST /ruleset/{table}/{chain}/rules/{n}/delete", s.ruleDelete),
 		o("POST /ruleset/{table}/{chain}/rules/{n}/move", s.ruleMove),
+		o("POST /ruleset/{table}/{chain}/rules/{n}/move-managed", s.ruleMoveManaged),
 
 		o("GET /draft", s.draftView),
 		o("POST /draft/discard", s.draftDiscard),

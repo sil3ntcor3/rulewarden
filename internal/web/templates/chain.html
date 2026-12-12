@@ -67,6 +67,11 @@
               <form method="post" action="/ruleset/{{$.Data.Table}}/{{$.Data.Chain}}/rules/{{.Index}}/move"><input type="hidden" name="dir" value="up"><button type="submit">Move up</button></form>
               <form method="post" action="/ruleset/{{$.Data.Table}}/{{$.Data.Chain}}/rules/{{.Index}}/move"><input type="hidden" name="dir" value="down"><button type="submit">Move down</button></form>
               <form method="post" action="/ruleset/{{$.Data.Table}}/{{$.Data.Chain}}/rules/{{.Index}}/delete" data-confirm="Delete rule {{.Index}} in your draft?"><button type="submit" class="danger">Delete</button></form>
+              {{if .Movable}}{{if .MoveWhy}}<p class="muted"><button type="button" disabled>Move into rulewarden's chain</button> {{.MoveWhy}}</p>
+              {{else}}<details class="move-confirm"><summary>Move into rulewarden's chain</summary>
+                <p class="notice warn">rulewarden's rules are checked before the rest of {{$.Data.Chain}}, so this rule will now be evaluated earlier. Review the order before you apply.</p>
+                <form method="post" action="/ruleset/{{$.Data.Table}}/{{$.Data.Chain}}/rules/{{.Index}}/move-managed"><button type="submit" class="primary">Move</button> <a href="/ruleset/{{$.Data.Table}}/{{$.Data.Chain}}">Cancel</a></form>
+              </details>{{end}}{{end}}
             </div>
             {{else if .Locked}}<p class="muted">Locked: owned by {{.Owner.Name}}.{{if $.Can "admin"}} <a href="/admin/settings">Unlock {{.Owner.Name}}'s rules…</a>{{end}}</p>{{end}}
           </details>
