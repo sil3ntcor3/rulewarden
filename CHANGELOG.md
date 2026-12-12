@@ -127,6 +127,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The release's `sbom` job creates its output directory before writing the SBOMs. Without it
+  the v0.9.0 tag published its images but failed before creating the GitHub release.
 - The executor checks `rollback_seconds` against 15–600 s before converting it to a duration,
   and refuses data after the JSON request on its socket.
 - The executor refuses to start unless `RULEWARDEN_MIN_TIMER` and `RULEWARDEN_MAX_TIMER` lie
