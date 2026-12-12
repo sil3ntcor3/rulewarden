@@ -142,6 +142,6 @@ Each ticked box links the check that keeps it true. A box stays open until its c
       the same targets for 60 s on every PR.
 - [x] Every route has a role test: `TestEveryRouteHasExpectedAccess` and
       `TestRolesDeniedBelowMinimum` (`internal/web/routes_test.go`).
-- [ ] No secrets appear in image layers (`trivy image --scanners secret`): the "Trivy secrets
-      (…)" steps in the CI `images` job and in `release.yml`. They were added in this review and
-      have not run yet; tick this box after the first CI run that includes them passes.
+- [x] No secrets appear in image layers (`trivy image --scanners secret`): the "Trivy secrets
+      (…)" steps in the CI `images` job and in `release.yml`. Both first passed on `main` on
+      2026-12-11, for both images (and both architectures in the release).
