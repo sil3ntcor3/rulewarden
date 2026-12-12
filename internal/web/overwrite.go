@@ -160,14 +160,22 @@ func overwriteText(c drift.OverwriteCheck) string {
 // ReapplyChain replays a tool edit (before → after, one canonical rule per line) onto the
 // chain as it is live now, with diff.MergeRollback(ours=after, base=before, theirs=live):
 // everything the tool, or anyone else, changed since before is kept. The result has the live
-// chain's name and policy. When the merge has conflicts they are returned with a nil chain.
+// chain's name and policy. A "remove-missing" conflict is a rule both the edit and the tool
+// removed: that is agreement, and the rule stays absent. Any other conflict is returned with
+// a nil chain (MergeRollback reports no other kind today).
 func ReapplyChain(live *rules.Chain, before, after []string) (*rules.Chain, []diff.Conflict, error) {
 	theirs := rulesText(live)
 	byText := make(map[string]*rules.Rule, len(theirs))
 	for i, t := range theirs {
 		byText[t] = live.Rules[i]
 	}
-	merged, conflicts := diff.MergeRollback(after, before, theirs)
+	merged, all := diff.MergeRollback(after, before, theirs)
+	var conflicts []diff.Conflict
+	for _, c := range all {
+		if c.Kind != "remove-missing" {
+			conflicts = append(conflicts, c)
+		}
+	}
 	if len(conflicts) > 0 {
 		return nil, conflicts, nil
 	}
@@ -308,7 +316,7 @@ func (s *Server) overwriteReapply(w http.ResponseWriter, r *http.Request) {
 		for i, c := range conflicts {
 			texts[i] = c.Text
 		}
-		redirectFlash(w, r, "/drift", flashFit("Can't re-apply: "+label+" also removed rules your change no longer has, so the merge conflicts: ",
+		redirectFlash(w, r, "/drift", flashFit("Can't re-apply: merging your change with "+key+" as it is now conflicts on ",
 			strings.Join(texts, "; "), ". Nothing was drafted."))
 		return
 	}

@@ -771,7 +771,8 @@ func TestReapplyChain(t *testing.T) {
 	}
 }
 
-func TestReapplyChainMergeConflict(t *testing.T) {
+// A rule both sides removed is agreement, not a conflict: it stays absent.
+func TestReapplyChainIgnoresRemoveMissing(t *testing.T) {
 	// The user removed X and added Y; Docker later dropped X (already gone in ours) and Y.
 	live, err := rules.Parse("*filter\n:DOCKER - [0:0]\n-A DOCKER -d 198.51.100.2/32 -j ACCEPT\nCOMMIT\n")
 	if err != nil {
@@ -780,7 +781,10 @@ func TestReapplyChainMergeConflict(t *testing.T) {
 	before := []string{"-d 198.51.100.2/32 -j ACCEPT", "-d 198.51.100.9/32 -j ACCEPT"}
 	after := []string{"-s 192.0.2.0/24 -j DROP", "-d 198.51.100.2/32 -j ACCEPT"}
 	c, conflicts, err := ReapplyChain(live.Lookup("filter", "DOCKER"), before, after)
-	if err != nil || c != nil || len(conflicts) != 1 || conflicts[0].Text != "-d 198.51.100.9/32 -j ACCEPT" {
+	if err != nil || len(conflicts) != 0 || c == nil {
 		t.Fatalf("chain %v, conflicts %+v, err %v", c, conflicts, err)
+	}
+	if got := rulesText(c); !slices.Equal(got, after) {
+		t.Fatalf("chain = %q, want %q", got, after)
 	}
 }
