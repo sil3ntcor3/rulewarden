@@ -186,19 +186,19 @@ func overwriteText(c drift.OverwriteCheck) string {
 }
 
 // ReapplyChain replays a tool edit (before → after, one canonical rule per line) onto the
-// chain as it is live now, with diff.MergeRollback(ours=after, base=before, theirs=live):
-// everything the tool, or anyone else, changed since before is kept. The result has the live
-// chain's name and policy. A "remove-missing" conflict is a rule both the edit and the tool
-// removed: that is agreement, and the rule stays absent. Likewise a rule both added (one of
-// the user's rules that is still live) is kept once. Any other conflict is returned with a
-// nil chain (MergeRollback reports no other kind today).
+// chain as it is live now, with diff.MergeReapply(ours=after, base=before, theirs=live):
+// everything the tool, or anyone else, changed since before is kept, and a user's rule that
+// is still live is kept once and keeps its place relative to the tool's rules. The result
+// has the live chain's name and policy. A "remove-missing" conflict is a rule both the edit
+// and the tool removed: that is agreement, and the rule stays absent. Any other conflict is
+// returned with a nil chain (the merge reports no other kind today).
 func ReapplyChain(live *rules.Chain, before, after []string) (*rules.Chain, []diff.Conflict, error) {
 	theirs := rulesText(live)
 	byText := make(map[string]*rules.Rule, len(theirs))
 	for i, t := range theirs {
 		byText[t] = live.Rules[i]
 	}
-	merged, all := diff.MergeRollback(after, before, withoutCommonAdds(after, before, theirs))
+	merged, all := diff.MergeReapply(after, before, theirs)
 	var conflicts []diff.Conflict
 	for _, c := range all {
 		if c.Kind != "remove-missing" {
@@ -222,35 +222,6 @@ func ReapplyChain(live *rules.Chain, before, after []string) (*rules.Chain, []di
 		out.Rules = append(out.Rules, r.Clone())
 	}
 	return out, nil, nil
-}
-
-// withoutCommonAdds returns theirs without the copies of rules that both ours and theirs
-// added to base (multiset counts), so the merge does not add them a second time.
-func withoutCommonAdds(ours, base, theirs []string) []string {
-	b, o, t := lineCounts(base), lineCounts(ours), lineCounts(theirs)
-	drop := map[string]int{}
-	for l, n := range t {
-		if o[l] > b[l] && n > b[l] {
-			drop[l] = min(o[l]-b[l], n-b[l])
-		}
-	}
-	out := make([]string, 0, len(theirs))
-	for _, l := range theirs {
-		if drop[l] > 0 {
-			drop[l]--
-			continue
-		}
-		out = append(out, l)
-	}
-	return out
-}
-
-func lineCounts(lines []string) map[string]int {
-	m := map[string]int{}
-	for _, l := range lines {
-		m[l]++
-	}
-	return m
 }
 
 // ---- drift page: Tool overwrote your edit ----

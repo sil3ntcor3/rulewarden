@@ -23,10 +23,38 @@ type Conflict struct {
 //
 // If theirs equals base, ours is returned unchanged.
 func MergeRollback(ours, base, theirs []string) (merged []string, conflicts []Conflict) {
+	return merge(ours, base, theirs, false)
+}
+
+// MergeReapply replays an edit onto a chain that changed since it was made:
+//
+//	ours   = the chain right after the edit;
+//	base   = the chain right before the edit;
+//	theirs = the chain now.
+//
+// It works like MergeRollback, except that a rule both ours and theirs added to base (one of
+// the edit's rules that is still there) counts once: its copies in theirs, the first ones,
+// stay anchors for the other additions but are not inserted a second time. Further copies
+// theirs added are kept like any other addition.
+func MergeReapply(ours, base, theirs []string) (merged []string, conflicts []Conflict) {
+	return merge(ours, base, theirs, true)
+}
+
+// merge is MergeRollback, and MergeReapply when commonOnce is set.
+func merge(ours, base, theirs []string, commonOnce bool) (merged []string, conflicts []Conflict) {
 	if equal(base, theirs) {
 		return append([]string(nil), ours...), nil
 	}
 	ops := lcsOps(base, theirs)
+	common := map[string]int{} // rules both sides added, as anchors only
+	if commonOnce {
+		b, o, t := counts(base), counts(ours), counts(theirs)
+		for l, n := range t {
+			if o[l] > b[l] && n > b[l] {
+				common[l] = min(o[l]-b[l], n-b[l])
+			}
+		}
+	}
 
 	merged = append([]string(nil), ours...)
 
@@ -53,7 +81,12 @@ func MergeRollback(ours, base, theirs []string) (merged []string, conflicts []Co
 			added = append(added, false)
 		case Added:
 			theirsLines = append(theirsLines, o.text)
-			added = append(added, true)
+			if common[o.text] > 0 {
+				common[o.text]--
+				added = append(added, false)
+			} else {
+				added = append(added, true)
+			}
 		}
 	}
 	for k, isAdd := range added {
@@ -84,6 +117,14 @@ func equal(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func counts(lines []string) map[string]int {
+	m := map[string]int{}
+	for _, l := range lines {
+		m[l]++
+	}
+	return m
 }
 
 func index(s []string, v string) int {

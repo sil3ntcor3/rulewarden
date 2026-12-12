@@ -1000,3 +1000,47 @@ func TestReapplyChainKeepsRuleStillLive(t *testing.T) {
 		t.Fatalf("chain = %q, want %q", got, want)
 	}
 }
+
+// reapplyLines runs ReapplyChain on a filter/DOCKER chain with the given live rules.
+func reapplyLines(t *testing.T, before, after, live []string) []string {
+	t.Helper()
+	text := "*filter\n:DOCKER - [0:0]\n"
+	for _, l := range live {
+		text += "-A DOCKER " + l + "\n"
+	}
+	rs, err := rules.Parse(text + "COMMIT\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, conflicts, err := ReapplyChain(rs.Lookup("filter", "DOCKER"), before, after)
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("conflicts %v, err %v", conflicts, err)
+	}
+	return rulesText(c)
+}
+
+// A tool rule live below a still-live user rule stays below the user's rules: the user's
+// rule anchors it, so Docker's ACCEPT does not move above the user's DROPs.
+func TestReapplyChainKeepsToolRuleAfterLiveUserRule(t *testing.T) {
+	y1, y2 := "-s 192.0.2.1/32 -j DROP", "-s 192.0.2.2/32 -j DROP"
+	z, own := "-d 198.51.100.3/32 -j ACCEPT", "-d 198.51.100.2/32 -j ACCEPT"
+	got := reapplyLines(t, []string{own}, []string{y1, y2, own}, []string{y2, z, own})
+	if want := []string{y1, y2, z, own}; !slices.Equal(got, want) {
+		t.Fatalf("chain = %q, want %q", got, want)
+	}
+}
+
+// Live has the user's rule twice: one copy is the user's (the first, anchoring A), the other
+// was added since and is kept like any other change, so the result is live's order.
+func TestReapplyChainDuplicateOrder(t *testing.T) {
+	x, a := "-s 192.0.2.1/32 -j DROP", "-d 198.51.100.3/32 -j ACCEPT"
+	got := reapplyLines(t, nil, []string{x}, []string{x, a, x})
+	if want := []string{x, a, x}; !slices.Equal(got, want) {
+		t.Fatalf("chain = %q, want %q", got, want)
+	}
+	// Live has it once: it is the user's copy, kept once, with A after it as live has it.
+	got = reapplyLines(t, nil, []string{x}, []string{x, a})
+	if want := []string{x, a}; !slices.Equal(got, want) {
+		t.Fatalf("chain = %q, want %q", got, want)
+	}
+}
