@@ -171,8 +171,9 @@ func TestUnownedChangeRecordsNoToolEdit(t *testing.T) {
 	}
 }
 
-// Deleting a tool's chain records nothing: the chain being gone is the edit, not an overwrite.
-func TestDeletedToolChainRecordsNoEdit(t *testing.T) {
+// Deleting a tool's chain is an edit like any other: nothing to report while the chain stays
+// gone, an overwrite once the tool brings it back with its old rules.
+func TestDeletedToolChainRecreatedRaisesOverwrite(t *testing.T) {
 	h := newHarnessText(t, fixtureWithIsolation)
 	h.setup()
 	h.unlockDocker()
@@ -185,12 +186,34 @@ func TestDeletedToolChainRecordsNoEdit(t *testing.T) {
 	if strings.Contains(h.live(), "DOCKER-ISOLATION-STAGE-2") {
 		t.Fatal("the chain should be gone")
 	}
-	h.srv.ScanDrift(context.Background())
-	if es := h.toolEdits(); len(es) != 0 {
-		t.Fatalf("tool edits = %+v, want none", es)
+	e := h.oneToolEdit()
+	if e.Status != store.ToolEditWatching || e.Chain != "DOCKER-ISOLATION-STAGE-2" || len(e.After) != 0 || !slices.Equal(e.Removed, []string{"-j RETURN"}) {
+		t.Fatalf("tool edit = %+v", e)
 	}
+	ctx := context.Background()
+	h.srv.ScanDrift(ctx)
 	if evs := h.openDrift(); len(evs) != 0 {
-		t.Fatalf("open drift = %+v, want none", evs)
+		t.Fatalf("chain still gone: open drift = %+v, want none", evs)
+	}
+
+	// Docker re-creates the chain with one of its old rules.
+	h.mutate(func(s string) string {
+		rs, err := rules.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := rules.Parse("*filter\n:DOCKER-ISOLATION-STAGE-2 - [0:0]\n-A DOCKER-ISOLATION-STAGE-2 -j RETURN\nCOMMIT\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ft := rs.Table("filter")
+		ft.Chains = append(ft.Chains, back.Lookup("filter", "DOCKER-ISOLATION-STAGE-2"))
+		return rules.Render(rs)
+	})
+	h.srv.ScanDrift(ctx)
+	evs := h.openDrift()
+	if len(evs) != 1 || evs[0].Scope != "overwrite:filter/DOCKER-ISOLATION-STAGE-2" || evs[0].DiffText != "+ -j RETURN\n" {
+		t.Fatalf("chain back: open drift = %+v, want one overwrite event", evs)
 	}
 }
 

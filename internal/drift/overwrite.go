@@ -40,7 +40,7 @@ func ExtractToolEdits(before, after *rules.Ruleset, touched []rules.ChainChange)
 type OverwriteCheck struct {
 	Missing   []string // Added rules with fewer live copies than in After
 	Back      []string // Removed rules with more live copies than in After
-	ChainGone bool
+	ChainGone bool     // the chain the edit left in place no longer exists
 }
 
 // Overwritten reports whether the tool undid any part of the edit.
@@ -49,11 +49,13 @@ func (c OverwriteCheck) Overwritten() bool {
 }
 
 // CheckOverwrite reports which parts of e are no longer true live. Only the rules the edit
-// added or removed are checked; other churn in the chain is ignored.
+// added or removed are checked; other churn in the chain is ignored. An edit that deleted
+// the chain (After empty) holds while the chain stays gone; if it comes back, its removed
+// rules that are live again are reported in Back.
 func CheckOverwrite(e ToolEdit, live *rules.Ruleset) OverwriteCheck {
 	c := lookup(live, chainKey{e.Table, e.Chain})
 	if c == nil {
-		return OverwriteCheck{ChainGone: true}
+		return OverwriteCheck{ChainGone: len(e.After) > 0}
 	}
 	have, want := count(chainLines(c)), count(e.After)
 	var res OverwriteCheck

@@ -33,11 +33,6 @@ func (s *Server) recordToolEdits(ctx context.Context, versionID int64, ls *liveS
 	s.classifier(ls.Status).Classify(after)
 	var rows []store.NewToolEdit
 	for _, e := range drift.ExtractToolEdits(ls.RS, after, cs.Changes) {
-		// A deleted chain can't be checked against the live one: it would read as overwritten
-		// at once.
-		if after.Lookup(e.Table, e.Chain) == nil {
-			continue
-		}
 		rows = append(rows, store.NewToolEdit{Owner: e.Owner, Table: e.Table, Chain: e.Chain,
 			Before: e.Before, After: e.After, Added: e.Added, Removed: e.Removed})
 	}

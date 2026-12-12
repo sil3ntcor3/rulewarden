@@ -127,6 +127,38 @@ func TestCheckOverwriteChainGone(t *testing.T) {
 	}
 }
 
+// natDockerGone is base without nat/DOCKER (the chain and the jump to it).
+func natDockerGone(t *testing.T) string {
+	t.Helper()
+	out := edit(t, ":DOCKER - [0:0]\n-A PREROUTING -m addrtype --dst-type LOCAL -j DOCKER\n", "")
+	return strings.Replace(out, "-A DOCKER -i docker0 -j RETURN\n", "", 1)
+}
+
+// deletedChainEdit is an edit that deleted nat/DOCKER.
+func deletedChainEdit(t *testing.T) ToolEdit {
+	t.Helper()
+	edits := ExtractToolEdits(parse(t, base), parse(t, natDockerGone(t)), []rules.ChainChange{{Table: "nat", Chain: "DOCKER", Op: rules.OpDelete}})
+	if len(edits) != 1 || len(edits[0].After) != 0 || len(edits[0].Removed) != 1 {
+		t.Fatalf("edits = %+v", edits)
+	}
+	return edits[0]
+}
+
+func TestCheckOverwriteDeletedChainStaysGone(t *testing.T) {
+	e := deletedChainEdit(t)
+	if c := CheckOverwrite(e, parse(t, natDockerGone(t))); c.Overwritten() {
+		t.Errorf("check = %+v", c)
+	}
+}
+
+func TestCheckOverwriteDeletedChainRecreated(t *testing.T) {
+	e := deletedChainEdit(t)
+	c := CheckOverwrite(e, parse(t, base))
+	if c.ChainGone || !reflect.DeepEqual(c.Back, e.Removed) || len(c.Missing) != 0 || !c.Overwritten() {
+		t.Errorf("check = %+v", c)
+	}
+}
+
 func TestCheckOverwriteIgnoresOtherChurn(t *testing.T) {
 	e, _ := overwriteFixture(t)
 	live := parse(t, edit(t, "-A DOCKER -i docker0 -j RETURN\nCOMMIT\n*filter", "-A DOCKER -i br1 -j RETURN\n"+dockerRule+"\nCOMMIT\n*filter"))
