@@ -2,8 +2,10 @@ package web
 
 import (
 	"context"
+	"database/sql"
 	"html"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -237,10 +239,73 @@ func TestDashboardNativeChangedRecently(t *testing.T) {
 	h2.setup()
 	h2.nativeHost([]string{"inet vpn"}, map[string]string{"inet vpn": vpnAccept})
 	old := []store.NativeChangeRow{{DetectedAt: time.Now().Add(-30 * time.Hour), Family: "inet", Name: "vpn", Kind: "changed"}}
-	if err := h2.st.InsertNativeChanges(context.Background(), old); err != nil {
+	if err := h2.st.RecordNativeScan(context.Background(), nil, old); err != nil {
 		t.Fatal(err)
 	}
 	if body := h2.get("/", http.StatusOK); strings.Contains(body, "nftables tables changed") {
 		t.Fatal("a 30 h old change is shown")
+	}
+}
+
+// dataVersion is SQLite's data_version seen from a connection of its own: it changes
+// whenever another connection (the store's writer) commits.
+type dataVersion struct {
+	t    *testing.T
+	conn *sql.Conn
+}
+
+func newDataVersion(t *testing.T, path string) *dataVersion {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return &dataVersion{t: t, conn: conn}
+}
+
+func (d *dataVersion) get() int64 {
+	d.t.Helper()
+	var v int64
+	if err := d.conn.QueryRowContext(context.Background(), "PRAGMA data_version").Scan(&v); err != nil {
+		d.t.Fatal(err)
+	}
+	return v
+}
+
+// A scan that finds the native tables as recorded writes nothing.
+func TestNativeUnchangedScanWritesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.baselineVPN()
+	ctx := context.Background()
+	snap, err := h.exec.Snapshot(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv.syncNative(ctx, snap) // the first scan after the baseline was recorded
+	dv := newDataVersion(t, filepath.Join(h.srv.Cfg.DataDir, "rw.db"))
+	before := dv.get()
+	h.srv.syncNative(ctx, snap)
+	h.srv.syncNative(ctx, snap)
+	if after := dv.get(); after != before {
+		t.Fatalf("data_version %d → %d: an unchanged scan wrote to the database", before, after)
+	}
+	// A change is still written.
+	h.nativeHost([]string{"inet vpn"}, map[string]string{"inet vpn": vpnDrop})
+	if snap, err = h.exec.Snapshot(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.syncNative(ctx, snap)
+	if after := dv.get(); after == before {
+		t.Fatal("a changed table was not written")
+	}
+	if c := h.nativeChanges(); len(c) != 1 || c[0].Kind != "changed" {
+		t.Fatalf("changes = %+v", c)
 	}
 }

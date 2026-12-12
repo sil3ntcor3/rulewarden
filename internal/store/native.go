@@ -52,30 +52,15 @@ func (s *Store) NativeTables(ctx context.Context) ([]NativeTable, error) {
 	return out, rows.Err()
 }
 
-// ReplaceNativeTables makes tables the recorded set, in one transaction.
-func (s *Store) ReplaceNativeTables(ctx context.Context, tables []NativeTable) error {
+// RecordNativeScan records one scan in one transaction: its changes (a zero DetectedAt
+// becomes now), pruned to the newest 200, and tables as the recorded set. If any part fails
+// nothing is recorded, so the next scan reports the same changes once.
+func (s *Store) RecordNativeScan(ctx context.Context, tables []NativeTable, changes []NativeChangeRow) error {
 	for _, t := range tables {
 		if t.Family == "" || t.Name == "" {
 			return fmt.Errorf("%w: native table needs a family and name", ErrInvalid)
 		}
 	}
-	return s.writeTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM native_tables`); err != nil {
-			return err
-		}
-		for _, t := range tables {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO native_tables (family, name, fingerprint, text, first_seen, last_changed)
-				VALUES (?, ?, ?, ?, ?, ?)`, t.Family, t.Name, t.Fingerprint, t.Text, fmtTime(t.FirstSeen), fmtTime(t.LastChanged)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// InsertNativeChanges records changes (a zero DetectedAt becomes now) and drops all but the
-// newest 200, in one transaction.
-func (s *Store) InsertNativeChanges(ctx context.Context, changes []NativeChangeRow) error {
 	for _, c := range changes {
 		switch c.Kind {
 		case "added", "removed", "changed":
@@ -94,9 +79,20 @@ func (s *Store) InsertNativeChanges(ctx context.Context, changes []NativeChangeR
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM native_changes WHERE id NOT IN
-			(SELECT id FROM native_changes ORDER BY id DESC LIMIT ?)`, nativeChangeKeep)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM native_changes WHERE id NOT IN
+			(SELECT id FROM native_changes ORDER BY id DESC LIMIT ?)`, nativeChangeKeep); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM native_tables`); err != nil {
+			return err
+		}
+		for _, t := range tables {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO native_tables (family, name, fingerprint, text, first_seen, last_changed)
+				VALUES (?, ?, ?, ?, ?, ?)`, t.Family, t.Name, t.Fingerprint, t.Text, fmtTime(t.FirstSeen), fmtTime(t.LastChanged)); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

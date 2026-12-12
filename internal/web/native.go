@@ -22,7 +22,9 @@ const nativeRecent = 24 * time.Hour
 // records tables added, removed or changed (the stateless text differs). Added and removed
 // tables are audited. It does nothing when the snapshot has no listing (legacy backend, older
 // executor, or the listing failed). A table that is listed but whose own text could not be
-// read keeps its previous state. The caller holds s.reconcile.
+// read keeps its previous state. It writes only when something changed, or to record the
+// first baseline, and then the changes and the tables in one transaction. The caller holds
+// s.reconcile.
 func (s *Server) syncNative(ctx context.Context, snap *executor.Snapshot) {
 	if snap == nil || snap.NativeStateless == nil {
 		return
@@ -65,10 +67,6 @@ func (s *Server) syncNative(ctx context.Context, snap *executor.Snapshot) {
 	}
 	now := s.Store.Now()
 	tables := make([]store.NativeTable, 0, len(next))
-	changed := map[string]bool{}
-	for _, c := range changes {
-		changed[c.Family+" "+c.Name] = true
-	}
 	for _, n := range next {
 		key := n.Family + " " + n.Name
 		t := store.NativeTable{Family: n.Family, Name: n.Name, Fingerprint: n.Fingerprint, Text: n.Text, FirstSeen: now, LastChanged: now}
@@ -80,19 +78,16 @@ func (s *Server) syncNative(ctx context.Context, snap *executor.Snapshot) {
 		}
 		tables = append(tables, t)
 	}
-	if len(changes) > 0 {
-		rows := make([]store.NativeChangeRow, 0, len(changes))
-		for _, c := range changes {
-			rows = append(rows, store.NativeChangeRow{DetectedAt: now, Family: c.Family, Name: c.Name, Kind: c.Kind, Diff: c.Diff})
-		}
-		if err := s.Store.InsertNativeChanges(ctx, rows); err != nil {
-			s.Log.Warn("native: record changes", "err", err)
-			return // the baseline stays as it was, so the next scan reports them again
-		}
+	if baselined && len(changes) == 0 && sameNativeTables(prev, tables) {
+		return // nothing new: no write
 	}
-	if err := s.Store.ReplaceNativeTables(ctx, tables); err != nil {
-		s.Log.Warn("native: record tables", "err", err)
-		return
+	rows := make([]store.NativeChangeRow, 0, len(changes))
+	for _, c := range changes {
+		rows = append(rows, store.NativeChangeRow{DetectedAt: now, Family: c.Family, Name: c.Name, Kind: c.Kind, Diff: c.Diff})
+	}
+	if err := s.Store.RecordNativeScan(ctx, tables, rows); err != nil {
+		s.Log.Warn("native: record scan", "err", err)
+		return // nothing was recorded, so the next scan reports the same changes
 	}
 	if !baselined {
 		if err := s.Store.SetSetting(ctx, settingNativeBaseline, true, 0); err != nil {
@@ -113,6 +108,26 @@ func (s *Server) syncNative(ctx context.Context, snap *executor.Snapshot) {
 		s.auditEvent(ctx, audit.Event{ActorName: "drift-scan", Type: typ, Target: c.Family + " " + c.Name,
 			Details: map[string]any{"family": c.Family, "table": c.Name}})
 	}
+}
+
+// sameNativeTables reports whether next records the same tables as prev, with the same
+// text and times.
+func sameNativeTables(prev, next []store.NativeTable) bool {
+	if len(prev) != len(next) {
+		return false
+	}
+	have := make(map[string]store.NativeTable, len(prev))
+	for _, t := range prev {
+		have[t.Family+" "+t.Name] = t
+	}
+	for _, t := range next {
+		p, ok := have[t.Family+" "+t.Name]
+		if !ok || p.Fingerprint != t.Fingerprint || p.Text != t.Text ||
+			!p.FirstSeen.Equal(t.FirstSeen) || !p.LastChanged.Equal(t.LastChanged) {
+			return false
+		}
+	}
+	return true
 }
 
 // nativeChangedAt returns the time of the newest native table change, if it is recent.
