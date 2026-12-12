@@ -346,6 +346,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      # sbom-action writes output-file but does not create its directory.
+      - name: Create the SBOM directory
+        run: mkdir -p "$RUNNER_TEMP/sbom"
       - name: SBOM web (SPDX)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
