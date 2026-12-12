@@ -470,10 +470,12 @@ func (s *Server) applyConfirm(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, "/apply", "Confirm failed: "+errMessage(err)+". If the deadline passed, the change was rolled back.")
 		return
 	}
-	if err := s.Store.FinishApply(r.Context(), store.ApplyResult{ApplyID: id, Outcome: store.OutcomeConfirmed, By: sc.User.ID, At: o.At}); err != nil {
+	// The kernel change is confirmed now: finish recording it even if the client goes away.
+	keep := context.WithoutCancel(r.Context())
+	if err := s.Store.FinishApply(keep, store.ApplyResult{ApplyID: id, Outcome: store.OutcomeConfirmed, By: sc.User.ID, At: o.At}); err != nil {
 		s.Log.Error("finish apply", "err", err)
 	} else {
-		s.settleToolEdits(r.Context(), a.VersionID, true)
+		s.settleToolEdits(keep, a.VersionID, true)
 	}
 	s.audit(r, audit.ApplyConfirmed, "v"+strconv.FormatInt(a.VersionID, 10), map[string]any{"apply_id": id})
 	// The applied changes are live now: drop them from the requester's draft.
