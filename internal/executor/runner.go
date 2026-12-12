@@ -26,6 +26,7 @@ type Runner interface {
 	Version(ctx context.Context) (string, error)
 	NftListTables(ctx context.Context) (string, error)
 	NftListTable(ctx context.Context, family, name string) (string, error)
+	NftListTableStateless(ctx context.Context, family, name string) (string, error)
 }
 
 // ExecRunner runs the real binaries for one backend.
@@ -101,6 +102,15 @@ func (r ExecRunner) NftListTable(ctx context.Context, family, name string) (stri
 		return "", fmt.Errorf("invalid nft table identifier")
 	}
 	return r.run(ctx, "", "nft", "list", "table", family, name)
+}
+
+// NftListTableStateless runs `nft --stateless list table <family> <name>` (read-only): the
+// listing without counters, quotas or other stateful values, so traffic never looks like a change.
+func (r ExecRunner) NftListTableStateless(ctx context.Context, family, name string) (string, error) {
+	if !safeNftIdent(family) || !safeNftIdent(name) {
+		return "", fmt.Errorf("invalid nft table identifier")
+	}
+	return r.run(ctx, "", "nft", "--stateless", "list", "table", family, name)
 }
 
 func safeNftIdent(s string) bool {

@@ -605,6 +605,13 @@ no sign-in.
   Check the executor's log.
 - `database unavailable` (HTTP 503): web cannot read its database.
 
+#### `/readyz`
+
+`/readyz` answers `ready` only while the database and the executor both answer. Otherwise it
+returns 503 with `database unavailable` or `executor unreachable`. A pending apply or a read-only
+executor is still ready. Use it for an external monitor or a reverse-proxy check. The container
+`HEALTHCHECK` stays on `/healthz`, so web is not restarted while the executor is down.
+
 ### 7.3 The executor's status
 
 ```bash
@@ -635,7 +642,7 @@ Both services write one JSON object per line to stdout. These fields appear:
 - `err`: the cause, on errors and many warnings. `reason`: why an apply was rolled back, or why
   the executor is read-only.
 - `request_id`, `method`, `path`, `status`, `ms`, `ip`: on web's `http` lines, one per
-  request. `/healthz` and `/static/` are not logged. A 500 page shows the same `request_id`.
+  request. `/healthz`, `/readyz` and `/static/` are not logged. A 500 page shows the same `request_id`.
 
 Worth watching:
 

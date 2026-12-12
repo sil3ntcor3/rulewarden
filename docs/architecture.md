@@ -101,7 +101,7 @@ label, and the owner decides its **protection level**:
 | Owner | What | Protection | Persisted at boot |
 |---|---|---|---|
 | **rulewarden** | Chains named `RW-*`, and the hook rule `-j RW-<CHAIN>` in each built-in chain | Editable. This is the default home for new rules. | Yes |
-| **unowned** | Built-in chain policies, user chains and rules not recognised as belonging to any tool, for example rules added by hand with `iptables -A INPUT ...` | Editable in place, with lockout analysis. Can optionally be moved into the managed section. | Yes |
+| **unowned** | Built-in chain policies, user chains and rules not recognised as belonging to any tool, for example rules added by hand with `iptables -A INPUT ...` | Editable in place, with lockout analysis. An unowned rule in a built-in chain can be moved into the managed section: the move drafts its deletion there and appends the same rule to the end of `RW-<chain>` (creating the chain and its hook if needed). RETURN rules and goto (`-g`) rules are refused, because they behave differently inside `RW-*`. | Yes |
 | **tool-owned** | Rules and chains owned by a recognised tool: Docker (`DOCKER*`), ufw (`ufw-*`, `ufw6-*`), fail2ban (`f2b-*`), Kubernetes (`KUBE-*`), libvirt (`LIBVIRT_*`), CrowdSec, Tailscale (`ts-*`) and others in a configurable list, plus rules in built-in chains that jump to them or match Docker's known patterns | **Locked by default.** An admin unlocks editing per owner in Settings. Once unlocked, operators can edit, behind a warning dialog, impact analysis and a typed confirmation. | **No.** These are runtime-only, because the owning tool regenerates its rules (Docker when containers or the daemon restart, ufw on reload). The UI says so on every such edit. |
 | **native nft** | nftables tables not created by iptables-nft, for example a VPN client's `inet <vendor>` table, `inet firewalld` or Docker's future nftables backend | Read only (`nft list table`). They are not iptables, so they are out of v1's scope. A warning explains that a drop there overrides an accept in iptables. | n/a |
 
@@ -297,8 +297,8 @@ with the last confirmed version:
 | Hook missing from every chain | An admin ran the emergency unhook | Shown as hook drift with a note. Not re-inserted automatically; **Repair now** re-inserts it. |
 | rulewarden-owned or unowned chain changed | Someone ran `iptables -A RW-INPUT ...` or `iptables -I INPUT ...` by hand | Banner shows a diff. An operator can **adopt** it (record it as a new version) or **discard** it (re-apply the last version through the normal apply flow). |
 | Tool-owned change | Docker added a container's DNAT | Info only, collapsed by default |
-| A tool reverted a rulewarden edit | Docker rebuilt `DOCKER` and dropped a rule you edited in v43 | Notice: "Docker overwrote your change from v43", with an option to re-apply it |
-| Native nft table changed | VPN client reconnected | Info only |
+| A tool reverted a rulewarden edit | Docker rebuilt `DOCKER` and dropped a rule you edited in v43 | Notice: "Docker overwrote your change from v43 in nat/DOCKER", with **Re-apply my change** and **Dismiss** |
+| Native nft table changed | VPN client reconnected | Listed on the Drift page (no banner, no action); a table added or removed is also audited |
 
 How the comparison works (`internal/drift`):
 
@@ -355,8 +355,76 @@ The gate is computed from each request's live state and is web-only (the executo
 enforce it). An acknowledgement is dropped, and the drop audited as `settings.changed` by
 `drift-scan`, after the tool has been absent for 3 consecutive scans.
 
-Not yet implemented (later Phase 3 work): "a tool reverted a rulewarden edit" notices and
-native nft table changes.
+**Tool overwrote your edit.** When an apply changes tool-owned rules, in a tool-owned chain or
+in a built-in chain (for example Docker's jumps in `FORWARD`), web records the edit: for each (owner, table, chain), the chain as it was live when the apply passed
+its freshness check (not the parent version, because Docker's churn between versions is not the
+user's edit), the chain as the apply observed it, the tool-owned rules added and removed, and a
+`Deleted` flag when the edit removed the chain. The row is pending until the version is
+confirmed, on any path that confirms it; any other outcome drops it. From then on each scan
+checks the live tool-owned rules of that chain. The edit counts as **overwritten** when one of
+the rules the user added is missing, or one they removed is back (compared as multisets, so
+duplicates count). A chain that no longer exists is overwritten too, unless the edit itself
+deleted it. Docker adding or removing its own rules is never a notice. An overwrite opens a drift
+event with scope `overwrite:<table>/<chain>` and class `overwrite`, audited as `drift.detected`
+with `class: "overwrite"`, the owner and `since: v<version>`. The notice reads "Docker overwrote
+your change from v43 in nat/DOCKER" and lists the missing rules (−) and the returned ones (+). If
+someone redoes the edit by hand (or a Re-apply leaves nothing of it missing), the row goes back
+to watching and the event is resolved as `cleared`. Tool-owned edits are runtime only: the
+start-up restore does not restore them, so after a reboot every watched edit shows as
+overwritten.
+
+- Overwrite events are never actionable drift: they are excluded from managed drift (the sync that resolves events),
+  Adopt and its fingerprint, Discard, hook repair and the apply gate. The banner still counts them
+  as open events. Only the overwrite check opens and resolves them.
+- **Reduction.** A later confirmed version (an apply, a revert or a discard, all through the
+  confirm path) takes away from each older watched or overwritten edit to the same chain only
+  what its own tool edits there touch: a rule the older edit added leaves it when the newer
+  version removes that rule or adds it again (its own edit then watches it), and a rule the older
+  edit removed leaves it when the newer version adds it back or removes it again. Counts matter,
+  and the stored after-chain follows. What is left keeps its status and is still watched, so two
+  edits to one chain lost together (a reboot) are two notices. An edit left with nothing is
+  `superseded`; its open event is resolved as `cleared` into the superseding version and audited
+  as `drift.cleared` with `superseded_by: v<version>`. A version that deletes the chain supersedes
+  every older edit to it, and one that creates it again supersedes the edit that deleted it. A
+  version that changes only unowned rules, or a hook (a Move into `RW-FORWARD` that adds the hook
+  to `DOCKER-USER`), takes nothing away, and neither does an Adopt (it adopts managed and hook
+  drift only, never a tool's rules).
+- **Re-apply my change** (`POST /drift/overwrite/{id}/reapply`, operator) adds the chain to the
+  user's draft; it applies nothing. The draft is what is left of the user's edit replayed onto
+  the chain as it is live now (`diff.MergeReapply` with the stored after-chain as ours and, as
+  base, the after-chain with only that remaining delta undone), so everything the tool changed
+  since is kept and nothing but the edit replays: an unowned rule that came with the same version
+  and was deleted since is not put back. Once the re-apply is confirmed, its own edit takes the
+  replayed rules over, so each rule is watched by one edit only. A rule that both
+  the edit and the tool removed counts as agreed and stays removed, and the user's rules that are
+  still live act as anchors, so the tool's rules do not slip above them. If the edit deleted the chain, the draft deletes it
+  again. It refuses, and drafts nothing, when the draft already touches that chain ("finish or
+  discard your draft's changes to nat/DOCKER first"), when the chain does not exist, or when the
+  owner is locked ("Unlock Docker to re-apply"). The apply that follows is an ordinary one: owner
+  unlocked, owner acknowledgement, `RULEWARDEN_FOREIGN_EDITS=allow`, rollback timer.
+- **Dismiss** (`POST /drift/overwrite/{id}/dismiss`, operator) resolves the event as `ignored`
+  and audits `drift.dismissed`. It is final: the edit is not watched again, even if it becomes
+  live again.
+
+**Native nft tables.** The executor's snapshot carries `native_stateless`: the output of
+`nft --stateless list table` for each native table, with counters and other stateful values
+left out, so traffic never counts as a change. It is `null` when there was no listing (a legacy
+backend, a failed listing or an older executor), and `{}` for a host with no native tables. Each
+scan, web compares it with the recorded tables (a SHA-256 of that text per family and name):
+
+- With no listing, web records nothing and removes nothing. A table that is listed but whose own
+  listing failed is skipped for that scan.
+- The first valid listing, even an empty one, is recorded silently as the baseline; web marks it
+  with the setting `native.baseline_recorded`, so a table that appears later on a host that
+  started with none is reported.
+- After that a new table is `added`, a missing one `removed`, and a different fingerprint
+  `changed` with a line diff. The newest 200 changes are kept. A scan writes only when something
+  changed (or to record the baseline), and then the changes and the tables in one transaction,
+  so a failed write never records the same change twice.
+- Only `added` and `removed` are audited (`nft.table_added`, `nft.table_removed`, actor
+  `drift-scan`, audit category "nft"). A VPN client rewriting its table on every reconnect would
+  flood the log. There is no banner and no action: the Drift page lists the changes, newest first,
+  and the dashboard says "changed 3 min ago" while the newest change is under 24 hours old.
 
 ### 5.4 Lockout analysis
 

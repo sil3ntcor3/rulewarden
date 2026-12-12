@@ -86,11 +86,11 @@ func TestOpenConfiguresDatabase(t *testing.T) {
 	}
 
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 2 {
-		t.Fatalf("SchemaVersion = %d, %v; want 2", v, err)
+	if err != nil || v != 4 {
+		t.Fatalf("SchemaVersion = %d, %v; want 4", v, err)
 	}
 	for _, table := range []string{"users", "sessions", "recovery_codes", "drafts", "versions", "applies",
-		"templates", "audit_events", "drift_events", "settings", "setup_tokens", "schema_migrations"} {
+		"templates", "audit_events", "drift_events", "settings", "setup_tokens", "tool_edits", "native_tables", "native_changes", "schema_migrations"} {
 		var n int
 		if err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n); err != nil || n != 1 {
 			t.Errorf("table %s missing (n=%d, err=%v)", table, n, err)
@@ -195,15 +195,15 @@ func TestApplyMigrationsIsTransactional(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
 	ms := []migration{
-		{version: 2, name: "0002_ok.sql", sql: "CREATE TABLE extra_ok (x INTEGER);"},
-		{version: 3, name: "0003_bad.sql", sql: "CREATE TABLE extra_bad (x INTEGER); THIS IS NOT SQL;"},
+		{version: 5, name: "0005_ok.sql", sql: "CREATE TABLE extra_ok (x INTEGER);"},
+		{version: 6, name: "0006_bad.sql", sql: "CREATE TABLE extra_bad (x INTEGER); THIS IS NOT SQL;"},
 	}
 	if err := s.applyMigrations(ctx, ms); err == nil {
 		t.Fatal("bad migration applied without error")
 	}
 	v, _ := s.SchemaVersion(ctx)
-	if v != 2 {
-		t.Fatalf("schema version = %d, want 2 (bad migration rolled back)", v)
+	if v != 5 {
+		t.Fatalf("schema version = %d, want 5 (bad migration only the bad one rolled back)", v)
 	}
 	var n int
 	_ = s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'extra_bad'`).Scan(&n)

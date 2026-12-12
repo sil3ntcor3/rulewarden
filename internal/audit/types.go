@@ -47,7 +47,10 @@ const (
 	DriftAdopted       Type = "drift.adopted"
 	DriftDiscarded     Type = "drift.discarded"
 	DriftCleared       Type = "drift.cleared"
+	DriftDismissed     Type = "drift.dismissed" // an overwrite notice was dismissed
 	HookRepaired       Type = "hook.repaired"
+	NftTableAdded      Type = "nft.table_added"        // a native nftables table appeared
+	NftTableRemoved    Type = "nft.table_removed"      // ... or vanished
 	PersistRestored    Type = "persist.restored"       // the executor restored the confirmed state at start-up
 	PersistRestoreFail Type = "persist.restore_failed" // ... and failed
 	PersistRewritten   Type = "persist.rewritten"      // an admin rewrote the boot file
@@ -67,7 +70,7 @@ var allTypes = []Type{
 	UserCreated, UserUpdated, UserDeleted, UserUnlocked,
 	SettingsChanged, ProtectionUnlocked, ProtectionLocked,
 	ApplyRequested, ApplyApplied, ApplyFailed, ApplyConfirmed, ApplyRolledBack,
-	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, DriftCleared, HookRepaired,
+	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, DriftCleared, DriftDismissed, HookRepaired, NftTableAdded, NftTableRemoved,
 	PersistRestored, PersistRestoreFail, PersistRewritten, DraftImported, RulesetExported,
 	TemplateCreated, TemplateUpdated, TemplateDeleted,
 	ExecutorEvent, SetupCompleted, AuditExported,
@@ -87,11 +90,11 @@ func (t Type) Category() string {
 
 // CategoryTypes maps a UI filter category (spec §3.12: auth, 2fa, user, apply, confirm,
 // rollback, revert, drift, settings, executor, protection, hook, setup, persist, draft,
-// ruleset, template, audit) to the type
+// ruleset, template, audit, nft) to the type
 // patterns accepted by Filter.Types. Unknown categories return nil.
 func CategoryTypes(category string) []string {
 	switch category {
-	case "auth", "audit", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup", "persist", "draft", "ruleset", "template":
+	case "auth", "audit", "2fa", "user", "apply", "revert", "drift", "settings", "executor", "protection", "hook", "setup", "persist", "draft", "ruleset", "template", "nft":
 		return []string{category + ".*"}
 	case "confirm":
 		return []string{string(ApplyConfirmed)}

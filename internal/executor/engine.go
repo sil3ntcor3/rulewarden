@@ -160,9 +160,13 @@ func (e *Engine) Snapshot(ctx context.Context, counters bool) (*Snapshot, error)
 		if out, err := e.run.NftListTables(ctx); err == nil {
 			s.NativeTables = owners.ParseNftTables(out)
 			s.NativeText = map[string]string{}
+			s.NativeStateless = map[string]string{}
 			for _, t := range s.NativeTables {
 				if body, err := e.run.NftListTable(ctx, t.Family, t.Name); err == nil {
 					s.NativeText[t.Family+" "+t.Name] = body
+				}
+				if body, err := e.run.NftListTableStateless(ctx, t.Family, t.Name); err == nil {
+					s.NativeStateless[t.Family+" "+t.Name] = body
 				}
 			}
 		}

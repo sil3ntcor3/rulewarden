@@ -464,7 +464,7 @@ type auditPage struct {
 }
 
 // auditCategories are the filter checkboxes, in display order.
-var auditCategories = []string{"auth", "2fa", "user", "apply", "revert", "drift", "draft", "ruleset", "template", "persist", "hook", "settings", "protection", "executor", "setup", "audit"}
+var auditCategories = []string{"auth", "2fa", "user", "apply", "revert", "drift", "draft", "ruleset", "template", "persist", "hook", "settings", "protection", "executor", "setup", "nft", "audit"}
 
 // auditParams is the effective audit filter: malformed dates, unknown categories and
 // unknown actors are dropped, so links and the export record carry what was applied.

@@ -115,6 +115,9 @@ func (s *Server) syncDrift(ctx context.Context, d driftResult) {
 	}
 	seen := map[string]bool{}
 	for _, ev := range open {
+		if !managedScope(ev.Scope) {
+			continue // overwrite events are opened and resolved by syncOverwrites only
+		}
 		text, still := current[ev.Scope]
 		switch {
 		case still && !seen[ev.Scope]:
@@ -162,6 +165,12 @@ func (s *Server) resolveDrift(ctx context.Context, ev store.DriftEvent, res stor
 	s.auditEvent(ctx, audit.Event{ActorName: "drift-scan", Type: typ, Target: scopeTarget(ev.Scope), Details: details})
 }
 
+// managedScope reports whether a drift event belongs to managed drift (rulewarden-owned
+// and unowned chains, hooks), the drift that Adopt, Discard and the apply gate act on.
+func managedScope(scope string) bool {
+	return strings.HasPrefix(scope, "managed:") || strings.HasPrefix(scope, "hook:")
+}
+
 // scopeTarget turns "managed:filter/INPUT" into "filter/INPUT".
 func scopeTarget(scope string) string {
 	if _, t, ok := strings.Cut(scope, ":"); ok {
@@ -197,7 +206,10 @@ func (s *Server) ScanDrift(ctx context.Context) {
 		return
 	}
 	// A repair may have changed the kernel: record the result even if ctx ends meanwhile.
-	s.syncDrift(context.WithoutCancel(ctx), d)
+	ctx = context.WithoutCancel(ctx)
+	s.syncDrift(ctx, d)
+	s.syncOverwrites(ctx, ls)
+	s.syncNative(ctx, ls.Snapshot)
 }
 
 // driftBanner is the layout's drift banner (spec §3.8).
@@ -234,8 +246,10 @@ type driftPage struct {
 	Confirmed   store.Version
 	Managed     []driftItemView // rulewarden-owned and unowned
 	Hooks       []driftItemView
+	Overwrites  []overwriteView // Tool overwrote your edit
 	Tool        []drift.Item
-	LastRepair  *recentRepair // the newest hook.repaired event
+	NativeLog   []store.NativeChangeRow // native nftables table changes, newest first
+	LastRepair  *recentRepair           // the newest hook.repaired event
 	FirstSeen   map[string]time.Time
 	Resolved    []store.DriftEvent
 	Fingerprint string
@@ -280,6 +294,14 @@ func (s *Server) driftView(w http.ResponseWriter, r *http.Request) {
 		default:
 			p.Tool = append(p.Tool, v.Item)
 		}
+	}
+	if p.Overwrites, err = s.overwriteViews(r.Context(), ls); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if p.NativeLog, err = s.Store.ListNativeChanges(r.Context(), 50); err != nil {
+		s.internal(w, r, err)
+		return
 	}
 	if sc := sess(r); sc != nil {
 		if dr, err := s.loadDraft(r.Context(), sc.User.ID); err == nil {
@@ -356,11 +378,16 @@ func (s *Server) driftAdopt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, ev := range open {
+		if !managedScope(ev.Scope) {
+			continue // an overwrite notice is not adopted: the tool's chain is not in the version
+		}
 		if err := s.Store.ResolveDriftEvent(r.Context(), ev.ID, store.DriftAdopted, sc.User.ID, v.ID); err != nil && !errors.Is(err, store.ErrConflict) {
 			s.Log.Warn("drift: resolve adopted", "err", err)
 		}
 		s.backoff.ClearScope(ev.Scope)
 	}
+	// Tool edits are left as they are: Adopt takes in managed and hook drift only, never a
+	// tool's rules, so the adopted version takes nothing of an older tool edit over.
 	s.audit(r, audit.DriftAdopted, "v"+strconv.FormatInt(v.ID, 10), map[string]any{
 		"scopes": scopes, "comment": comment, "since": "v" + strconv.FormatInt(d.Confirmed.ID, 10), "diff": text.String()})
 	redirectFlash(w, r, "/history/"+strconv.FormatInt(v.ID, 10), "Drift adopted as v"+strconv.FormatInt(v.ID, 10)+". Nothing was applied to the kernel."+persistedNote(o))

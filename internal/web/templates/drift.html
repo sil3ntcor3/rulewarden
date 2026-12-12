@@ -52,6 +52,31 @@
 <p class="ok">✓ rulewarden's and unowned chains match v{{.Confirmed.ID}}.</p>
 {{end}}
 
+{{if .Overwrites}}
+<h2>Tool overwrote your edit</h2>
+<p>You changed rules another tool manages, and the tool has since undone part of that change (for example when Docker restarted, or after a reboot: rulewarden does not restore such edits at start-up). Such edits are runtime only. Re-apply the change through a draft, or dismiss the notice if you no longer need it; a dismissed change is not watched again.</p>
+{{range .Overwrites}}
+<h3>{{.OwnerLabel}} overwrote your change from v{{.Version}} in {{.Table}}/{{.Chain}}</h3>
+<p class="muted">First seen {{ago .FirstSeen}}. Lines marked − are your rules that are missing; + are rules you removed that are back.</p>
+{{template "driftitem" .}}
+{{if $.Can "operator"}}<div class="actions">
+  {{if .ChainGone}}<span class="muted">Re-apply is offered again once {{.Table}}/{{.Chain}} exists.</span>
+  {{else if .Locked}}<span>Unlock {{.OwnerLabel}} to re-apply{{if $.Can "admin"}} in <a href="/admin/settings">Settings → Protection</a>{{end}}.</span>
+  {{else}}<form method="post" action="/drift/overwrite/{{.ID}}/reapply" class="inline-form"><button type="submit">Re-apply my change</button></form>{{end}}
+  <form method="post" action="/drift/overwrite/{{.ID}}/dismiss" class="inline-form"><button type="submit" data-confirm="Dismiss this notice? Your change is not watched again, even if it becomes live again.">Dismiss</button></form>
+</div>{{end}}
+{{end}}
+{{end}}
+
+<section id="native">
+<h2>Native nftables</h2>
+<p class="muted">Native nftables tables (a VPN client's, firewalld's) are read-only here and filter independently of iptables. Changes to their rules, not counters, are listed newest first.</p>
+{{range .NativeLog}}
+<p><strong>{{.Family}} {{.Name}}</strong> {{.Kind}} {{ago .DetectedAt}} <span class="muted">({{ts .DetectedAt}})</span></p>
+{{if .Diff}}<details><summary>Show changes</summary><div class="diff" role="group" aria-label="{{.Family}} {{.Name}}">{{range lines .Diff}}{{if hasPrefix . "+ "}}<div class="add">{{.}}</div>{{else if hasPrefix . "- "}}<div class="del">{{.}}</div>{{else}}<div>{{.}}</div>{{end}}{{end}}</div></details>{{end}}
+{{else}}<p class="ok">✓ No changes to native tables recorded.</p>{{end}}
+</section>
+
 <details{{if and .Tool (not .Managed) (not .Hooks)}} open{{end}}>
   <summary>Tool-owned changes ({{len .Tool}})</summary>
   <p class="muted">Docker, ufw and other tools rewrite their own rules all the time, for example when a container starts. This is informational; nothing needs doing.</p>

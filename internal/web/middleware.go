@@ -169,7 +169,7 @@ func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 					http.Error(sw, "Internal error. Reference: "+reqID(r), http.StatusInternalServerError)
 				}
 			}
-			if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/static/") {
+			if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || strings.HasPrefix(r.URL.Path, "/static/") {
 				return
 			}
 			log.Info("http", "request_id", reqID(r), "method", logField(r.Method, maxLoggedMethod), "path", logField(r.URL.Path, maxLoggedPath),

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -30,13 +31,14 @@ type call struct {
 
 // fakeRunner returns scripted iptables-save outputs and injects restore failures.
 type fakeRunner struct {
-	mu      sync.Mutex
-	saves   []string // consumed in order; the last one repeats
-	saveErr error
-	fail    func(n int, payload string, test bool) error // n counts restore calls from 1
-	calls   []call
-	nft     string
-	onApply func(f *fakeRunner, payload string) // called (locked) after each real restore
+	mu            sync.Mutex
+	saves         []string // consumed in order; the last one repeats
+	saveErr       error
+	fail          func(n int, payload string, test bool) error // n counts restore calls from 1
+	calls         []call
+	nft           string
+	statelessFail map[string]bool                     // "family name" -> NftListTableStateless fails
+	onApply       func(f *fakeRunner, payload string) // called (locked) after each real restore
 }
 
 func (f *fakeRunner) Save(context.Context, bool) (string, error) {
@@ -78,6 +80,13 @@ func (f *fakeRunner) NftListTables(context.Context) (string, error) {
 }
 func (f *fakeRunner) NftListTable(_ context.Context, family, name string) (string, error) {
 	return "table " + family + " " + name + " {}\n", nil
+}
+
+func (f *fakeRunner) NftListTableStateless(_ context.Context, family, name string) (string, error) {
+	if f.statelessFail[family+" "+name] {
+		return "", errors.New("stateless listing failed")
+	}
+	return "table " + family + " " + name + " { stateless }\n", nil
 }
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -381,6 +390,46 @@ func TestSnapshotNative(t *testing.T) {
 	}
 }
 
+func TestSnapshotFillsNativeStateless(t *testing.T) {
+	f := &fakeRunner{saves: []string{unitBase}, nft: "table ip filter\ntable inet vendor\n"}
+	e := unitEngine(t, f, nil)
+	s, err := e.Snapshot(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.NativeStateless["inet vendor"]; !strings.Contains(got, "stateless") {
+		t.Fatalf("NativeStateless = %v", s.NativeStateless)
+	}
+	if got := s.NativeText["inet vendor"]; got == "" || strings.Contains(got, "stateless") {
+		t.Fatalf("NativeText = %v", s.NativeText)
+	}
+}
+
+func TestSnapshotStatelessFailureOmitsTable(t *testing.T) {
+	f := &fakeRunner{saves: []string{unitBase}, nft: "table inet vendor\ntable inet other\n",
+		statelessFail: map[string]bool{"inet vendor": true}}
+	e := unitEngine(t, f, nil)
+	s, err := e.Snapshot(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.NativeStateless["inet vendor"]; ok {
+		t.Fatalf("failed table present: %v", s.NativeStateless)
+	}
+	if _, ok := s.NativeStateless["inet other"]; !ok {
+		t.Fatalf("other table missing: %v", s.NativeStateless)
+	}
+	if _, ok := s.NativeText["inet vendor"]; !ok {
+		t.Fatalf("NativeText should still hold the table: %v", s.NativeText)
+	}
+}
+
+func TestNftListTableStatelessRejectsBadIdent(t *testing.T) {
+	if _, err := (ExecRunner{}).NftListTableStateless(context.Background(), "inet", "a b;rm"); err == nil {
+		t.Fatal("want error for unsafe identifier")
+	}
+}
+
 func TestDecide(t *testing.T) {
 	for name, tc := range map[string]struct {
 		in   DetectInput
@@ -487,5 +536,43 @@ func TestDispatch(t *testing.T) {
 	}
 	if r := s.dispatch(ctx, Request{V: 1, Op: OpSnapshot}); r.Error != nil || r.Snapshot == nil {
 		t.Fatalf("snapshot: %+v", r.Error)
+	}
+}
+
+func TestSnapshotStatelessZeroTablesIsEmptyNotNil(t *testing.T) {
+	f := &fakeRunner{saves: []string{unitBase}, nft: "table ip filter\n"}
+	e := unitEngine(t, f, nil)
+	s, err := e.Snapshot(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.NativeStateless == nil || len(s.NativeStateless) != 0 {
+		t.Fatalf("NativeStateless = %#v, want empty non-nil", s.NativeStateless)
+	}
+}
+
+func TestSnapshotStatelessJSON(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in      map[string]string
+		want    string
+		wantNil bool
+	}{
+		"empty": {map[string]string{}, `"native_stateless":{}`, false},
+		"nil":   {nil, `"native_stateless":null`, true},
+	} {
+		b, err := json.Marshal(Snapshot{NativeStateless: tc.in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), tc.want) {
+			t.Errorf("%s: %s lacks %s", name, b, tc.want)
+		}
+		var back Snapshot
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		if (back.NativeStateless == nil) != tc.wantNil {
+			t.Errorf("%s: nil=%v after round trip", name, back.NativeStateless == nil)
+		}
 	}
 }

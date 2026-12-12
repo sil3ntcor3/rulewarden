@@ -207,6 +207,7 @@ func (s *Server) routeTable() []route {
 		}))},
 
 		pub("GET /healthz", s.healthz),
+		pub("GET /readyz", s.readyz),
 
 		// Authentication (no role).
 		pub("GET /setup", s.setupForm),
@@ -234,6 +235,7 @@ func (s *Server) routeTable() []route {
 		o("POST /ruleset/{table}/{chain}/rules", s.ruleSave),
 		o("POST /ruleset/{table}/{chain}/rules/{n}/delete", s.ruleDelete),
 		o("POST /ruleset/{table}/{chain}/rules/{n}/move", s.ruleMove),
+		o("POST /ruleset/{table}/{chain}/rules/{n}/move-managed", s.ruleMoveManaged),
 
 		o("GET /draft", s.draftView),
 		o("POST /draft/discard", s.draftDiscard),
@@ -268,6 +270,8 @@ func (s *Server) routeTable() []route {
 		o("POST /drift/adopt", s.driftAdopt),
 		o("POST /drift/discard", s.driftDiscard),
 		o("POST /drift/hooks/repair", s.hookRepairNow),
+		o("POST /drift/overwrite/{id}/reapply", s.overwriteReapply),
+		o("POST /drift/overwrite/{id}/dismiss", s.overwriteDismiss),
 
 		a("GET /audit", s.auditList),
 		a("GET /audit/export", s.auditExport),
@@ -308,6 +312,23 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
+// readyz is healthz's strict sibling for external monitors: it fails while the database or
+// the executor is unreachable. A pending apply or a read-only executor is still ready.
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if _, err := s.Store.SchemaVersion(ctx); err != nil {
+		http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if _, err := s.Exec.Status(ctx); err != nil {
+		http.Error(w, "executor unreachable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("ready\n"))
+}
+
 // ---- sessions ----
 
 type sessionCtx struct {
@@ -336,7 +357,7 @@ func sess(r *http.Request) *sessionCtx {
 // withSession loads the session from the cookie, if valid.
 func (s *Server) withSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/healthz" {
+		if strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 			next.ServeHTTP(w, r)
 			return
 		}

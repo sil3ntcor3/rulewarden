@@ -110,10 +110,11 @@ type PendingInfo struct {
 
 // Snapshot is the live state.
 type Snapshot struct {
-	Taken        time.Time            `json:"taken"`
-	SaveText     string               `json:"save_text"`
-	NativeTables []owners.NativeTable `json:"native_tables,omitempty"`
-	NativeText   map[string]string    `json:"native_text,omitempty"` // "family name" -> nft list table output
+	Taken           time.Time            `json:"taken"`
+	SaveText        string               `json:"save_text"`
+	NativeTables    []owners.NativeTable `json:"native_tables,omitempty"`
+	NativeText      map[string]string    `json:"native_text,omitempty"` // "family name" -> nft list table output
+	NativeStateless map[string]string    `json:"native_stateless"`      // "family name" -> nft --stateless list table output
 }
 
 // ApplyResult is returned by a successful apply.

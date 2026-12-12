@@ -125,3 +125,34 @@ func FuzzMergeRollback(f *testing.F) {
 		}
 	})
 }
+
+func TestMergeReapply(t *testing.T) {
+	cases := []struct {
+		name                string
+		ours, base, theirs  []string
+		want                []string
+		conflicts           int
+		rollbackWouldDiffer bool // MergeRollback gives another answer
+	}{
+		{name: "theirs unchanged", ours: []string{"Y", "own"}, base: []string{"own"}, theirs: []string{"own"}, want: []string{"Y", "own"}},
+		{name: "common add is kept once and anchors", ours: []string{"Y1", "Y2", "own"}, base: []string{"own"},
+			theirs: []string{"Y2", "Z", "own"}, want: []string{"Y1", "Y2", "Z", "own"}, rollbackWouldDiffer: true},
+		{name: "fully live again", ours: []string{"Y", "own"}, base: []string{"own"}, theirs: []string{"Y", "own"},
+			want: []string{"Y", "own"}, rollbackWouldDiffer: true},
+		{name: "extra copy in theirs is kept", ours: []string{"X"}, base: nil, theirs: []string{"X", "A", "X"},
+			want: []string{"X", "A", "X"}, rollbackWouldDiffer: true},
+		{name: "both removed", ours: []string{"Y", "own"}, base: []string{"own", "X"}, theirs: []string{"own"},
+			want: []string{"Y", "own"}, conflicts: 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, conflicts := MergeReapply(c.ours, c.base, c.theirs)
+			if !reflect.DeepEqual(got, c.want) || len(conflicts) != c.conflicts {
+				t.Fatalf("got %q, conflicts %+v; want %q, %d conflicts", got, conflicts, c.want, c.conflicts)
+			}
+			if rb, _ := MergeRollback(c.ours, c.base, c.theirs); reflect.DeepEqual(rb, got) == c.rollbackWouldDiffer {
+				t.Fatalf("MergeRollback = %q; differs from MergeReapply: want %v", rb, c.rollbackWouldDiffer)
+			}
+		})
+	}
+}

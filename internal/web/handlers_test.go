@@ -64,12 +64,13 @@ COMMIT
 
 // fakeExec applies change sets to an in-memory ruleset, like the executor does to the kernel.
 type fakeExec struct {
-	mu       sync.Mutex
-	text     string
-	before   string
-	pending  *executor.PendingInfo
-	recent   []executor.Outcome
-	applyErr error
+	mu        sync.Mutex
+	text      string
+	before    string
+	pending   *executor.PendingInfo
+	recent    []executor.Outcome
+	applyErr  error
+	statusErr error // Status fails while set
 	// persistence
 	status     executor.Status // PersistMode, PersistDetected, PersistFile, HasConfirmed
 	persistErr error
@@ -81,7 +82,10 @@ type fakeExec struct {
 	// native nftables tables, their `nft list table` text and the executor's extra prefixes
 	native     []owners.NativeTable
 	nativeText map[string]string
-	extra      []owners.Prefix
+	// nativeStateless is the `nft --stateless list table` text per table; nil means the
+	// executor returned no listing.
+	nativeStateless map[string]string
+	extra           []owners.Prefix
 	// phase 2: chains the pending apply deletes, removed (-X) on confirm unless phase2Err
 	// is set, which leaves them empty, as a failed phase 2 does in the executor.
 	deletes   []rules.ChainChange
@@ -96,6 +100,9 @@ type repairCall struct {
 func (f *fakeExec) Status(context.Context) (*executor.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.statusErr != nil {
+		return nil, f.statusErr
+	}
 	st := &executor.Status{Version: "test", Backend: "nft", IptablesVersion: "v1.8.11 (nf_tables)",
 		ForeignEdits: true, PersistMode: f.status.PersistMode, PersistDetected: f.status.PersistDetected,
 		PersistFile: f.status.PersistFile, ExtraPrefixes: f.extra, HasConfirmed: f.status.HasConfirmed, MinTimer: 15, MaxTimer: 600, Recent: f.recent}
@@ -115,7 +122,7 @@ func (f *fakeExec) Snapshot(context.Context, bool) (*executor.Snapshot, error) {
 	if f.snapshotErr != nil {
 		return nil, f.snapshotErr
 	}
-	return &executor.Snapshot{Taken: time.Now(), SaveText: f.text, NativeTables: f.native, NativeText: f.nativeText}, nil
+	return &executor.Snapshot{Taken: time.Now(), SaveText: f.text, NativeTables: f.native, NativeText: f.nativeText, NativeStateless: f.nativeStateless}, nil
 }
 
 func (f *fakeExec) Apply(_ context.Context, id, actor string, cs rules.ChangeSet, secs int) (*executor.ApplyResult, error) {

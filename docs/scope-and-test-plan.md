@@ -76,7 +76,7 @@ these checks required on `main` in the branch protection settings.
    phase 2 deletes the chain.
 8. In-place edit of an unowned rule in built-in `INPUT` (`-F INPUT` + full contents) → atomic;
    a rule using an unmodelled extension (`-m recent`) in the same chain survives byte-for-byte.
-   "Move into rulewarden's chain" → atomic; rollback restores the original position.
+   "Move into rulewarden's chain" → atomic; rollback restores the original position (`TestMoveIntoManagedIntegration`).
 9. **Three-way rollback merge:** edit `nat POSTROUTING`, then add a Docker-style MASQUERADE rule
    to it mid-window (simulating `docker network create`) → rollback restores the pre-apply rules
    **and keeps** the new MASQUERADE rule. Same for a rule added to an untouched chain (never

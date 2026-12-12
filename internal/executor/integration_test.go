@@ -239,6 +239,70 @@ func TestTimeoutRollsBack(t *testing.T) {
 	}
 }
 
+// TestMoveIntoManagedIntegration applies the change set the web "move into rulewarden's chain"
+// draft produces: the hook goes first in INPUT, an unmodelled -m recent rule stays byte-for-byte,
+// and the moved rule lands in RW-INPUT. The minimum timer then expires and INPUT is restored.
+func TestMoveIntoManagedIntegration(t *testing.T) {
+	requireRoot(t)
+	reset(t, dockerBase)
+	moved := "-s 198.51.100.7/32 -p tcp -m tcp --dport 8080 -j ACCEPT"
+	ipt(t, "-F", "INPUT") // the fixture's own INPUT rules are not part of this scenario
+	ipt(t, "-A", "INPUT", "-s", "198.51.100.7/32", "-p", "tcp", "-m", "tcp", "--dport", "8080", "-j", "ACCEPT")
+	ipt(t, "-A", "INPUT", "-m", "recent", "--name", "bad", "--rcheck", "--seconds", "60", "-j", "DROP")
+
+	before := live(t)
+	origInput := chainText(before, "filter", "INPUT")
+	var recentLine string
+	for _, l := range strings.Split(origInput, "\n") {
+		if strings.Contains(l, "-m recent") {
+			recentLine = l
+		}
+	}
+	if recentLine == "" {
+		t.Fatalf("seeded -m recent rule missing from iptables-save: %s", origInput)
+	}
+	recentSpec := strings.TrimPrefix(recentLine, "-A INPUT ")
+
+	e := newEngine(t, t.TempDir(), true)
+	cs := rules.ChangeSet{Family: rules.FamilyIPv4, Changes: []rules.ChainChange{
+		create(t, "filter", "RW-INPUT", moved),
+		replace(t, before, "filter", "INPUT", "-j RW-INPUT", recentSpec),
+	}}
+	if _, err := e.Apply(context.Background(), "apply-move", "alice", cs, time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	after := live(t)
+	if got, want := chainText(after, "filter", "INPUT"), strings.Replace(origInput, "-A INPUT -s 198.51.100.7/32 -p tcp -m tcp --dport 8080 -j ACCEPT\n", "-A INPUT -j RW-INPUT\n", 1); got != want {
+		t.Errorf("INPUT after apply:\nwant %q\ngot  %q", want, got)
+	}
+	var lines []string
+	for _, l := range strings.Split(chainText(after, "filter", "INPUT"), "\n") {
+		if strings.HasPrefix(l, "-A INPUT ") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 2 || lines[0] != "-A INPUT -j RW-INPUT" || lines[1] != recentLine {
+		t.Errorf("INPUT rules = %q, want the hook then %q byte-identical", lines, recentLine)
+	}
+	if got := chainText(after, "filter", "RW-INPUT"); !strings.Contains(got, "-A RW-INPUT "+moved+"\n") {
+		t.Errorf("RW-INPUT lacks the moved rule: %q", got)
+	}
+	assertUntouched(t, before, after, "filter/INPUT", "filter/RW-INPUT")
+
+	waitNoPending(t, e, 10*time.Second)
+	back := live(t)
+	if got := chainText(back, "filter", "INPUT"); got != origInput {
+		t.Errorf("INPUT not restored:\nwant %q\ngot  %q", origInput, got)
+	}
+	if got := chainText(back, "filter", "RW-INPUT"); got != "<absent>" {
+		t.Errorf("RW-INPUT should be gone after rollback: %q", got)
+	}
+	if st := e.Status(context.Background()); len(st.Recent) == 0 || st.Recent[0].Result != "rolled_back" || st.Recent[0].Reason != "timeout" {
+		t.Errorf("outcome = %+v", st.Recent)
+	}
+}
+
 func TestShutdownRollsBack(t *testing.T) {
 	requireRoot(t)
 	reset(t, dockerBase)
