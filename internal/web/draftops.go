@@ -298,9 +298,7 @@ func MovableIntoManaged(c *rules.Chain, r *rules.Rule) error {
 // RW-<builtin>, creating the chain and its hook in the draft when they are missing. On error
 // the draft is left as it was.
 func MoveIntoManaged(base *rules.Ruleset, cs *rules.ChangeSet, table, builtin string, idx int) error {
-	switch table {
-	case "filter", "nat", "mangle", "raw":
-	default:
+	if !validTable(table) { // the tables the UI shows, and has rulewarden chains in
 		return fmt.Errorf("unknown table %s", table)
 	}
 	c := DraftChain(base, cs, table, builtin)

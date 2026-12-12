@@ -183,3 +183,23 @@ func TestChainPageMoveMenuToolOwned(t *testing.T) {
 		t.Fatalf("tool-owned rules must have no move item\n%s", excerpt(body))
 	}
 }
+
+// rulewarden has no chain in the security table: its chains have no page, so no Move
+// control, and a Move request for one is refused like any unknown table (validTable is the
+// one check for both, and for MoveIntoManaged).
+func TestMoveSecurityTableRefused(t *testing.T) {
+	h := newHarnessText(t, moveDoc+"*security\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\n-A INPUT -p tcp -m tcp --dport 8443 -j ACCEPT\nCOMMIT\n")
+	h.setup()
+	if body := h.get("/ruleset/security/INPUT", http.StatusNotFound); strings.Contains(body, "move-managed") {
+		t.Fatalf("a security-table rule offers Move\n%s", excerpt(body))
+	}
+	h.post("/ruleset/security/INPUT/rules/1/move-managed", url.Values{}, http.StatusNotFound)
+	if d := h.draftText(); d != "" {
+		t.Fatalf("draft = %s, want none", d)
+	}
+	base := classifiedRS(t, moveDoc)
+	var cs rules.ChangeSet
+	if err := MoveIntoManaged(base, &cs, "security", "INPUT", 0); err == nil || validTable("security") {
+		t.Fatalf("MoveIntoManaged(security) = %v", err)
+	}
+}
