@@ -788,3 +788,50 @@ func TestReapplyChainIgnoresRemoveMissing(t *testing.T) {
 		t.Fatalf("chain = %q, want %q", got, after)
 	}
 }
+
+// A later confirmed version that changes the chain replaces an older tool edit's notice, even
+// when it changes only unowned rules and records no tool edit itself.
+func TestUnownedEditSupersedesToolEdit(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.unlockDocker()
+	const dockerJump = "-A FORWARD -o br-1a2b3c4d5e6f -j DOCKER\n"
+	h.post("/ruleset/filter/FORWARD/rules", url.Values{"mode": {"raw"}, "raw": {"-o br-1a2b3c4d5e6f -j DOCKER"}, "position": {"3"}}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {"route the new bridge"}, "timer": {"60"}, "ack_docker": {"1"}, "phrase": {RiskPhrase}}, http.StatusOK)
+	h.exec.mu.Lock()
+	if h.exec.pending == nil {
+		h.exec.mu.Unlock()
+		t.Fatal("the docker edit is not pending")
+	}
+	id := h.exec.pending.ApplyID
+	h.exec.mu.Unlock()
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	e := h.oneToolEdit()
+	if e.Owner != "docker" || e.Table != "filter" || e.Chain != "FORWARD" || e.Status != store.ToolEditWatching {
+		t.Fatalf("tool edit = %+v", e)
+	}
+	ctx := context.Background()
+	h.mutate(func(s string) string { return strings.Replace(s, dockerJump, "", 1) })
+	h.srv.ScanDrift(ctx)
+	evs := h.openDrift()
+	if len(evs) != 1 || evs[0].Scope != "overwrite:filter/FORWARD" {
+		t.Fatalf("open drift = %+v, want the FORWARD notice", evs)
+	}
+
+	// A version that only adds an unowned rule to FORWARD.
+	h.post("/ruleset/filter/FORWARD/rules", url.Values{"mode": {"form"}, "src": {"203.0.113.0/24"}, "target": {"DROP"}}, http.StatusOK)
+	v := h.applyConfirm("drop the test net in FORWARD")
+	if es := h.toolEdits(store.ToolEditWatching, store.ToolEditOverwritten); len(es) != 0 {
+		t.Fatalf("v%d recorded or kept tool edits: %+v", v.ID, es)
+	}
+	if got, err := h.st.GetToolEdit(ctx, e.ID); err != nil || got.Status != store.ToolEditSuperseded {
+		t.Fatalf("old edit = %+v, %v", got, err)
+	}
+	if got, err := h.st.GetDriftEvent(ctx, evs[0].ID); err != nil || got.Resolution != store.DriftCleared {
+		t.Fatalf("event = %+v, %v", got, err)
+	}
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift = %+v, want none", evs)
+	}
+}

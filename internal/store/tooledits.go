@@ -106,44 +106,81 @@ func (s *Store) InsertToolEdits(ctx context.Context, versionID int64, edits []Ne
 func (s *Store) ActivateToolEdits(ctx context.Context, versionID int64) ([]ToolEdit, error) {
 	var superseded []ToolEdit
 	err := s.writeTx(ctx, func(tx *sql.Tx) error {
-		superseded = nil
-		now := fmtTime(s.Now())
-		rows, err := tx.QueryContext(ctx, `SELECT `+toolEditColumns+` FROM tool_edits o
-			WHERE o.status IN (?, ?) AND EXISTS (SELECT 1 FROM tool_edits p WHERE p.version_id = ? AND p.status = ?
-				AND p.owner = o.owner AND p.tbl = o.tbl AND p.chain = o.chain)
-			ORDER BY o.id`, string(ToolEditWatching), string(ToolEditOverwritten), versionID, string(ToolEditPending))
+		var err error
+		superseded, err = s.supersede(ctx, tx, `EXISTS (SELECT 1 FROM tool_edits p WHERE p.version_id = ? AND p.status = ?
+				AND p.owner = o.owner AND p.tbl = o.tbl AND p.chain = o.chain)`, versionID, string(ToolEditPending))
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			e, err := scanToolEdit(rows)
-			if err != nil {
-				_ = rows.Close()
-				return err
-			}
-			superseded = append(superseded, e)
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		for i := range superseded {
-			if _, err := tx.ExecContext(ctx, `UPDATE tool_edits SET status = ?, updated_at = ? WHERE id = ?`,
-				string(ToolEditSuperseded), now, superseded[i].ID); err != nil {
-				return err
-			}
-			superseded[i].Status, superseded[i].UpdatedAt = ToolEditSuperseded, s.Now()
-		}
 		_, err = tx.ExecContext(ctx, `UPDATE tool_edits SET status = ?, updated_at = ? WHERE version_id = ? AND status = ?`,
-			string(ToolEditWatching), now, versionID, string(ToolEditPending))
+			string(ToolEditWatching), fmtTime(s.Now()), versionID, string(ToolEditPending))
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return superseded, nil
+}
+
+// SupersedeToolEditsInChains marks superseded every watching or overwritten edit, of any
+// owner, to one of chains ({table, chain}) that a version other than versionID recorded: a
+// confirmed version that changes a chain replaces the older edits to it, even when it
+// records no tool edit itself. The superseded edits are returned so the caller can resolve
+// their drift events.
+func (s *Store) SupersedeToolEditsInChains(ctx context.Context, versionID int64, chains [][2]string) ([]ToolEdit, error) {
+	if len(chains) == 0 {
+		return nil, nil
+	}
+	cond := `o.version_id != ? AND (` + strings.TrimSuffix(strings.Repeat(`(o.tbl = ? AND o.chain = ?) OR `, len(chains)), ` OR `) + `)`
+	args := []any{versionID}
+	for _, c := range chains {
+		args = append(args, c[0], c[1])
+	}
+	var superseded []ToolEdit
+	err := s.writeTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		superseded, err = s.supersede(ctx, tx, cond, args...)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return superseded, nil
+}
+
+// supersede marks superseded the watching or overwritten edits (aliased o) matching cond and
+// returns them.
+func (s *Store) supersede(ctx context.Context, tx *sql.Tx, cond string, args ...any) ([]ToolEdit, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+toolEditColumns+` FROM tool_edits o
+		WHERE o.status IN (?, ?) AND `+cond+` ORDER BY o.id`,
+		append([]any{string(ToolEditWatching), string(ToolEditOverwritten)}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	var out []ToolEdit
+	for rows.Next() {
+		e, err := scanToolEdit(rows)
+		if err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	now := s.Now()
+	for i := range out {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_edits SET status = ?, updated_at = ? WHERE id = ?`,
+			string(ToolEditSuperseded), fmtTime(now), out[i].ID); err != nil {
+			return nil, err
+		}
+		out[i].Status, out[i].UpdatedAt = ToolEditSuperseded, now
+	}
+	return out, nil
 }
 
 // DropPendingToolEdits deletes a version's pending edits (the apply was not confirmed).

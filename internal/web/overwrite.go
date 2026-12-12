@@ -50,8 +50,10 @@ func (s *Server) recordToolEdits(ctx context.Context, versionID int64, ls *liveS
 }
 
 // settleToolEdits finishes a version's pending tool edits when its apply ends: a confirmed
-// version's edits are watched from now on (superseding older edits to the same chains, whose
-// notices are resolved as cleared), any other outcome drops them. The caller holds s.reconcile.
+// version's edits are watched from now on, any other outcome drops them. A confirmed version
+// also supersedes every older edit, of any owner, to a chain it changed (even one that only
+// changed unowned rules there), and their notices are resolved as cleared. The caller holds
+// s.reconcile.
 func (s *Server) settleToolEdits(ctx context.Context, versionID int64, confirmed bool) {
 	if !confirmed {
 		if err := s.Store.DropPendingToolEdits(ctx, versionID); err != nil {
@@ -63,6 +65,19 @@ func (s *Server) settleToolEdits(ctx context.Context, versionID int64, confirmed
 	if err != nil {
 		s.Log.Warn("tool edits: activate", "version", versionID, "err", err)
 		return
+	}
+	if v, err := s.Store.GetVersion(ctx, versionID); err != nil {
+		s.Log.Warn("tool edits: read the confirmed version", "version", versionID, "err", err)
+	} else {
+		chains := make([][2]string, 0, len(v.ChangeSet.Changes))
+		for _, ch := range v.ChangeSet.Changes {
+			chains = append(chains, [2]string{ch.Table, ch.Chain})
+		}
+		more, err := s.Store.SupersedeToolEditsInChains(ctx, versionID, chains)
+		if err != nil {
+			s.Log.Warn("tool edits: supersede by chain", "version", versionID, "err", err)
+		}
+		superseded = append(superseded, more...)
 	}
 	for _, e := range superseded {
 		if e.DriftEventID != 0 {

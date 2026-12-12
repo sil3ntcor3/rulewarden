@@ -199,3 +199,54 @@ func TestMigration0003FromExistingDB(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSupersedeToolEditsInChains(t *testing.T) {
+	s, clk := openTest(t)
+	ctx := context.Background()
+	v1 := toolEditVersion(t, s)
+	ufw := dockerEdit("DOCKER")
+	ufw.Owner = "ufw" // a second owner's edit to the same chain
+	if err := s.InsertToolEdits(ctx, v1, []NewToolEdit{dockerEdit("DOCKER"), ufw, dockerEdit("DOCKER-USER"), dockerEdit("POSTROUTING")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ActivateToolEdits(ctx, v1); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := s.ListToolEdits(ctx)
+	// DOCKER-USER was overwritten, POSTROUTING dismissed.
+	if err := s.SetToolEditStatus(ctx, all[2].ID, ToolEditOverwritten, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetToolEditStatus(ctx, all[3].ID, ToolEditDismissed, 0); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(1)
+	// v2 records its own (watching) edit to DOCKER, which the call must leave alone.
+	v2 := toolEditVersion(t, s)
+	if err := s.InsertToolEdits(ctx, v2, []NewToolEdit{dockerEdit("DOCKER")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ActivateToolEdits(ctx, v2); err != nil {
+		t.Fatal(err)
+	}
+	sup, err := s.SupersedeToolEditsInChains(ctx, v2, [][2]string{{"nat", "DOCKER"}, {"nat", "DOCKER-USER"}, {"nat", "POSTROUTING"}, {"filter", "DOCKER"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ActivateToolEdits already superseded docker's DOCKER row; ufw's and DOCKER-USER remain.
+	if len(sup) != 2 || sup[0].ID != all[1].ID || sup[1].ID != all[2].ID || sup[0].Status != ToolEditSuperseded || sup[1].DriftEventID != 0 {
+		t.Fatalf("superseded = %+v", sup)
+	}
+	for id, want := range map[int64]ToolEditStatus{all[0].ID: ToolEditSuperseded, all[1].ID: ToolEditSuperseded,
+		all[2].ID: ToolEditSuperseded, all[3].ID: ToolEditDismissed} {
+		if g, err := s.GetToolEdit(ctx, id); err != nil || g.Status != want {
+			t.Errorf("edit %d = %+v, %v; want %s", id, g, err, want)
+		}
+	}
+	if w, _ := s.ListToolEdits(ctx, ToolEditWatching); len(w) != 1 || w[0].VersionID != v2 {
+		t.Fatalf("watching = %+v, want v2's edit only", w)
+	}
+	if sup, err := s.SupersedeToolEditsInChains(ctx, v2, nil); err != nil || len(sup) != 0 {
+		t.Fatalf("no chains: %+v, %v", sup, err)
+	}
+}
