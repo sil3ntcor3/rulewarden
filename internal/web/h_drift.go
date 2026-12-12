@@ -115,6 +115,9 @@ func (s *Server) syncDrift(ctx context.Context, d driftResult) {
 	}
 	seen := map[string]bool{}
 	for _, ev := range open {
+		if !managedScope(ev.Scope) {
+			continue // overwrite events are opened and resolved by syncOverwrites only
+		}
 		text, still := current[ev.Scope]
 		switch {
 		case still && !seen[ev.Scope]:
@@ -162,6 +165,12 @@ func (s *Server) resolveDrift(ctx context.Context, ev store.DriftEvent, res stor
 	s.auditEvent(ctx, audit.Event{ActorName: "drift-scan", Type: typ, Target: scopeTarget(ev.Scope), Details: details})
 }
 
+// managedScope reports whether a drift event belongs to managed drift (rulewarden-owned
+// and unowned chains, hooks), the drift that Adopt, Discard and the apply gate act on.
+func managedScope(scope string) bool {
+	return strings.HasPrefix(scope, "managed:") || strings.HasPrefix(scope, "hook:")
+}
+
 // scopeTarget turns "managed:filter/INPUT" into "filter/INPUT".
 func scopeTarget(scope string) string {
 	if _, t, ok := strings.Cut(scope, ":"); ok {
@@ -197,7 +206,9 @@ func (s *Server) ScanDrift(ctx context.Context) {
 		return
 	}
 	// A repair may have changed the kernel: record the result even if ctx ends meanwhile.
-	s.syncDrift(context.WithoutCancel(ctx), d)
+	ctx = context.WithoutCancel(ctx)
+	s.syncDrift(ctx, d)
+	s.syncOverwrites(ctx, ls)
 }
 
 // driftBanner is the layout's drift banner (spec §3.8).
@@ -356,6 +367,9 @@ func (s *Server) driftAdopt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, ev := range open {
+		if !managedScope(ev.Scope) {
+			continue // an overwrite notice is not adopted: the tool's chain is not in the version
+		}
 		if err := s.Store.ResolveDriftEvent(r.Context(), ev.ID, store.DriftAdopted, sc.User.ID, v.ID); err != nil && !errors.Is(err, store.ErrConflict) {
 			s.Log.Warn("drift: resolve adopted", "err", err)
 		}

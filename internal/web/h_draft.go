@@ -360,9 +360,11 @@ func (s *Server) draftApply(w http.ResponseWriter, r *http.Request) {
 	// The executor reads the ruleset back after phase 1, which only flushes deleted chains;
 	// phase 2 removes them at confirm. The version records the state it confirms, so it
 	// leaves them out (otherwise drift would report them forever).
-	if err := s.Store.SetVersionSnapshot(r.Context(), v.ID, rules.AfterPhase2(res.ObservedText, cs)); err != nil {
+	observed := rules.AfterPhase2(res.ObservedText, cs)
+	if err := s.Store.SetVersionSnapshot(r.Context(), v.ID, observed); err != nil {
 		s.Log.Error("set version snapshot", "err", err)
 	}
+	s.recordToolEdits(r.Context(), v.ID, ls, observed, cs)
 	s.audit(r, audit.ApplyApplied, "v"+strconv.FormatInt(v.ID, 10), map[string]any{"apply_id": applyID, "deadline": res.Deadline})
 	redirectFlash(w, r, "/apply", "")
 }
@@ -467,6 +469,8 @@ func (s *Server) applyConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.FinishApply(r.Context(), store.ApplyResult{ApplyID: id, Outcome: store.OutcomeConfirmed, By: sc.User.ID, At: o.At}); err != nil {
 		s.Log.Error("finish apply", "err", err)
+	} else {
+		s.settleToolEdits(r.Context(), a.VersionID, true)
 	}
 	s.audit(r, audit.ApplyConfirmed, "v"+strconv.FormatInt(a.VersionID, 10), map[string]any{"apply_id": id})
 	// The applied changes are live now: drop them from the requester's draft.
@@ -526,6 +530,7 @@ func (s *Server) finishFromOutcome(ctx context.Context, o executor.Outcome, by a
 		s.Log.Error("finish apply", "err", err)
 		return
 	}
+	s.settleToolEdits(ctx, a.VersionID, res.Outcome == store.OutcomeConfirmed)
 	by.Type, by.Target = typ, "v"+strconv.FormatInt(a.VersionID, 10)
 	by.Details = map[string]any{"apply_id": o.ApplyID, "reason": o.Reason, "fallback": o.Fallback, "conflicts": o.Conflicts}
 	s.auditEvent(ctx, by)

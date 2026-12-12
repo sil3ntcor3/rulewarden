@@ -1,0 +1,433 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/sil3ntcor3/rulewarden/internal/audit"
+	"github.com/sil3ntcor3/rulewarden/internal/rules"
+	"github.com/sil3ntcor3/rulewarden/internal/store"
+)
+
+// The user's rule in Docker's filter/DOCKER chain, as the form drafts it and as drift renders it.
+const (
+	userDockerSrc  = "192.0.2.0/24"
+	userDockerRule = "-s 192.0.2.0/24 -j DROP"
+	// dockerChurn is a rule Docker adds for a starting container.
+	dockerChurn = "-A DOCKER -d 198.51.100.3/32 ! -i docker0 -o docker0 -p tcp -m tcp --dport 443 -j ACCEPT\n"
+	// dockerOwn is the fixture's published port in filter/DOCKER.
+	dockerOwn = "-A DOCKER -d 198.51.100.2/32 ! -i docker0 -o docker0 -p tcp -m tcp --dport 80 -j ACCEPT\n"
+)
+
+// unlockDocker unlocks the docker owner, as an admin does in Settings → Protection.
+func (h *harness) unlockDocker() {
+	h.t.Helper()
+	h.post("/admin/reauth", url.Values{"password": {pw}, "next": {"/admin/settings"}}, http.StatusOK)
+	h.post("/admin/settings/protection", url.Values{"owner": {"docker"}, "unlock": {"1"}}, http.StatusOK)
+}
+
+// applyDockerEdit drafts a DROP rule for src at the top of filter/DOCKER and applies it with
+// the docker acknowledgement (and the risk phrase, for edits that cut off a published port).
+// The apply is left pending; its ID is returned.
+func (h *harness) applyDockerEdit(src, comment string) string {
+	h.t.Helper()
+	h.post("/ruleset/filter/DOCKER/rules", url.Values{"mode": {"form"}, "src": {src}, "target": {"DROP"}, "position": {"1"}}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {comment}, "timer": {"60"}, "ack_docker": {"1"}, "phrase": {RiskPhrase}}, http.StatusOK)
+	h.exec.mu.Lock()
+	defer h.exec.mu.Unlock()
+	if h.exec.pending == nil {
+		h.t.Fatalf("%s: apply is not pending", comment)
+	}
+	return h.exec.pending.ApplyID
+}
+
+// confirmDockerEdit applies and confirms the user's DOCKER edit and returns the version.
+func (h *harness) confirmDockerEdit() store.Version {
+	h.t.Helper()
+	h.unlockDocker()
+	id := h.applyDockerEdit(userDockerSrc, "block the test net")
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	v, err := h.st.LatestVersion(context.Background())
+	if err != nil || v.Status != store.StatusConfirmed {
+		h.t.Fatalf("latest version = %+v, %v", v, err)
+	}
+	return v
+}
+
+func (h *harness) toolEdits(st ...store.ToolEditStatus) []store.ToolEdit {
+	h.t.Helper()
+	es, err := h.st.ListToolEdits(context.Background(), st...)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return es
+}
+
+func (h *harness) oneToolEdit() store.ToolEdit {
+	h.t.Helper()
+	es := h.toolEdits()
+	if len(es) != 1 {
+		h.t.Fatalf("tool edits = %+v, want one", es)
+	}
+	return es[0]
+}
+
+func dropUserDockerRule(s string) string {
+	return strings.Replace(s, "-A DOCKER "+userDockerRule+"\n", "", 1)
+}
+
+func restoreUserDockerRule(s string) string {
+	return strings.Replace(s, dockerOwn, "-A DOCKER "+userDockerRule+"\n"+dockerOwn, 1)
+}
+
+// overwrite confirms the user's DOCKER edit, lets "Docker" drop the rule and scans. It
+// returns the version and the open overwrite event.
+func (h *harness) overwrite() (store.Version, store.DriftEvent) {
+	h.t.Helper()
+	v := h.confirmDockerEdit()
+	h.mutate(dropUserDockerRule)
+	h.srv.ScanDrift(context.Background())
+	evs := h.openDrift()
+	if len(evs) != 1 || evs[0].Scope != "overwrite:filter/DOCKER" {
+		h.t.Fatalf("open drift = %+v, want one overwrite:filter/DOCKER event", evs)
+	}
+	return v, evs[0]
+}
+
+func TestToolEditRecordedOnConfirm(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.unlockDocker()
+	id := h.applyDockerEdit(userDockerSrc, "block the test net")
+	if e := h.oneToolEdit(); e.Status != store.ToolEditPending {
+		t.Fatalf("before confirm: %+v, want pending", e)
+	}
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	v, err := h.st.LatestVersion(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := h.oneToolEdit()
+	if e.Status != store.ToolEditWatching || e.VersionID != v.ID || e.Owner != "docker" || e.Table != "filter" || e.Chain != "DOCKER" {
+		t.Fatalf("tool edit = %+v (version v%d)", e, v.ID)
+	}
+	if !slices.Equal(e.Added, []string{userDockerRule}) || len(e.Removed) != 0 {
+		t.Fatalf("added %q, removed %q", e.Added, e.Removed)
+	}
+	if !slices.Contains(e.After, userDockerRule) || slices.Contains(e.Before, userDockerRule) {
+		t.Fatalf("before %q, after %q", e.Before, e.After)
+	}
+}
+
+func TestToolEditRecordedOnTimerConfirmPath(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.unlockDocker()
+	id := h.applyDockerEdit(userDockerSrc, "block the test net")
+	// The executor confirms on its own (as after a restart); web learns it from the outcome.
+	if _, err := h.exec.finish(id, "alice", "confirmed"); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.Reconcile(context.Background())
+	if e := h.oneToolEdit(); e.Status != store.ToolEditWatching {
+		t.Fatalf("tool edit = %+v, want watching", e)
+	}
+}
+
+func TestToolEditDroppedOnRollback(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.unlockDocker()
+	id := h.applyDockerEdit(userDockerSrc, "block the test net")
+	h.post("/apply/rollback", url.Values{"apply_id": {id}}, http.StatusOK)
+	if es := h.toolEdits(); len(es) != 0 {
+		t.Fatalf("rolled back: tool edits = %+v", es)
+	}
+
+	// The rollback timer: the executor decides, web reconciles.
+	id = h.applyDockerEdit("198.51.100.0/24", "block another net")
+	if _, err := h.exec.finish(id, "executor", "rolled_back"); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.Reconcile(context.Background())
+	if es := h.toolEdits(); len(es) != 0 {
+		t.Fatalf("timer rollback: tool edits = %+v", es)
+	}
+}
+
+func TestUnownedChangeRecordsNoToolEdit(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.post("/ruleset/filter/RW-INPUT/rules", url.Values{"mode": {"form"}, "proto": {"tcp"}, "dport": {"443"}, "target": {"ACCEPT"}}, http.StatusOK)
+	h.post("/ruleset/filter/INPUT/rules", url.Values{"mode": {"form"}, "proto": {"tcp"}, "dport": {"8443"}, "target": {"ACCEPT"}}, http.StatusOK)
+	h.applyConfirm("https")
+	if es := h.toolEdits(); len(es) != 0 {
+		t.Fatalf("tool edits = %+v, want none", es)
+	}
+}
+
+// Deleting a tool's chain records nothing: the chain being gone is the edit, not an overwrite.
+func TestDeletedToolChainRecordsNoEdit(t *testing.T) {
+	h := newHarnessText(t, fixtureWithIsolation)
+	h.setup()
+	h.unlockDocker()
+	h.post("/ruleset/filter/DOCKER-ISOLATION-STAGE-2/delete", url.Values{}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {"drop the chain"}, "timer": {"60"}, "ack_docker": {"1"}}, http.StatusOK)
+	h.exec.mu.Lock()
+	id := h.exec.pending.ApplyID
+	h.exec.mu.Unlock()
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	if strings.Contains(h.live(), "DOCKER-ISOLATION-STAGE-2") {
+		t.Fatal("the chain should be gone")
+	}
+	h.srv.ScanDrift(context.Background())
+	if es := h.toolEdits(); len(es) != 0 {
+		t.Fatalf("tool edits = %+v, want none", es)
+	}
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift = %+v, want none", evs)
+	}
+}
+
+func TestOverwriteOpensEventAndBanner(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	v, ev := h.overwrite()
+	if !strings.Contains(ev.DiffText, "- "+userDockerRule+"\n") {
+		t.Fatalf("diff = %q", ev.DiffText)
+	}
+	e := h.oneToolEdit()
+	if e.Status != store.ToolEditOverwritten || e.DriftEventID != ev.ID {
+		t.Fatalf("tool edit = %+v, want overwritten with event %d", e, ev.ID)
+	}
+	recs := h.auditRecords(audit.DriftDetected)
+	if len(recs) != 1 || recs[0].Target != "filter/DOCKER" {
+		t.Fatalf("drift.detected = %+v", recs)
+	}
+	d := details(t, recs[0])
+	if d["class"] != "overwrite" || d["owner"] != "docker" || d["since"] != "v"+strconv.FormatInt(v.ID, 10) || d["event"] != float64(ev.ID) {
+		t.Fatalf("drift.detected details = %v", d)
+	}
+	if body := h.get("/", http.StatusOK); !strings.Contains(body, "Rules changed outside rulewarden") {
+		t.Fatalf("banner missing\n%s", excerpt(body))
+	}
+}
+
+func TestOverwriteNotClearedByManagedSync(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	_, ev := h.overwrite()
+	ctx := context.Background()
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 1 || evs[0].ID != ev.ID {
+		t.Fatalf("after a second scan: open drift = %+v, want event %d", evs, ev.ID)
+	}
+	// Managed drift comes and goes by itself; the overwrite notice stays.
+	h.mutate(addHandRule)
+	h.srv.ScanDrift(ctx)
+	h.mutate(func(s string) string { return strings.Replace(s, handRule, "", 1) })
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 1 || evs[0].ID != ev.ID {
+		t.Fatalf("after managed drift cleared: open drift = %+v, want event %d", evs, ev.ID)
+	}
+	if n := len(h.auditRecords(audit.DriftDetected)); n != 2 { // the overwrite and the hand rule
+		t.Fatalf("drift.detected recorded %d times, want 2", n)
+	}
+}
+
+func TestOverwriteNotInAdoptOrGate(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	_, ev := h.overwrite()
+	ctx := context.Background()
+
+	body := h.post("/drift/adopt", url.Values{"fp": {"x"}, "comment": {"keep it"}}, http.StatusOK)
+	if !strings.Contains(body, "There is no drift to adopt.") {
+		t.Fatalf("adopt should find nothing\n%s", excerpt(body))
+	}
+	// An unrelated draft passes the apply gate.
+	h.post("/ruleset/filter/RW-INPUT/rules", url.Values{"mode": {"form"}, "proto": {"tcp"}, "dport": {"443"}, "target": {"ACCEPT"}}, http.StatusOK)
+	h.applyConfirm("https")
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 1 || evs[0].ID != ev.ID {
+		t.Fatalf("after an unrelated apply: open drift = %+v, want event %d", evs, ev.ID)
+	}
+
+	// Adopting managed drift leaves the overwrite notice open.
+	h.mutate(addHandRule)
+	h.srv.ScanDrift(ctx)
+	m := fpRE.FindStringSubmatch(h.get("/drift", http.StatusOK))
+	if m == nil {
+		t.Fatal("no fingerprint in the adopt form")
+	}
+	h.post("/drift/adopt", url.Values{"fp": {m[1]}, "comment": {"app port opened by bob"}}, http.StatusOK)
+	if v, err := h.st.LatestVersion(ctx); err != nil || v.Kind != store.KindDriftAdopt {
+		t.Fatalf("latest version = %+v, %v", v, err)
+	}
+	if evs := h.openDrift(); len(evs) != 1 || evs[0].ID != ev.ID {
+		t.Fatalf("after adopt: open drift = %+v, want event %d", evs, ev.ID)
+	}
+}
+
+func TestOverwriteUpdatesDiff(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.unlockDocker()
+	// The edit replaces the fixture's published port with the user's rule.
+	h.post("/ruleset/filter/DOCKER/rules/1/delete", url.Values{}, http.StatusOK)
+	id := h.applyDockerEdit(userDockerSrc, "swap")
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	e := h.oneToolEdit()
+	if len(e.Added) != 1 || len(e.Removed) != 1 {
+		t.Fatalf("tool edit = %+v", e)
+	}
+	ctx := context.Background()
+	h.mutate(dropUserDockerRule)
+	h.srv.ScanDrift(ctx)
+	evs := h.openDrift()
+	if len(evs) != 1 || strings.Contains(evs[0].DiffText, "+ ") {
+		t.Fatalf("open drift = %+v", evs)
+	}
+	// Docker also puts the removed rule back: the same event shows both.
+	h.mutate(func(s string) string {
+		return strings.Replace(s, "-A DOCKER-USER -j RETURN\n", dockerOwn+"-A DOCKER-USER -j RETURN\n", 1)
+	})
+	h.srv.ScanDrift(ctx)
+	got := h.openDrift()
+	if len(got) != 1 || got[0].ID != evs[0].ID || !strings.Contains(got[0].DiffText, "- "+userDockerRule) ||
+		!strings.Contains(got[0].DiffText, "+ "+strings.TrimSuffix(strings.TrimPrefix(dockerOwn, "-A DOCKER "), "\n")) {
+		t.Fatalf("open drift = %+v", got)
+	}
+}
+
+func TestOverwriteChainGone(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.confirmDockerEdit()
+	// Docker's daemon restarts without its filter/DOCKER chain.
+	h.mutate(func(s string) string {
+		rs, err := rules.Parse(strings.Replace(s, "-A FORWARD -o docker0 -j DOCKER\n", "", 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ft := rs.Table("filter")
+		ft.Chains = slices.DeleteFunc(ft.Chains, func(c *rules.Chain) bool { return c.Name == "DOCKER" })
+		return rules.Render(rs)
+	})
+	h.srv.ScanDrift(context.Background())
+	evs := h.openDrift()
+	if len(evs) != 1 || evs[0].Scope != "overwrite:filter/DOCKER" || !strings.Contains(evs[0].DiffText, "# chain no longer exists") {
+		t.Fatalf("open drift = %+v", evs)
+	}
+}
+
+func TestOverwriteClearedWhenLiveAgain(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	_, ev := h.overwrite()
+	h.mutate(restoreUserDockerRule)
+	h.srv.ScanDrift(context.Background())
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift = %+v, want none", evs)
+	}
+	got, err := h.st.GetDriftEvent(context.Background(), ev.ID)
+	if err != nil || got.Resolution != store.DriftCleared {
+		t.Fatalf("event = %+v, %v", got, err)
+	}
+	if e := h.oneToolEdit(); e.Status != store.ToolEditWatching || e.DriftEventID != 0 {
+		t.Fatalf("tool edit = %+v, want watching with no event", e)
+	}
+	if recs := h.auditRecords(audit.DriftCleared); len(recs) != 1 || recs[0].Target != "filter/DOCKER" {
+		t.Fatalf("drift.cleared = %+v", recs)
+	}
+	// Overwritten again: a new event.
+	h.mutate(dropUserDockerRule)
+	h.srv.ScanDrift(context.Background())
+	if evs := h.openDrift(); len(evs) != 1 || evs[0].ID == ev.ID {
+		t.Fatalf("open drift = %+v, want a new event", evs)
+	}
+}
+
+func TestNewerEditSupersedes(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	_, ev := h.overwrite()
+	first := h.oneToolEdit()
+
+	id := h.applyDockerEdit("198.51.100.0/24", "block another net")
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	ctx := context.Background()
+	old, err := h.st.GetToolEdit(ctx, first.ID)
+	if err != nil || old.Status != store.ToolEditSuperseded {
+		t.Fatalf("first edit = %+v, %v", old, err)
+	}
+	if got, err := h.st.GetDriftEvent(ctx, ev.ID); err != nil || got.Resolution != store.DriftCleared {
+		t.Fatalf("event = %+v, %v", got, err)
+	}
+	if es := h.toolEdits(store.ToolEditWatching); len(es) != 1 || es[0].ID == first.ID {
+		t.Fatalf("watching = %+v", es)
+	}
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift = %+v, want none", evs)
+	}
+}
+
+func TestDockerChurnDoesNotRaiseOverwrite(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.confirmDockerEdit()
+	h.mutate(func(s string) string { return strings.Replace(s, dockerOwn, dockerChurn, 1) })
+	h.srv.ScanDrift(context.Background())
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift = %+v, want none", evs)
+	}
+	if e := h.oneToolEdit(); e.Status != store.ToolEditWatching {
+		t.Fatalf("tool edit = %+v, want watching", e)
+	}
+}
+
+func TestScanWithoutSnapshotChangesNothing(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	ctx := context.Background()
+	h.confirmDockerEdit()
+
+	// No snapshot: the scan bails out and the overwrite goes unseen until the next scan.
+	h.mutate(dropUserDockerRule)
+	h.exec.mu.Lock()
+	h.exec.snapshotErr = context.DeadlineExceeded
+	h.exec.mu.Unlock()
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift = %+v, want none", evs)
+	}
+	if e := h.oneToolEdit(); e.Status != store.ToolEditWatching {
+		t.Fatalf("tool edit = %+v, want watching", e)
+	}
+	h.exec.mu.Lock()
+	h.exec.snapshotErr = nil
+	h.exec.mu.Unlock()
+	h.srv.ScanDrift(ctx)
+	evs := h.openDrift()
+	if len(evs) != 1 {
+		t.Fatalf("open drift = %+v, want one", evs)
+	}
+
+	// A pending apply: the edit is live again, but the scan does not look.
+	h.mutate(restoreUserDockerRule)
+	h.post("/ruleset/filter/RW-INPUT/rules", url.Values{"mode": {"form"}, "proto": {"tcp"}, "dport": {"443"}, "target": {"ACCEPT"}}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {"https"}, "timer": {"60"}}, http.StatusOK)
+	h.srv.ScanDrift(ctx)
+	if got := h.openDrift(); len(got) != 1 || got[0].ID != evs[0].ID {
+		t.Fatalf("during a pending apply: open drift = %+v", got)
+	}
+	if e := h.oneToolEdit(); e.Status != store.ToolEditOverwritten {
+		t.Fatalf("tool edit = %+v, want overwritten", e)
+	}
+}
