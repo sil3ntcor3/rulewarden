@@ -149,6 +149,7 @@ func TestSecurityHeadersOnErrorPaths(t *testing.T) {
 var expectedAccess = map[string]string{
 	"GET /static/":                                   "public",
 	"GET /healthz":                                   "public",
+	"GET /readyz":                                    "public",
 	"GET /setup":                                     "public",
 	"POST /setup":                                    "public",
 	"GET /login":                                     "public",

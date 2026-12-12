@@ -70,6 +70,7 @@ type fakeExec struct {
 	pending  *executor.PendingInfo
 	recent   []executor.Outcome
 	applyErr error
+	statusErr error // Status fails while set
 	// persistence
 	status     executor.Status // PersistMode, PersistDetected, PersistFile, HasConfirmed
 	persistErr error
@@ -96,6 +97,9 @@ type repairCall struct {
 func (f *fakeExec) Status(context.Context) (*executor.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.statusErr != nil {
+		return nil, f.statusErr
+	}
 	st := &executor.Status{Version: "test", Backend: "nft", IptablesVersion: "v1.8.11 (nf_tables)",
 		ForeignEdits: true, PersistMode: f.status.PersistMode, PersistDetected: f.status.PersistDetected,
 		PersistFile: f.status.PersistFile, ExtraPrefixes: f.extra, HasConfirmed: f.status.HasConfirmed, MinTimer: 15, MaxTimer: 600, Recent: f.recent}
