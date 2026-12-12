@@ -245,6 +245,7 @@ type driftPage struct {
 	Confirmed   store.Version
 	Managed     []driftItemView // rulewarden-owned and unowned
 	Hooks       []driftItemView
+	Overwrites  []overwriteView // Tool overwrote your edit
 	Tool        []drift.Item
 	LastRepair  *recentRepair // the newest hook.repaired event
 	FirstSeen   map[string]time.Time
@@ -291,6 +292,10 @@ func (s *Server) driftView(w http.ResponseWriter, r *http.Request) {
 		default:
 			p.Tool = append(p.Tool, v.Item)
 		}
+	}
+	if p.Overwrites, err = s.overwriteViews(r.Context(), ls); err != nil {
+		s.internal(w, r, err)
+		return
 	}
 	if sc := sess(r); sc != nil {
 		if dr, err := s.loadDraft(r.Context(), sc.User.ID); err == nil {

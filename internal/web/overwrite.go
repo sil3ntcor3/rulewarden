@@ -2,10 +2,15 @@ package web
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
+	"github.com/sil3ntcor3/rulewarden/internal/diff"
 	"github.com/sil3ntcor3/rulewarden/internal/drift"
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 	"github.com/sil3ntcor3/rulewarden/internal/store"
@@ -150,4 +155,194 @@ func overwriteText(c drift.OverwriteCheck) string {
 		b.WriteString("+ " + l + "\n")
 	}
 	return b.String()
+}
+
+// ReapplyChain replays a tool edit (before → after, one canonical rule per line) onto the
+// chain as it is live now, with diff.MergeRollback(ours=after, base=before, theirs=live):
+// everything the tool, or anyone else, changed since before is kept. The result has the live
+// chain's name and policy. When the merge has conflicts they are returned with a nil chain.
+func ReapplyChain(live *rules.Chain, before, after []string) (*rules.Chain, []diff.Conflict, error) {
+	theirs := rulesText(live)
+	byText := make(map[string]*rules.Rule, len(theirs))
+	for i, t := range theirs {
+		byText[t] = live.Rules[i]
+	}
+	merged, conflicts := diff.MergeRollback(after, before, theirs)
+	if len(conflicts) > 0 {
+		return nil, conflicts, nil
+	}
+	out := live.Clone()
+	out.Rules = make([]*rules.Rule, 0, len(merged))
+	for _, t := range merged {
+		r, ok := byText[t]
+		if !ok { // one of the user's rules that is not live
+			p, err := rules.ParseRule(t)
+			if err != nil {
+				return nil, nil, fmt.Errorf("rule %q: %w", t, err)
+			}
+			r = p
+		}
+		out.Rules = append(out.Rules, r.Clone())
+	}
+	return out, nil, nil
+}
+
+// ---- drift page: Tool overwrote your edit ----
+
+// overwriteView is one overwritten tool edit on the Drift page. Notices are keyed by the
+// tool_edits row: two owners' edits to one chain share a drift scope but are two notices.
+type overwriteView struct {
+	ID                              int64
+	Owner, OwnerLabel, Table, Chain string
+	Version                         int64
+	Diff                            string
+	FirstSeen                       time.Time
+	ChainGone, Locked               bool
+}
+
+// Text is the notice's diff, for the "driftitem" template.
+func (v overwriteView) Text() string { return v.Diff }
+
+// ownerLabel is how the UI names a tool owner in sentences ("Docker" for "docker").
+func ownerLabel(owner string) string {
+	switch owner {
+	case "docker":
+		return "Docker"
+	case "kubernetes":
+		return "Kubernetes"
+	case "crowdsec":
+		return "CrowdSec"
+	case "tailscale":
+		return "Tailscale"
+	}
+	return owner
+}
+
+// overwriteViews lists the open overwrite notices, oldest edit first.
+func (s *Server) overwriteViews(ctx context.Context, ls *liveState) ([]overwriteView, error) {
+	edits, err := s.Store.ListToolEdits(ctx, store.ToolEditOverwritten)
+	if err != nil {
+		return nil, err
+	}
+	var out []overwriteView
+	for _, e := range edits {
+		ev, err := s.Store.GetDriftEvent(ctx, e.DriftEventID)
+		if isNotFound(err) || (err == nil && ev.Resolution != store.DriftOpen) {
+			continue // resolved meanwhile; the next scan brings the row in line
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, overwriteView{ID: e.ID, Owner: e.Owner, OwnerLabel: ownerLabel(e.Owner), Table: e.Table,
+			Chain: e.Chain, Version: e.VersionID, Diff: ev.DiffText, FirstSeen: ev.DetectedAt,
+			ChainGone: ls.RS.Lookup(e.Table, e.Chain) == nil, Locked: !ls.Unlocked[e.Owner]})
+	}
+	return out, nil
+}
+
+// openOverwriteEdit returns the overwritten tool edit named by the {id} path value. If there
+// is none it answers with a flash and returns false.
+func (s *Server) openOverwriteEdit(w http.ResponseWriter, r *http.Request) (store.ToolEdit, bool) {
+	if id, err := strconv.ParseInt(r.PathValue("id"), 10, 64); err == nil {
+		e, err := s.Store.GetToolEdit(r.Context(), id)
+		switch {
+		case err == nil && e.Status == store.ToolEditOverwritten:
+			return e, true
+		case err != nil && !isNotFound(err):
+			s.internal(w, r, err)
+			return store.ToolEdit{}, false
+		}
+	}
+	redirectFlash(w, r, "/drift", "This notice is no longer open.")
+	return store.ToolEdit{}, false
+}
+
+// overwriteReapply adds the user's overwritten edit, replayed onto the chain as it is now, to
+// their draft. Nothing is applied: the draft goes through the normal review, owner
+// acknowledgement, lockout analysis and rollback timer. The notice stays open until the
+// re-apply is confirmed, which records a newer edit that supersedes it.
+func (s *Server) overwriteReapply(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.openOverwriteEdit(w, r)
+	if !ok {
+		return
+	}
+	ls, err := s.live(r.Context(), false)
+	if err != nil {
+		s.fail(w, r, http.StatusBadGateway, "Can't read the live ruleset.")
+		return
+	}
+	key, label := e.Table+"/"+e.Chain, ownerLabel(e.Owner)
+	lc := ls.RS.Lookup(e.Table, e.Chain)
+	switch {
+	case lc == nil:
+		redirectFlash(w, r, "/drift", "Can't re-apply: "+key+" no longer exists. Re-apply is offered again once "+label+" creates it.")
+		return
+	case !ls.Unlocked[e.Owner]:
+		redirectFlash(w, r, "/drift", "Unlock "+label+" to re-apply.")
+		return
+	}
+	d, err := s.loadDraft(r.Context(), sess(r).User.ID)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if findChange(&d.ChangeSet, e.Table, e.Chain) >= 0 {
+		redirectFlash(w, r, "/drift", "Can't re-apply: finish or discard your draft's changes to "+key+" first.")
+		return
+	}
+	if len(e.After) == 0 { // the edit deleted the chain: delete it again
+		if err := DeleteChain(ls.RS, &d.ChangeSet, e.Table, e.Chain); err != nil {
+			redirectFlash(w, r, "/drift", "Can't re-apply: "+err.Error()+".")
+			return
+		}
+		s.commit(w, r, d, "/draft", "Deleting "+key+" again is in your draft. Remove any rules that jump to it in the same draft, then review and apply as usual.")
+		return
+	}
+	c, conflicts, err := ReapplyChain(lc, e.Before, e.After)
+	if err != nil {
+		redirectFlash(w, r, "/drift", flashFit("Can't re-apply: ", err.Error(), "."))
+		return
+	}
+	if len(conflicts) > 0 {
+		texts := make([]string, len(conflicts))
+		for i, c := range conflicts {
+			texts[i] = c.Text
+		}
+		redirectFlash(w, r, "/drift", flashFit("Can't re-apply: "+label+" also removed rules your change no longer has, so the merge conflicts: ",
+			strings.Join(texts, "; "), ". Nothing was drafted."))
+		return
+	}
+	setChain(ls.RS, &d.ChangeSet, e.Table, c)
+	if findChange(&d.ChangeSet, e.Table, e.Chain) < 0 {
+		redirectFlash(w, r, "/drift", "Your change to "+key+" is already live: there is nothing to re-apply.")
+		return
+	}
+	s.commit(w, r, d, "/draft", "Your change to "+key+" is in your draft, merged with what changed there since. Review it and apply as usual.")
+}
+
+// overwriteDismiss closes an overwrite notice for good: the edit is no longer watched, even
+// if it later becomes live again.
+func (s *Server) overwriteDismiss(w http.ResponseWriter, r *http.Request) {
+	s.reconcile.Lock() // no scan changes the row meanwhile
+	defer s.reconcile.Unlock()
+	e, ok := s.openOverwriteEdit(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	// The event first: a row left overwritten with a resolved event is reopened by the next
+	// scan, an open event whose row is dismissed would never be resolved.
+	if e.DriftEventID != 0 {
+		if err := s.Store.ResolveDriftEvent(ctx, e.DriftEventID, store.DriftIgnored, sess(r).User.ID, 0); err != nil && !errors.Is(err, store.ErrConflict) {
+			s.internal(w, r, err)
+			return
+		}
+	}
+	if err := s.Store.SetToolEditStatus(ctx, e.ID, store.ToolEditDismissed, e.DriftEventID); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	version := "v" + strconv.FormatInt(e.VersionID, 10)
+	s.audit(r, audit.DriftDismissed, e.Table+"/"+e.Chain, map[string]any{"event": e.DriftEventID, "version": version, "owner": e.Owner})
+	redirectFlash(w, r, "/drift", "Notice dismissed. Your change from "+version+" to "+e.Table+"/"+e.Chain+" is no longer watched.")
 }

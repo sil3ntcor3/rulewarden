@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -452,5 +454,333 @@ func TestScanWithoutSnapshotChangesNothing(t *testing.T) {
 	}
 	if e := h.oneToolEdit(); e.Status != store.ToolEditOverwritten {
 		t.Fatalf("tool edit = %+v, want overwritten", e)
+	}
+}
+
+// dockerNew is a rule Docker adds to filter/DOCKER after it overwrote the user's edit.
+const dockerNew = "-A DOCKER -d 192.0.2.20/32 -p tcp --dport 9090 -j ACCEPT\n"
+
+func overwriteURL(id int64, action string) string {
+	return "/drift/overwrite/" + strconv.FormatInt(id, 10) + "/" + action
+}
+
+// lockDocker locks the docker owner again.
+func (h *harness) lockDocker() {
+	h.t.Helper()
+	h.post("/admin/settings/protection", url.Values{"owner": {"docker"}, "unlock": {"0"}}, http.StatusOK)
+}
+
+// draftText is alice's draft change set as JSON ("" if she has none).
+func (h *harness) draftText() string {
+	h.t.Helper()
+	d, err := h.st.GetDraft(context.Background(), 1)
+	if errors.Is(err, store.ErrNotFound) {
+		return ""
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	b, err := json.Marshal(d.ChangeSet)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// draftChain is filter/<chain> as alice's draft would leave it, one rule per line.
+func (h *harness) draftChain(chain string) []string {
+	h.t.Helper()
+	d, err := h.st.GetDraft(context.Background(), 1)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	base, err := rules.ParseLive(h.live())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	c := DraftChain(base, &d.ChangeSet, "filter", chain)
+	if c == nil {
+		h.t.Fatalf("filter/%s is not in the draft", chain)
+	}
+	return rulesText(c)
+}
+
+func TestOverwriteReapplyBuildsMergedDraft(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.overwrite()
+	e := h.oneToolEdit()
+	h.mutate(func(s string) string { return strings.Replace(s, dockerOwn, dockerOwn+dockerNew, 1) })
+
+	body := h.post(overwriteURL(e.ID, "reapply"), url.Values{}, http.StatusOK)
+	if !strings.Contains(body, "Your change to filter/DOCKER is in your draft") {
+		t.Fatalf("no success flash on the draft page\n%s", excerpt(body))
+	}
+	got := strings.Join(h.draftChain("DOCKER"), "\n")
+	want := strings.Join([]string{userDockerRule,
+		strings.TrimSuffix(strings.TrimPrefix(dockerOwn, "-A DOCKER "), "\n"),
+		"-d 192.0.2.20/32 -p tcp -m tcp --dport 9090 -j ACCEPT"}, "\n")
+	if got != want {
+		t.Fatalf("draft DOCKER chain:\n%s\nwant:\n%s", got, want)
+	}
+	// The notice stays open until the re-apply is confirmed.
+	if r := h.oneToolEdit(); r.Status != store.ToolEditOverwritten {
+		t.Fatalf("tool edit = %+v, want overwritten", r)
+	}
+	if evs := h.openDrift(); len(evs) != 1 {
+		t.Fatalf("open drift = %+v, want the notice", evs)
+	}
+}
+
+func TestOverwriteReapplyLockedOwner(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.overwrite()
+	e := h.oneToolEdit()
+	h.lockDocker()
+	body := h.post(overwriteURL(e.ID, "reapply"), url.Values{}, http.StatusOK)
+	if !strings.Contains(body, "Unlock Docker to re-apply") {
+		t.Fatalf("no lock flash\n%s", excerpt(body))
+	}
+	if d := h.draftText(); d != "" {
+		t.Fatalf("draft = %s, want none", d)
+	}
+	// The page shows the same text instead of the button, with the way to Settings for admins.
+	body = h.get("/drift", http.StatusOK)
+	if strings.Contains(body, overwriteURL(e.ID, "reapply")) || !strings.Contains(body, "Unlock Docker to re-apply") ||
+		!strings.Contains(body, `href="/admin/settings"`) {
+		t.Fatalf("drift page with docker locked\n%s", excerpt(body))
+	}
+}
+
+func TestOverwriteReapplyDraftTouchesChain(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.overwrite()
+	e := h.oneToolEdit()
+	h.post("/ruleset/filter/DOCKER/rules", url.Values{"mode": {"form"}, "src": {"198.51.100.0/24"}, "target": {"DROP"}, "position": {"1"}}, http.StatusOK)
+	before := h.draftText()
+	body := h.post(overwriteURL(e.ID, "reapply"), url.Values{}, http.StatusOK)
+	if !strings.Contains(body, "finish or discard your draft&#39;s changes to filter/DOCKER first") {
+		t.Fatalf("no refusal\n%s", excerpt(body))
+	}
+	if after := h.draftText(); after != before {
+		t.Fatalf("draft changed:\n%s\nwas:\n%s", after, before)
+	}
+}
+
+func TestOverwriteReapplyChainGone(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.overwrite()
+	e := h.oneToolEdit()
+	h.mutate(func(s string) string {
+		rs, err := rules.Parse(strings.Replace(s, "-A FORWARD -o docker0 -j DOCKER\n", "", 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ft := rs.Table("filter")
+		ft.Chains = slices.DeleteFunc(ft.Chains, func(c *rules.Chain) bool { return c.Name == "DOCKER" })
+		return rules.Render(rs)
+	})
+	h.srv.ScanDrift(context.Background())
+	body := h.post(overwriteURL(e.ID, "reapply"), url.Values{}, http.StatusOK)
+	if !strings.Contains(body, "filter/DOCKER no longer exists") {
+		t.Fatalf("no refusal\n%s", excerpt(body))
+	}
+	if d := h.draftText(); d != "" {
+		t.Fatalf("draft = %s, want none", d)
+	}
+	body = h.get("/drift", http.StatusOK)
+	if strings.Contains(body, overwriteURL(e.ID, "reapply")) || !strings.Contains(body, overwriteURL(e.ID, "dismiss")) {
+		t.Fatalf("drift page with the chain gone\n%s", excerpt(body))
+	}
+}
+
+func TestOverwriteReapplyThenConfirmCloses(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	_, ev := h.overwrite()
+	e := h.oneToolEdit()
+	h.post(overwriteURL(e.ID, "reapply"), url.Values{}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {"re-apply the block"}, "timer": {"60"}, "ack_docker": {"1"}, "phrase": {RiskPhrase}}, http.StatusOK)
+	h.exec.mu.Lock()
+	if h.exec.pending == nil {
+		h.exec.mu.Unlock()
+		t.Fatal("the re-apply is not pending")
+	}
+	id := h.exec.pending.ApplyID
+	h.exec.mu.Unlock()
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	ctx := context.Background()
+	h.srv.ScanDrift(ctx)
+	if old, err := h.st.GetToolEdit(ctx, e.ID); err != nil || old.Status != store.ToolEditSuperseded {
+		t.Fatalf("old edit = %+v, %v", old, err)
+	}
+	if got, err := h.st.GetDriftEvent(ctx, ev.ID); err != nil || got.Resolution != store.DriftCleared {
+		t.Fatalf("event = %+v, %v", got, err)
+	}
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift = %+v, want none", evs)
+	}
+	if body := h.get("/", http.StatusOK); strings.Contains(body, "Rules changed outside rulewarden") {
+		t.Fatalf("banner still shown\n%s", excerpt(body))
+	}
+}
+
+func TestOverwriteDismiss(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	v, ev := h.overwrite()
+	e := h.oneToolEdit()
+	body := h.post(overwriteURL(e.ID, "dismiss"), url.Values{}, http.StatusOK)
+	if !strings.Contains(body, "Notice dismissed") {
+		t.Fatalf("no flash\n%s", excerpt(body))
+	}
+	ctx := context.Background()
+	if got, err := h.st.GetToolEdit(ctx, e.ID); err != nil || got.Status != store.ToolEditDismissed {
+		t.Fatalf("tool edit = %+v, %v", got, err)
+	}
+	got, err := h.st.GetDriftEvent(ctx, ev.ID)
+	if err != nil || got.Resolution != store.DriftIgnored || got.ResolvedBy != 1 {
+		t.Fatalf("event = %+v, %v", got, err)
+	}
+	recs := h.auditRecords(audit.DriftDismissed)
+	if len(recs) != 1 || recs[0].Target != "filter/DOCKER" || recs[0].ActorName != "alice" {
+		t.Fatalf("drift.dismissed = %+v", recs)
+	}
+	if d := details(t, recs[0]); d["version"] != "v"+strconv.FormatInt(v.ID, 10) || d["owner"] != "docker" || d["event"] != float64(ev.ID) {
+		t.Fatalf("drift.dismissed details = %v", d)
+	}
+	if body := h.get("/", http.StatusOK); strings.Contains(body, "Rules changed outside rulewarden") {
+		t.Fatalf("banner still shown\n%s", excerpt(body))
+	}
+	// Dismissed is final: neither the next scan nor the edit coming back reopens it.
+	h.srv.ScanDrift(ctx)
+	h.mutate(restoreUserDockerRule)
+	h.srv.ScanDrift(ctx)
+	h.mutate(dropUserDockerRule)
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift = %+v, want none", evs)
+	}
+	if got, err := h.st.GetToolEdit(ctx, e.ID); err != nil || got.Status != store.ToolEditDismissed {
+		t.Fatalf("tool edit = %+v, %v", got, err)
+	}
+	// A second dismiss finds nothing open.
+	body = h.post(overwriteURL(e.ID, "dismiss"), url.Values{}, http.StatusOK)
+	if !strings.Contains(body, "This notice is no longer open.") {
+		t.Fatalf("second dismiss\n%s", excerpt(body))
+	}
+	if n := len(h.auditRecords(audit.DriftDismissed)); n != 1 {
+		t.Fatalf("drift.dismissed recorded %d times", n)
+	}
+}
+
+func TestOverwriteReapplyNotOpen(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.confirmDockerEdit()
+	e := h.oneToolEdit() // watching: nothing was overwritten
+	for _, action := range []string{"reapply", "dismiss"} {
+		body := h.post(overwriteURL(e.ID, action), url.Values{}, http.StatusOK)
+		if !strings.Contains(body, "This notice is no longer open.") {
+			t.Fatalf("%s of a watched edit\n%s", action, excerpt(body))
+		}
+	}
+	body := h.post("/drift/overwrite/x/reapply", url.Values{}, http.StatusOK)
+	if !strings.Contains(body, "This notice is no longer open.") {
+		t.Fatalf("bad id\n%s", excerpt(body))
+	}
+	if d := h.draftText(); d != "" {
+		t.Fatalf("draft = %s, want none", d)
+	}
+}
+
+func TestDriftPageShowsOverwriteGroup(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	v, _ := h.overwrite()
+	e := h.oneToolEdit()
+	title := "Docker overwrote your change from v" + strconv.FormatInt(v.ID, 10) + " in filter/DOCKER"
+	body := h.get("/drift", http.StatusOK)
+	if !strings.Contains(body, "Tool overwrote your edit") || !strings.Contains(body, title) ||
+		!strings.Contains(body, "- "+userDockerRule) || !strings.Contains(body, "First seen") ||
+		!strings.Contains(body, overwriteURL(e.ID, "reapply")) || !strings.Contains(body, overwriteURL(e.ID, "dismiss")) {
+		t.Fatalf("operator view\n%s", excerpt(body))
+	}
+	if i, j := strings.Index(body, "Tool overwrote your edit"), strings.Index(body, "Tool-owned changes"); i > j {
+		t.Fatal("the overwrite group should come before the tool-owned changes")
+	}
+	bob := h.viewer()
+	resp, err := bob.Get(h.ts.URL + "/drift")
+	body = h.check(resp, err, http.StatusOK)
+	if !strings.Contains(body, title) || strings.Contains(body, overwriteURL(e.ID, "reapply")) || strings.Contains(body, overwriteURL(e.ID, "dismiss")) {
+		t.Fatalf("viewer view\n%s", excerpt(body))
+	}
+}
+
+// Re-apply of an edit that deleted its chain deletes it again.
+func TestOverwriteReapplyDeletedChain(t *testing.T) {
+	h := newHarnessText(t, fixtureWithIsolation)
+	h.setup()
+	h.unlockDocker()
+	h.post("/ruleset/filter/DOCKER-ISOLATION-STAGE-2/delete", url.Values{}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {"drop the chain"}, "timer": {"60"}, "ack_docker": {"1"}}, http.StatusOK)
+	h.exec.mu.Lock()
+	id := h.exec.pending.ApplyID
+	h.exec.mu.Unlock()
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	h.mutate(func(string) string { return fixtureWithIsolation }) // Docker re-creates the chain
+	h.srv.ScanDrift(context.Background())
+	e := h.oneToolEdit()
+	if e.Status != store.ToolEditOverwritten {
+		t.Fatalf("tool edit = %+v, want overwritten", e)
+	}
+	h.post(overwriteURL(e.ID, "reapply"), url.Values{}, http.StatusOK)
+	d, err := h.st.GetDraft(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.ChangeSet.Changes) != 1 || d.ChangeSet.Changes[0].Op != rules.OpDelete || d.ChangeSet.Changes[0].Chain != "DOCKER-ISOLATION-STAGE-2" {
+		t.Fatalf("draft = %+v, want the chain deleted", d.ChangeSet.Changes)
+	}
+}
+
+func TestReapplyChain(t *testing.T) {
+	live, err := rules.Parse("*filter\n:DOCKER - [0:0]\n-A DOCKER -d 198.51.100.2/32 -j ACCEPT\n-A DOCKER -d 198.51.100.3/32 -j ACCEPT\nCOMMIT\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := live.Lookup("filter", "DOCKER")
+	before := []string{"-d 198.51.100.2/32 -j ACCEPT"}
+	after := []string{"-s 192.0.2.0/24 -j DROP", "-d 198.51.100.2/32 -j ACCEPT"}
+	c, conflicts, err := ReapplyChain(lc, before, after)
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("conflicts %v, err %v", conflicts, err)
+	}
+	want := []string{"-s 192.0.2.0/24 -j DROP", "-d 198.51.100.2/32 -j ACCEPT", "-d 198.51.100.3/32 -j ACCEPT"}
+	if c.Name != "DOCKER" || !slices.Equal(rulesText(c), want) {
+		t.Fatalf("chain %s = %q, want %q", c.Name, rulesText(c), want)
+	}
+	if len(lc.Rules) != 2 {
+		t.Fatal("the live chain was changed")
+	}
+	if _, _, err := ReapplyChain(lc, before, []string{"-s 192.0.2.0/24 -j DROP\x00"}); err == nil {
+		t.Fatal("an unparsable line should fail")
+	}
+}
+
+func TestReapplyChainMergeConflict(t *testing.T) {
+	// The user removed X and added Y; Docker later dropped X (already gone in ours) and Y.
+	live, err := rules.Parse("*filter\n:DOCKER - [0:0]\n-A DOCKER -d 198.51.100.2/32 -j ACCEPT\nCOMMIT\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := []string{"-d 198.51.100.2/32 -j ACCEPT", "-d 198.51.100.9/32 -j ACCEPT"}
+	after := []string{"-s 192.0.2.0/24 -j DROP", "-d 198.51.100.2/32 -j ACCEPT"}
+	c, conflicts, err := ReapplyChain(live.Lookup("filter", "DOCKER"), before, after)
+	if err != nil || c != nil || len(conflicts) != 1 || conflicts[0].Text != "-d 198.51.100.9/32 -j ACCEPT" {
+		t.Fatalf("chain %v, conflicts %+v, err %v", c, conflicts, err)
 	}
 }

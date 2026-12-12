@@ -47,6 +47,7 @@ const (
 	DriftAdopted       Type = "drift.adopted"
 	DriftDiscarded     Type = "drift.discarded"
 	DriftCleared       Type = "drift.cleared"
+	DriftDismissed     Type = "drift.dismissed" // an overwrite notice was dismissed
 	HookRepaired       Type = "hook.repaired"
 	PersistRestored    Type = "persist.restored"       // the executor restored the confirmed state at start-up
 	PersistRestoreFail Type = "persist.restore_failed" // ... and failed
@@ -67,7 +68,7 @@ var allTypes = []Type{
 	UserCreated, UserUpdated, UserDeleted, UserUnlocked,
 	SettingsChanged, ProtectionUnlocked, ProtectionLocked,
 	ApplyRequested, ApplyApplied, ApplyFailed, ApplyConfirmed, ApplyRolledBack,
-	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, DriftCleared, HookRepaired,
+	RevertRequested, DriftDetected, DriftAdopted, DriftDiscarded, DriftCleared, DriftDismissed, HookRepaired,
 	PersistRestored, PersistRestoreFail, PersistRewritten, DraftImported, RulesetExported,
 	TemplateCreated, TemplateUpdated, TemplateDeleted,
 	ExecutorEvent, SetupCompleted, AuditExported,

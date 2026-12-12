@@ -269,6 +269,8 @@ func (s *Server) routeTable() []route {
 		o("POST /drift/adopt", s.driftAdopt),
 		o("POST /drift/discard", s.driftDiscard),
 		o("POST /drift/hooks/repair", s.hookRepairNow),
+		o("POST /drift/overwrite/{id}/reapply", s.overwriteReapply),
+		o("POST /drift/overwrite/{id}/dismiss", s.overwriteDismiss),
 
 		a("GET /audit", s.auditList),
 		a("GET /audit/export", s.auditExport),
