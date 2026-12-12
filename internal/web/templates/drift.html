@@ -68,6 +68,15 @@
 {{end}}
 {{end}}
 
+<section id="native">
+<h2>Native nftables</h2>
+<p class="muted">Native nftables tables (a VPN client's, firewalld's) are read-only here and filter independently of iptables. Changes to their rules, not counters, are listed newest first.</p>
+{{range .NativeLog}}
+<p><strong>{{.Family}} {{.Name}}</strong> {{.Kind}} {{ago .DetectedAt}} <span class="muted">({{ts .DetectedAt}})</span></p>
+{{if .Diff}}<details><summary>Show changes</summary><div class="diff" role="group" aria-label="{{.Family}} {{.Name}}">{{range lines .Diff}}{{if hasPrefix . "+ "}}<div class="add">{{.}}</div>{{else if hasPrefix . "- "}}<div class="del">{{.}}</div>{{else}}<div>{{.}}</div>{{end}}{{end}}</div></details>{{end}}
+{{else}}<p class="ok">✓ No changes to native tables recorded.</p>{{end}}
+</section>
+
 <details{{if and .Tool (not .Managed) (not .Hooks)}} open{{end}}>
   <summary>Tool-owned changes ({{len .Tool}})</summary>
   <p class="muted">Docker, ufw and other tools rewrite their own rules all the time, for example when a container starts. This is informational; nothing needs doing.</p>

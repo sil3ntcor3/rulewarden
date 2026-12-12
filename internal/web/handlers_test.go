@@ -82,7 +82,10 @@ type fakeExec struct {
 	// native nftables tables, their `nft list table` text and the executor's extra prefixes
 	native     []owners.NativeTable
 	nativeText map[string]string
-	extra      []owners.Prefix
+	// nativeStateless is the `nft --stateless list table` text per table; nil means the
+	// executor returned no listing.
+	nativeStateless map[string]string
+	extra           []owners.Prefix
 	// phase 2: chains the pending apply deletes, removed (-X) on confirm unless phase2Err
 	// is set, which leaves them empty, as a failed phase 2 does in the executor.
 	deletes   []rules.ChainChange
@@ -119,7 +122,7 @@ func (f *fakeExec) Snapshot(context.Context, bool) (*executor.Snapshot, error) {
 	if f.snapshotErr != nil {
 		return nil, f.snapshotErr
 	}
-	return &executor.Snapshot{Taken: time.Now(), SaveText: f.text, NativeTables: f.native, NativeText: f.nativeText}, nil
+	return &executor.Snapshot{Taken: time.Now(), SaveText: f.text, NativeTables: f.native, NativeText: f.nativeText, NativeStateless: f.nativeStateless}, nil
 }
 
 func (f *fakeExec) Apply(_ context.Context, id, actor string, cs rules.ChangeSet, secs int) (*executor.ApplyResult, error) {

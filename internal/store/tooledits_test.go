@@ -177,7 +177,7 @@ func TestMigration0003FromExistingDB(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
 	// Put the database back at schema 2, with a version row.
-	for _, q := range []string{`DROP TABLE tool_edits`, `DELETE FROM schema_migrations WHERE version = 3`} {
+	for _, q := range []string{`DROP TABLE tool_edits`, `DROP TABLE native_tables`, `DROP TABLE native_changes`, `DELETE FROM schema_migrations WHERE version >= 3`} {
 		if _, err := s.w.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -189,8 +189,8 @@ func TestMigration0003FromExistingDB(t *testing.T) {
 	if err := s.migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if sv, _ := s.SchemaVersion(ctx); sv != 3 {
-		t.Fatalf("schema = %d, want 3", sv)
+	if sv, _ := s.SchemaVersion(ctx); sv != 4 {
+		t.Fatalf("schema = %d, want 4 (0003 and 0004 re-applied)", sv)
 	}
 	if got, err := s.GetVersion(ctx, v); err != nil || got.ID != v {
 		t.Fatalf("version lost: %+v, %v", got, err)

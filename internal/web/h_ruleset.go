@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
 	"github.com/sil3ntcor3/rulewarden/internal/diff"
@@ -46,6 +47,7 @@ type dashView struct {
 	Open       []string
 	Tools      []string
 	Native     []string
+	NativeAt   time.Time // newest native table change, if under 24 h old
 	Versions   []store.VersionSummary
 	Events     any
 	AllIfaces  bool
@@ -62,6 +64,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		for _, t := range ls.Snapshot.NativeTables {
 			v.Native = append(v.Native, t.Family+" "+t.Name)
 		}
+		v.NativeAt = s.nativeChangedAt(r.Context())
 		for _, t := range ls.RS.Tables {
 			for _, c := range t.Chains {
 				v.RuleCount += len(c.Rules)

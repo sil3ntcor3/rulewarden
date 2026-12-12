@@ -209,6 +209,7 @@ func (s *Server) ScanDrift(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
 	s.syncDrift(ctx, d)
 	s.syncOverwrites(ctx, ls)
+	s.syncNative(ctx, ls.Snapshot)
 }
 
 // driftBanner is the layout's drift banner (spec §3.8).
@@ -247,7 +248,8 @@ type driftPage struct {
 	Hooks       []driftItemView
 	Overwrites  []overwriteView // Tool overwrote your edit
 	Tool        []drift.Item
-	LastRepair  *recentRepair // the newest hook.repaired event
+	NativeLog   []store.NativeChangeRow // native nftables table changes, newest first
+	LastRepair  *recentRepair           // the newest hook.repaired event
 	FirstSeen   map[string]time.Time
 	Resolved    []store.DriftEvent
 	Fingerprint string
@@ -294,6 +296,10 @@ func (s *Server) driftView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if p.Overwrites, err = s.overwriteViews(r.Context(), ls); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if p.NativeLog, err = s.Store.ListNativeChanges(r.Context(), 50); err != nil {
 		s.internal(w, r, err)
 		return
 	}

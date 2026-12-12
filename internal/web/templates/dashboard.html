@@ -22,6 +22,7 @@
     <h2>Coexistence</h2>
     {{if .Tools}}<p>Tool-owned rules: {{range .Tools}}<span class="badge owner-tool">{{.}}</span> {{end}}</p>{{else}}<p>No other firewall tools detected.</p>{{end}}
     {{if .Native}}<p class="notice warn">⚠ Native nftables tables: {{join .Native ", "}}. They filter independently: a drop there overrides an accept here. <a href="/ruleset/nft">View</a></p>{{end}}
+    {{if not .NativeAt.IsZero}}<p class="muted">Native nftables tables changed {{ago .NativeAt}}. <a href="/drift#native">See Drift</a></p>{{end}}
     <p><a href="/coexistence">Details</a></p>
   </section>
   <section class="card">
