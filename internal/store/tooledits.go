@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -109,8 +110,7 @@ func (s *Store) ActivateToolEdits(ctx context.Context, versionID int64) ([]ToolE
 	var superseded []ToolEdit
 	err := s.writeTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		superseded, err = s.supersede(ctx, tx, `EXISTS (SELECT 1 FROM tool_edits p WHERE p.version_id = ? AND p.status = ?
-				AND p.owner = o.owner AND p.tbl = o.tbl AND p.chain = o.chain)`, versionID, string(ToolEditPending))
+		superseded, err = s.supersede(ctx, tx, supersedeByPendingSQL, versionID, string(ToolEditPending))
 		if err != nil {
 			return err
 		}
@@ -133,15 +133,14 @@ func (s *Store) SupersedeToolEditsInChains(ctx context.Context, versionID int64,
 	if len(chains) == 0 {
 		return nil, nil
 	}
-	cond := `o.version_id < ? AND (` + strings.TrimSuffix(strings.Repeat(`(o.tbl = ? AND o.chain = ?) OR `, len(chains)), ` OR `) + `)`
-	args := []any{versionID}
-	for _, c := range chains {
-		args = append(args, c[0], c[1])
+	list, err := json.Marshal(chains)
+	if err != nil {
+		return nil, err
 	}
 	var superseded []ToolEdit
-	err := s.writeTx(ctx, func(tx *sql.Tx) error {
+	err = s.writeTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		superseded, err = s.supersede(ctx, tx, cond, args...)
+		superseded, err = s.supersede(ctx, tx, supersedeInChainsSQL, versionID, string(list))
 		return err
 	})
 	if err != nil {
@@ -150,11 +149,22 @@ func (s *Store) SupersedeToolEditsInChains(ctx context.Context, versionID int64,
 	return superseded, nil
 }
 
-// supersede marks superseded the watching or overwritten edits (aliased o) matching cond and
-// returns them.
-func (s *Store) supersede(ctx context.Context, tx *sql.Tx, cond string, args ...any) ([]ToolEdit, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+toolEditColumns+` FROM tool_edits o
-		WHERE o.status IN (?, ?) AND `+cond+` ORDER BY o.id`,
+// The two supersede selections. Each is a complete constant statement; the first two
+// placeholders are the watching and overwritten statuses, the rest are the caller's.
+const (
+	supersedeByPendingSQL = `SELECT ` + toolEditColumns + ` FROM tool_edits o
+		WHERE o.status IN (?, ?) AND EXISTS (SELECT 1 FROM tool_edits p WHERE p.version_id = ? AND p.status = ?
+			AND p.owner = o.owner AND p.tbl = o.tbl AND p.chain = o.chain) ORDER BY o.id`
+	// The chains arrive as one JSON array of [table, chain] pairs.
+	supersedeInChainsSQL = `SELECT ` + toolEditColumns + ` FROM tool_edits o
+		WHERE o.status IN (?, ?) AND o.version_id < ? AND EXISTS (SELECT 1 FROM json_each(?) c
+			WHERE json_extract(c.value, '$[0]') = o.tbl AND json_extract(c.value, '$[1]') = o.chain) ORDER BY o.id`
+)
+
+// supersede marks superseded the watching or overwritten edits that query (one of the
+// constants above) selects, and returns them.
+func (s *Store) supersede(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]ToolEdit, error) {
+	rows, err := tx.QueryContext(ctx, query,
 		append([]any{string(ToolEditWatching), string(ToolEditOverwritten)}, args...)...)
 	if err != nil {
 		return nil, err
