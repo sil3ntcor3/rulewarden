@@ -41,7 +41,7 @@ func (s *Server) syncNative(ctx context.Context, snap *executor.Snapshot) {
 		prevStates = append(prevStates, drift.NativeState{Family: t.Family, Name: t.Name, Fingerprint: t.Fingerprint, Text: t.Text})
 	}
 	// Only tables that can be judged are compared: a listed table without text keeps its state.
-	stateless := make(map[string]string, len(snap.NativeStateless)+len(snap.NativeTables))
+	stateless := make(map[string]string, len(snap.NativeStateless))
 	for k, v := range snap.NativeStateless {
 		stateless[k] = v
 	}
