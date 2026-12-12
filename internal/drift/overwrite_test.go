@@ -188,3 +188,68 @@ func TestOverwriteItemNotActionable(t *testing.T) {
 		t.Error("overwrite item must not be actionable")
 	}
 }
+
+// A newer version that removes a rule the older edit added, or adds it again (and so watches
+// it itself), takes it away from the older edit; one that adds back a rule the older edit
+// removed, or removes it again, takes that away too. Counts matter, and After follows.
+func TestReduceToolEdit(t *testing.T) {
+	a, b, r, x, o := "-s 192.0.2.1/32 -j DROP", "-s 192.0.2.2/32 -j DROP", "-d 198.51.100.2/32 -j ACCEPT",
+		"-d 198.51.100.9/32 -j ACCEPT", "-j RETURN"
+	older := ToolEdit{Owner: "docker", Table: "filter", Chain: "DOCKER-USER",
+		Before: []string{r, x, o}, After: []string{a, b, o}, Added: []string{a, b}, Removed: []string{r, x}}
+
+	// Unrelated newer rules leave it alone.
+	if got, changed := ReduceToolEdit(older, []string{"-s 203.0.113.0/24 -j DROP"}, nil); changed || !reflect.DeepEqual(got, older) {
+		t.Fatalf("unrelated: %+v, changed %v", got, changed)
+	}
+	// The newer version removes a and adds r back.
+	got, changed := ReduceToolEdit(older, []string{r}, []string{a})
+	if !changed || !reflect.DeepEqual(got.Added, []string{b}) || !reflect.DeepEqual(got.Removed, []string{x}) || got.Empty() {
+		t.Fatalf("reduced = %+v, changed %v", got, changed)
+	}
+	if want := []string{r, b, o}; !reflect.DeepEqual(got.After, want) {
+		t.Fatalf("after = %q, want %q", got.After, want)
+	}
+	if !reflect.DeepEqual(older.Added, []string{a, b}) || !reflect.DeepEqual(older.After, []string{a, b, o}) {
+		t.Fatal("the older edit was changed in place")
+	}
+	// A re-apply that adds b again and removes x again takes the rest: nothing is left.
+	if got, _ = ReduceToolEdit(got, []string{b}, []string{x}); !got.Empty() {
+		t.Fatalf("after the re-apply: %+v", got)
+	}
+
+	// Duplicates: two copies added, the newer version removes one.
+	dup := ToolEdit{Table: "filter", Chain: "DOCKER-USER", Before: []string{o}, After: []string{a, a, o}, Added: []string{a, a}}
+	got, _ = ReduceToolEdit(dup, nil, []string{a})
+	if !reflect.DeepEqual(got.Added, []string{a}) || !reflect.DeepEqual(got.After, []string{a, o}) {
+		t.Fatalf("duplicate = %+v", got)
+	}
+	live := parse(t, "*filter\n:DOCKER-USER - [0:0]\n-A DOCKER-USER "+a+"\n-A DOCKER-USER "+o+"\nCOMMIT\n")
+	if c := CheckOverwrite(got, live); c.Overwritten() {
+		t.Fatalf("one copy left live, as the newer version wants: %+v", c)
+	}
+}
+
+// ReapplyBase is After with only the edit's own delta undone: unowned rules and other
+// changes in After stay, so a Re-apply replays nothing but the edit.
+func TestReapplyBase(t *testing.T) {
+	a, u, r, o := "-s 192.0.2.1/32 -j DROP", "-s 203.0.113.0/24 -j DROP", "-d 198.51.100.2/32 -j ACCEPT", "-j RETURN"
+	// u came with the same version but is not the tool's: it stays in the base.
+	e := ToolEdit{Before: []string{o}, After: []string{a, u, o}, Added: []string{a}}
+	if got, want := ReapplyBase(e), []string{u, o}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("base = %q, want %q", got, want)
+	}
+	// A removed rule goes back after the rule in front of it in Before.
+	e = ToolEdit{Before: []string{u, r, o}, After: []string{a, u, o}, Added: []string{a}, Removed: []string{r}}
+	if got, want := ReapplyBase(e), []string{u, r, o}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("base = %q, want %q", got, want)
+	}
+	// A removed rule with no rule of Before in front of it goes to the top.
+	e = ToolEdit{Before: []string{r}, After: []string{a}, Added: []string{a}, Removed: []string{r}}
+	if got, want := ReapplyBase(e), []string{r}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("base = %q, want %q", got, want)
+	}
+	if !reflect.DeepEqual(e.After, []string{a}) {
+		t.Fatal("After was changed in place")
+	}
+}

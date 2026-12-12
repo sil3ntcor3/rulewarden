@@ -378,7 +378,9 @@ func TestOverwriteClearedWhenLiveAgain(t *testing.T) {
 	}
 }
 
-func TestNewerEditSupersedes(t *testing.T) {
+// A newer edit to the same chain that leaves the overwritten rule alone does not close its
+// notice: the user's rule is still missing.
+func TestNewerEditKeepsOpenNotice(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
 	_, ev := h.overwrite()
@@ -388,18 +390,15 @@ func TestNewerEditSupersedes(t *testing.T) {
 	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
 	ctx := context.Background()
 	old, err := h.st.GetToolEdit(ctx, first.ID)
-	if err != nil || old.Status != store.ToolEditSuperseded {
+	if err != nil || old.Status != store.ToolEditOverwritten || old.DriftEventID != ev.ID || !slices.Equal(old.Added, first.Added) {
 		t.Fatalf("first edit = %+v, %v", old, err)
-	}
-	if got, err := h.st.GetDriftEvent(ctx, ev.ID); err != nil || got.Resolution != store.DriftCleared {
-		t.Fatalf("event = %+v, %v", got, err)
 	}
 	if es := h.toolEdits(store.ToolEditWatching); len(es) != 1 || es[0].ID == first.ID {
 		t.Fatalf("watching = %+v", es)
 	}
 	h.srv.ScanDrift(ctx)
-	if evs := h.openDrift(); len(evs) != 0 {
-		t.Fatalf("open drift = %+v, want none", evs)
+	if evs := h.openDrift(); len(evs) != 1 || evs[0].ID != ev.ID || !strings.Contains(evs[0].DiffText, "- "+userDockerRule) {
+		t.Fatalf("open drift = %+v, want event %d still open", evs, ev.ID)
 	}
 }
 
@@ -613,13 +612,36 @@ func TestOverwriteReapplyThenConfirmCloses(t *testing.T) {
 	h.exec.mu.Unlock()
 	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
 	ctx := context.Background()
+	v, err := h.st.LatestVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h.srv.ScanDrift(ctx)
 	if old, err := h.st.GetToolEdit(ctx, e.ID); err != nil || old.Status != store.ToolEditSuperseded {
 		t.Fatalf("old edit = %+v, %v", old, err)
 	}
-	if got, err := h.st.GetDriftEvent(ctx, ev.ID); err != nil || got.Resolution != store.DriftCleared {
-		t.Fatalf("event = %+v, %v", got, err)
+	if got, err := h.st.GetDriftEvent(ctx, ev.ID); err != nil || got.Resolution != store.DriftCleared || got.VersionID != v.ID {
+		t.Fatalf("event = %+v, %v; want cleared into v%d", got, err, v.ID)
 	}
+	recs := h.auditRecords(audit.DriftCleared)
+	if len(recs) != 1 || recs[0].Target != "filter/DOCKER" {
+		t.Fatalf("drift.cleared = %+v", recs)
+	}
+	if d := details(t, recs[0]); d["superseded_by"] != "v"+strconv.FormatInt(v.ID, 10) || d["event"] != float64(ev.ID) ||
+		d["since"] != "v"+strconv.FormatInt(e.VersionID, 10) {
+		t.Fatalf("drift.cleared details = %v", d)
+	}
+	// The re-applied rule is watched once, by the new version's edit.
+	if es := h.toolEdits(store.ToolEditWatching, store.ToolEditOverwritten); len(es) != 1 || es[0].VersionID != v.ID {
+		t.Fatalf("watched edits = %+v", es)
+	}
+	h.mutate(dropUserDockerRule)
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 1 {
+		t.Fatalf("lost again: open drift = %+v, want exactly one notice", evs)
+	}
+	h.mutate(restoreUserDockerRule)
+	h.srv.ScanDrift(ctx)
 	if evs := h.openDrift(); len(evs) != 0 {
 		t.Fatalf("open drift = %+v, want none", evs)
 	}
@@ -789,9 +811,9 @@ func TestReapplyChainIgnoresRemoveMissing(t *testing.T) {
 	}
 }
 
-// A later confirmed version that changes the chain replaces an older tool edit's notice, even
-// when it changes only unowned rules and records no tool edit itself.
-func TestUnownedEditSupersedesToolEdit(t *testing.T) {
+// A later confirmed version that changes only unowned rules in the chain leaves an older
+// tool edit's notice open: it took nothing of the edit over.
+func TestUnownedEditKeepsToolEdit(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
 	h.unlockDocker()
@@ -821,23 +843,21 @@ func TestUnownedEditSupersedesToolEdit(t *testing.T) {
 	// A version that only adds an unowned rule to FORWARD.
 	h.post("/ruleset/filter/FORWARD/rules", url.Values{"mode": {"form"}, "src": {"203.0.113.0/24"}, "target": {"DROP"}}, http.StatusOK)
 	v := h.applyConfirm("drop the test net in FORWARD")
-	if es := h.toolEdits(store.ToolEditWatching, store.ToolEditOverwritten); len(es) != 0 {
-		t.Fatalf("v%d recorded or kept tool edits: %+v", v.ID, es)
+	if es := h.toolEdits(); len(es) != 1 {
+		t.Fatalf("v%d recorded tool edits: %+v", v.ID, es)
 	}
-	if got, err := h.st.GetToolEdit(ctx, e.ID); err != nil || got.Status != store.ToolEditSuperseded {
+	if got, err := h.st.GetToolEdit(ctx, e.ID); err != nil || got.Status != store.ToolEditOverwritten || !slices.Equal(got.Added, e.Added) {
 		t.Fatalf("old edit = %+v, %v", got, err)
 	}
-	if got, err := h.st.GetDriftEvent(ctx, evs[0].ID); err != nil || got.Resolution != store.DriftCleared {
-		t.Fatalf("event = %+v, %v", got, err)
-	}
 	h.srv.ScanDrift(ctx)
-	if evs := h.openDrift(); len(evs) != 0 {
-		t.Fatalf("open drift = %+v, want none", evs)
+	if got := h.openDrift(); len(got) != 1 || got[0].ID != evs[0].ID {
+		t.Fatalf("open drift = %+v, want event %d still open", got, evs[0].ID)
 	}
 }
 
-// Adopting drift in a chain replaces an older tool edit's notice there, like a confirmed apply.
-func TestAdoptSupersedesToolEdit(t *testing.T) {
+// Adopting drift in a chain leaves an older tool edit's notice there open: Adopt takes in
+// managed and hook drift only, never a tool's rules, so it takes nothing of the edit over.
+func TestAdoptKeepsToolEdit(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
 	h.unlockDocker()
@@ -879,15 +899,12 @@ func TestAdoptSupersedesToolEdit(t *testing.T) {
 	if v, err := h.st.LatestVersion(ctx); err != nil || v.Kind != store.KindDriftAdopt {
 		t.Fatalf("latest version = %+v, %v", v, err)
 	}
-	if got, err := h.st.GetToolEdit(ctx, e.ID); err != nil || got.Status != store.ToolEditSuperseded {
+	if got, err := h.st.GetToolEdit(ctx, e.ID); err != nil || got.Status != store.ToolEditOverwritten || !slices.Equal(got.Added, e.Added) {
 		t.Fatalf("old edit = %+v, %v", got, err)
 	}
-	if got, err := h.st.GetDriftEvent(ctx, notice.ID); err != nil || got.Resolution != store.DriftCleared {
-		t.Fatalf("notice = %+v, %v", got, err)
-	}
 	h.srv.ScanDrift(ctx)
-	if evs := h.openDrift(); len(evs) != 0 {
-		t.Fatalf("open drift = %+v, want none", evs)
+	if evs := h.openDrift(); len(evs) != 1 || evs[0].ID != notice.ID {
+		t.Fatalf("open drift = %+v, want the FORWARD notice %d only", evs, notice.ID)
 	}
 }
 

@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,7 +18,7 @@ const (
 	ToolEditWatching    ToolEditStatus = "watching"    // confirmed; scans check it against the live chain
 	ToolEditOverwritten ToolEditStatus = "overwritten" // the tool undid it
 	ToolEditDismissed   ToolEditStatus = "dismissed"   // the operator dismissed the notice
-	ToolEditSuperseded  ToolEditStatus = "superseded"  // a newer edit to the same chain replaced it
+	ToolEditSuperseded  ToolEditStatus = "superseded"  // newer versions took over or undid all of it
 )
 
 func (st ToolEditStatus) valid() bool {
@@ -31,7 +31,9 @@ func (st ToolEditStatus) valid() bool {
 
 // ToolEdit is one owner's edit to one chain made by a version. Before and After are the
 // whole chain, Added and Removed the tool-owned rules the edit added and removed, all as
-// canonical rule lines.
+// canonical rule lines. A newer confirmed version that takes over or undoes some of those
+// rules reduces Added and Removed (and After with them, see ToolEditReduction): they hold
+// what is still the edit's to watch.
 type ToolEdit struct {
 	ID, VersionID                 int64
 	Owner, Table, Chain           string
@@ -103,96 +105,56 @@ func (s *Store) InsertToolEdits(ctx context.Context, versionID int64, edits []Ne
 	})
 }
 
-// ActivateToolEdits makes a confirmed version's pending edits watching. In the same
-// transaction, every watching or overwritten edit on the same (owner, table, chain) as one
-// of them becomes superseded; those are returned so the caller can resolve their drift events.
-func (s *Store) ActivateToolEdits(ctx context.Context, versionID int64) ([]ToolEdit, error) {
+// ToolEditReduction is what a newer confirmed version leaves of an older watching or
+// overwritten edit to a chain it changed: the edit's remaining After, Added and Removed, or
+// nothing at all (Supersede).
+type ToolEditReduction struct {
+	ID                    int64
+	After, Added, Removed []string
+	Supersede             bool
+}
+
+// ActivateToolEdits makes a confirmed version's pending edits watching and, in the same
+// transaction, applies reductions to older edits. A reduction applies only to an edit that
+// is still watching or overwritten and belongs to a version older than versionID; any other
+// is skipped. Superseded edits are returned so the caller can resolve their drift events;
+// reduced ones keep their status.
+func (s *Store) ActivateToolEdits(ctx context.Context, versionID int64, reductions []ToolEditReduction) ([]ToolEdit, error) {
 	var superseded []ToolEdit
 	err := s.writeTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		superseded, err = s.supersede(ctx, tx, supersedeByPendingSQL, versionID, string(ToolEditPending))
-		if err != nil {
-			return err
+		now := s.Now()
+		for _, r := range reductions {
+			e, err := scanToolEdit(tx.QueryRowContext(ctx, `SELECT `+toolEditColumns+` FROM tool_edits
+				WHERE id = ? AND version_id < ? AND status IN (?, ?)`,
+				r.ID, versionID, string(ToolEditWatching), string(ToolEditOverwritten)))
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if r.Supersede {
+				if _, err := tx.ExecContext(ctx, `UPDATE tool_edits SET status = ?, updated_at = ? WHERE id = ?`,
+					string(ToolEditSuperseded), fmtTime(now), e.ID); err != nil {
+					return err
+				}
+				e.Status, e.UpdatedAt = ToolEditSuperseded, now
+				superseded = append(superseded, e)
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE tool_edits SET after_text = ?, added_text = ?, removed_text = ?,
+				updated_at = ? WHERE id = ?`, joinLines(r.After), joinLines(r.Added), joinLines(r.Removed), fmtTime(now), e.ID); err != nil {
+				return err
+			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE tool_edits SET status = ?, updated_at = ? WHERE version_id = ? AND status = ?`,
-			string(ToolEditWatching), fmtTime(s.Now()), versionID, string(ToolEditPending))
+		_, err := tx.ExecContext(ctx, `UPDATE tool_edits SET status = ?, updated_at = ? WHERE version_id = ? AND status = ?`,
+			string(ToolEditWatching), fmtTime(now), versionID, string(ToolEditPending))
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return superseded, nil
-}
-
-// SupersedeToolEditsInChains marks superseded every watching or overwritten edit, of any
-// owner, to one of chains ({table, chain}) that a version older than versionID recorded: a
-// confirmed version that changes a chain replaces the older edits to it, even when it
-// records no tool edit itself. The superseded edits are returned so the caller can resolve
-// their drift events.
-func (s *Store) SupersedeToolEditsInChains(ctx context.Context, versionID int64, chains [][2]string) ([]ToolEdit, error) {
-	if len(chains) == 0 {
-		return nil, nil
-	}
-	list, err := json.Marshal(chains)
-	if err != nil {
-		return nil, err
-	}
-	var superseded []ToolEdit
-	err = s.writeTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		superseded, err = s.supersede(ctx, tx, supersedeInChainsSQL, versionID, string(list))
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return superseded, nil
-}
-
-// The two supersede selections. Each is a complete constant statement; the first two
-// placeholders are the watching and overwritten statuses, the rest are the caller's.
-const (
-	supersedeByPendingSQL = `SELECT ` + toolEditColumns + ` FROM tool_edits o
-		WHERE o.status IN (?, ?) AND EXISTS (SELECT 1 FROM tool_edits p WHERE p.version_id = ? AND p.status = ?
-			AND p.owner = o.owner AND p.tbl = o.tbl AND p.chain = o.chain) ORDER BY o.id`
-	// The chains arrive as one JSON array of [table, chain] pairs.
-	supersedeInChainsSQL = `SELECT ` + toolEditColumns + ` FROM tool_edits o
-		WHERE o.status IN (?, ?) AND o.version_id < ? AND EXISTS (SELECT 1 FROM json_each(?) c
-			WHERE json_extract(c.value, '$[0]') = o.tbl AND json_extract(c.value, '$[1]') = o.chain) ORDER BY o.id`
-)
-
-// supersede marks superseded the watching or overwritten edits that query (one of the
-// constants above) selects, and returns them.
-func (s *Store) supersede(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]ToolEdit, error) {
-	rows, err := tx.QueryContext(ctx, query,
-		append([]any{string(ToolEditWatching), string(ToolEditOverwritten)}, args...)...)
-	if err != nil {
-		return nil, err
-	}
-	var out []ToolEdit
-	for rows.Next() {
-		e, err := scanToolEdit(rows)
-		if err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	now := s.Now()
-	for i := range out {
-		if _, err := tx.ExecContext(ctx, `UPDATE tool_edits SET status = ?, updated_at = ? WHERE id = ?`,
-			string(ToolEditSuperseded), fmtTime(now), out[i].ID); err != nil {
-			return nil, err
-		}
-		out[i].Status, out[i].UpdatedAt = ToolEditSuperseded, now
-	}
-	return out, nil
 }
 
 // DropPendingToolEdits deletes a version's pending edits (the apply was not confirmed).

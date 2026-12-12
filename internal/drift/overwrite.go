@@ -1,6 +1,7 @@
 package drift
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
@@ -72,6 +73,75 @@ func CheckOverwrite(e ToolEdit, live *rules.Ruleset) OverwriteCheck {
 		}
 	}
 	return res
+}
+
+// Empty reports whether nothing of the edit is left to watch.
+func (e ToolEdit) Empty() bool { return len(e.Added) == 0 && len(e.Removed) == 0 }
+
+// ReduceToolEdit returns what is left of older once a newer confirmed version that changed
+// the same chain has taken its part away. newerAdded and newerRemoved are the newer
+// version's tool edits to that chain (all owners). A rule older added leaves Added when the
+// newer version removed it, or added it again (its edit then watches it); a rule older
+// removed leaves Removed when the newer version added it back, or removed it again. Counts
+// matter: each newer rule takes one copy. After follows, so it stays Before plus what is
+// left of the delta: a rule taken from Added loses its first copy there, a rule taken from
+// Removed goes back where Before had it. changed reports whether anything was taken; older
+// itself is not modified.
+func ReduceToolEdit(older ToolEdit, newerAdded, newerRemoved []string) (reduced ToolEdit, changed bool) {
+	newer := append(append([]string(nil), newerAdded...), newerRemoved...)
+	added, removed := multisetSub(older.Added, newer), multisetSub(older.Removed, newer)
+	if len(added) == len(older.Added) && len(removed) == len(older.Removed) {
+		return older, false
+	}
+	out := older
+	out.Added, out.Removed = added, removed
+	out.After = append([]string(nil), older.After...)
+	for _, l := range multisetSub(older.Added, added) {
+		out.After = removeFirst(out.After, l)
+	}
+	for _, l := range multisetSub(older.Removed, removed) {
+		out.After = putBack(out.After, older.Before, l)
+	}
+	return out, true
+}
+
+// ReapplyBase is the chain e's delta is replayed against: After with the rules e added
+// taken out (the first copy of each) and the rules it removed put back where Before had
+// them. Everything else in After (unowned rules, other owners' rules, rules a newer version
+// took over) is in both the base and After, so a three-way merge of After onto the live
+// chain with this base replays e's own delta and nothing else.
+func ReapplyBase(e ToolEdit) []string {
+	out := append([]string(nil), e.After...)
+	for _, l := range e.Added {
+		out = removeFirst(out, l)
+	}
+	for _, l := range e.Removed {
+		out = putBack(out, e.Before, l)
+	}
+	return out
+}
+
+// removeFirst returns lines without the first copy of l.
+func removeFirst(lines []string, l string) []string {
+	if i := slices.Index(lines, l); i >= 0 {
+		return slices.Delete(lines, i, i+1)
+	}
+	return lines
+}
+
+// putBack inserts l into lines right after the nearest rule that precedes l in before and
+// is in lines, or at the top if there is none.
+func putBack(lines, before []string, l string) []string {
+	pos := 0
+	if j := slices.Index(before, l); j >= 0 {
+		for p := j - 1; p >= 0; p-- {
+			if i := slices.Index(lines, before[p]); i >= 0 {
+				pos = i + 1
+				break
+			}
+		}
+	}
+	return slices.Insert(lines, pos, l)
 }
 
 func touchedKeys(touched []rules.ChainChange) []chainKey {

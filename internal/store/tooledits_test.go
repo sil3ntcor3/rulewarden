@@ -36,7 +36,7 @@ func TestToolEditsActivate(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].VersionID != v {
 		t.Fatalf("pending = %+v, %v", got, err)
 	}
-	sup, err := s.ActivateToolEdits(ctx, v)
+	sup, err := s.ActivateToolEdits(ctx, v, nil)
 	if err != nil || len(sup) != 0 {
 		t.Fatalf("activate = %+v, %v", sup, err)
 	}
@@ -56,67 +56,12 @@ func TestToolEditsActivate(t *testing.T) {
 	}
 }
 
-func TestToolEditsSupersede(t *testing.T) {
-	s, clk := openTest(t)
-	ctx := context.Background()
-	v1 := toolEditVersion(t, s)
-	if err := s.InsertToolEdits(ctx, v1, []NewToolEdit{dockerEdit("DOCKER"), dockerEdit("DOCKER-USER")}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ActivateToolEdits(ctx, v1); err != nil {
-		t.Fatal(err)
-	}
-	clk.Advance(1)
-	v2 := toolEditVersion(t, s)
-	if err := s.InsertToolEdits(ctx, v2, []NewToolEdit{dockerEdit("DOCKER")}); err != nil {
-		t.Fatal(err)
-	}
-	sup, err := s.ActivateToolEdits(ctx, v2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sup) != 1 || sup[0].VersionID != v1 || sup[0].Chain != "DOCKER" || sup[0].Status != ToolEditSuperseded {
-		t.Fatalf("superseded = %+v", sup)
-	}
-	w, _ := s.ListToolEdits(ctx, ToolEditWatching)
-	if len(w) != 2 {
-		t.Fatalf("watching = %+v, want v1 DOCKER-USER and v2 DOCKER", w)
-	}
-	for _, e := range w {
-		if e.Chain == "DOCKER-USER" && e.VersionID != v1 {
-			t.Errorf("DOCKER-USER row touched: %+v", e)
-		}
-	}
-}
-
-func TestToolEditsSupersedeOverwritten(t *testing.T) {
-	s, _ := openTest(t)
-	ctx := context.Background()
-	v1 := toolEditVersion(t, s)
-	_ = s.InsertToolEdits(ctx, v1, []NewToolEdit{dockerEdit("DOCKER")})
-	_, _ = s.ActivateToolEdits(ctx, v1)
-	w, _ := s.ListToolEdits(ctx, ToolEditWatching)
-	ev, err := s.InsertDriftEvent(ctx, "overwrite:docker/nat/DOCKER", "x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetToolEditStatus(ctx, w[0].ID, ToolEditOverwritten, ev.ID); err != nil {
-		t.Fatal(err)
-	}
-	v2 := toolEditVersion(t, s)
-	_ = s.InsertToolEdits(ctx, v2, []NewToolEdit{dockerEdit("DOCKER")})
-	sup, err := s.ActivateToolEdits(ctx, v2)
-	if err != nil || len(sup) != 1 || sup[0].DriftEventID != ev.ID {
-		t.Fatalf("superseded = %+v, %v", sup, err)
-	}
-}
-
 func TestToolEditsDropPending(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
 	v1 := toolEditVersion(t, s)
 	_ = s.InsertToolEdits(ctx, v1, []NewToolEdit{dockerEdit("DOCKER")})
-	_, _ = s.ActivateToolEdits(ctx, v1)
+	_, _ = s.ActivateToolEdits(ctx, v1, nil)
 	v2 := toolEditVersion(t, s)
 	_ = s.InsertToolEdits(ctx, v2, []NewToolEdit{dockerEdit("DOCKER"), dockerEdit("DOCKER-USER")})
 	if err := s.DropPendingToolEdits(ctx, v2); err != nil {
@@ -200,69 +145,6 @@ func TestMigration0003FromExistingDB(t *testing.T) {
 	}
 }
 
-func TestSupersedeToolEditsInChains(t *testing.T) {
-	s, clk := openTest(t)
-	ctx := context.Background()
-	v1 := toolEditVersion(t, s)
-	ufw := dockerEdit("DOCKER")
-	ufw.Owner = "ufw" // a second owner's edit to the same chain
-	if err := s.InsertToolEdits(ctx, v1, []NewToolEdit{dockerEdit("DOCKER"), ufw, dockerEdit("DOCKER-USER"), dockerEdit("POSTROUTING")}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ActivateToolEdits(ctx, v1); err != nil {
-		t.Fatal(err)
-	}
-	all, _ := s.ListToolEdits(ctx)
-	// DOCKER-USER was overwritten, POSTROUTING dismissed.
-	if err := s.SetToolEditStatus(ctx, all[2].ID, ToolEditOverwritten, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetToolEditStatus(ctx, all[3].ID, ToolEditDismissed, 0); err != nil {
-		t.Fatal(err)
-	}
-	clk.Advance(1)
-	// v2 records its own (watching) edit to DOCKER, which the call must leave alone.
-	v2 := toolEditVersion(t, s)
-	if err := s.InsertToolEdits(ctx, v2, []NewToolEdit{dockerEdit("DOCKER")}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ActivateToolEdits(ctx, v2); err != nil {
-		t.Fatal(err)
-	}
-	sup, err := s.SupersedeToolEditsInChains(ctx, v2, [][2]string{{"nat", "DOCKER"}, {"nat", "DOCKER-USER"}, {"nat", "POSTROUTING"}, {"filter", "DOCKER"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// ActivateToolEdits already superseded docker's DOCKER row; ufw's and DOCKER-USER remain.
-	if len(sup) != 2 || sup[0].ID != all[1].ID || sup[1].ID != all[2].ID || sup[0].Status != ToolEditSuperseded || sup[1].DriftEventID != 0 {
-		t.Fatalf("superseded = %+v", sup)
-	}
-	for id, want := range map[int64]ToolEditStatus{all[0].ID: ToolEditSuperseded, all[1].ID: ToolEditSuperseded,
-		all[2].ID: ToolEditSuperseded, all[3].ID: ToolEditDismissed} {
-		if g, err := s.GetToolEdit(ctx, id); err != nil || g.Status != want {
-			t.Errorf("edit %d = %+v, %v; want %s", id, g, err, want)
-		}
-	}
-	if w, _ := s.ListToolEdits(ctx, ToolEditWatching); len(w) != 1 || w[0].VersionID != v2 {
-		t.Fatalf("watching = %+v, want v2's edit only", w)
-	}
-	// Only older edits are superseded: a newer version's edit to the chain stays.
-	clk.Advance(1)
-	v3 := toolEditVersion(t, s)
-	if err := s.InsertToolEdits(ctx, v3, []NewToolEdit{dockerEdit("DOCKER-USER")}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ActivateToolEdits(ctx, v3); err != nil {
-		t.Fatal(err)
-	}
-	if sup, err := s.SupersedeToolEditsInChains(ctx, v2, [][2]string{{"nat", "DOCKER-USER"}}); err != nil || len(sup) != 0 {
-		t.Fatalf("newer edit superseded: %+v, %v", sup, err)
-	}
-	if sup, err := s.SupersedeToolEditsInChains(ctx, v2, nil); err != nil || len(sup) != 0 {
-		t.Fatalf("no chains: %+v, %v", sup, err)
-	}
-}
-
 func TestToolEditDeletedRoundTrip(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := context.Background()
@@ -277,5 +159,71 @@ func TestToolEditDeletedRoundTrip(t *testing.T) {
 	got, err := s.ListToolEdits(ctx)
 	if err != nil || len(got) != 2 || !got[0].Deleted || got[1].Deleted || len(got[0].After) != 0 || len(got[1].After) != 0 {
 		t.Fatalf("edits = %+v, %v", got, err)
+	}
+}
+
+// ActivateToolEdits applies the reductions the caller worked out to older watching or
+// overwritten edits, in the same transaction as it activates the version's own edits.
+func TestToolEditsActivateReduces(t *testing.T) {
+	s, clk := openTest(t)
+	ctx := context.Background()
+	v1 := toolEditVersion(t, s)
+	if err := s.InsertToolEdits(ctx, v1, []NewToolEdit{dockerEdit("DOCKER"), dockerEdit("DOCKER-USER"), dockerEdit("POSTROUTING"), dockerEdit("OUTPUT")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ActivateToolEdits(ctx, v1, nil); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := s.ListToolEdits(ctx)
+	ev, err := s.InsertDriftEvent(ctx, "overwrite:nat/DOCKER-USER", "- x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetToolEditStatus(ctx, old[1].ID, ToolEditOverwritten, ev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetToolEditStatus(ctx, old[2].ID, ToolEditDismissed, 0); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(1)
+	v2 := toolEditVersion(t, s)
+	if err := s.InsertToolEdits(ctx, v2, []NewToolEdit{dockerEdit("DOCKER")}); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := s.ListToolEdits(ctx, ToolEditPending)
+	reduced := ToolEditReduction{ID: old[0].ID, After: []string{"-A DOCKER -j RETURN", "-A DOCKER -j LOG"},
+		Added: []string{"-A DOCKER -j LOG"}, Removed: []string{"-A DOCKER -j ACCEPT"}}
+	sup, err := s.ActivateToolEdits(ctx, v2, []ToolEditReduction{
+		reduced,
+		{ID: old[1].ID, Supersede: true},
+		{ID: old[2].ID, Supersede: true},  // dismissed: final, left alone
+		{ID: mine[0].ID, Supersede: true}, // not older than v2: left alone
+		{ID: 9999, Supersede: true},       // gone: ignored
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sup) != 1 || sup[0].ID != old[1].ID || sup[0].Status != ToolEditSuperseded || sup[0].DriftEventID != ev.ID {
+		t.Fatalf("superseded = %+v", sup)
+	}
+	g, err := s.GetToolEdit(ctx, old[0].ID)
+	if err != nil || g.Status != ToolEditWatching || !reflect.DeepEqual(g.After, reduced.After) ||
+		!reflect.DeepEqual(g.Added, reduced.Added) || !reflect.DeepEqual(g.Removed, reduced.Removed) ||
+		!reflect.DeepEqual(g.Before, old[0].Before) || !g.UpdatedAt.After(old[0].UpdatedAt) {
+		t.Fatalf("reduced edit = %+v, %v", g, err)
+	}
+	for id, want := range map[int64]ToolEditStatus{old[1].ID: ToolEditSuperseded, old[2].ID: ToolEditDismissed,
+		old[3].ID: ToolEditWatching, mine[0].ID: ToolEditWatching} {
+		if g, err := s.GetToolEdit(ctx, id); err != nil || g.Status != want {
+			t.Errorf("edit %d = %+v, %v; want %s", id, g, err, want)
+		}
+	}
+	// A reduction of an edit that is no longer watched changes nothing.
+	v3 := toolEditVersion(t, s)
+	if _, err := s.ActivateToolEdits(ctx, v3, []ToolEditReduction{{ID: old[2].ID, Added: []string{"x"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.GetToolEdit(ctx, old[2].ID); !reflect.DeepEqual(g.Added, old[2].Added) {
+		t.Fatalf("dismissed edit changed: %+v", g)
 	}
 }

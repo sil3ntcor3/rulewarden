@@ -16,11 +16,13 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
 
-// Tool overwrote your edit (spec §6.1). An apply that changes a tool's rules in a tool-owned
-// chain records the edit; once the version is confirmed every drift scan checks that the
-// user's added and removed rules are still as they were, and opens an overwrite drift event
-// when the tool undid them. Overwrite events are informational: they never take part in
-// managed drift (syncDrift, Adopt, Discard, the apply gate).
+// Tool overwrote your edit (spec §6.1). An apply that changes a tool's rules (in a
+// tool-owned chain, or a tool's rules in a built-in chain, such as Docker's jumps in FORWARD)
+// records the edit; once the version is confirmed every drift scan checks that the user's
+// added and removed rules are still as they were, and opens an overwrite drift event when
+// the tool undid them. A newer confirmed version takes away from an older edit only the
+// rules its own tool edits touch. Overwrite events are informational: they never take part
+// in managed drift (syncDrift, Adopt, Discard, the apply gate).
 
 // overwriteScope is the drift event scope of an overwritten edit.
 func overwriteScope(table, chain string) string { return "overwrite:" + table + "/" + chain }
@@ -51,9 +53,9 @@ func (s *Server) recordToolEdits(ctx context.Context, versionID int64, ls *liveS
 
 // settleToolEdits finishes a version's pending tool edits when its apply ends: a confirmed
 // version's edits are watched from now on, any other outcome drops them. A confirmed version
-// also supersedes every older edit, of any owner, to a chain it changed (even one that only
-// changed unowned rules there), and their notices are resolved as cleared. The caller holds
-// s.reconcile.
+// also reduces the older watched edits to the chains it changed (see toolEditReductions);
+// an older edit left with nothing to watch is superseded and its notice resolved. The
+// caller holds s.reconcile.
 func (s *Server) settleToolEdits(ctx context.Context, versionID int64, confirmed bool) {
 	if !confirmed {
 		if err := s.Store.DropPendingToolEdits(ctx, versionID); err != nil {
@@ -61,42 +63,101 @@ func (s *Server) settleToolEdits(ctx context.Context, versionID int64, confirmed
 		}
 		return
 	}
-	superseded, err := s.Store.ActivateToolEdits(ctx, versionID)
+	reductions, err := s.toolEditReductions(ctx, versionID)
+	if err != nil {
+		s.Log.Warn("tool edits: work out reductions", "version", versionID, "err", err)
+		reductions = nil // still activate the version's own edits
+	}
+	superseded, err := s.Store.ActivateToolEdits(ctx, versionID, reductions)
 	if err != nil {
 		s.Log.Warn("tool edits: activate", "version", versionID, "err", err)
 		return
 	}
-	if v, err := s.Store.GetVersion(ctx, versionID); err != nil {
-		s.Log.Warn("tool edits: read the confirmed version", "version", versionID, "err", err)
-	} else {
-		chains := make([][2]string, 0, len(v.ChangeSet.Changes))
-		for _, ch := range v.ChangeSet.Changes {
-			chains = append(chains, [2]string{ch.Table, ch.Chain})
-		}
-		s.supersedeInChains(ctx, versionID, chains)
-	}
-	s.clearSuperseded(ctx, superseded)
+	s.clearSuperseded(ctx, superseded, versionID)
 }
 
-// supersedeInChains supersedes the older tool edits, of any owner, to chains that the
-// confirmed version versionID changed, and resolves their notices as cleared. The caller
-// holds s.reconcile.
-func (s *Server) supersedeInChains(ctx context.Context, versionID int64, chains [][2]string) {
-	superseded, err := s.Store.SupersedeToolEditsInChains(ctx, versionID, chains)
+// toolEditReductions works out what the confirmed version versionID leaves of the older
+// watching or overwritten edits to the chains it changed. Only the version's own tool edits
+// (its pending rows) take anything away, rule by rule (drift.ReduceToolEdit): a version
+// that changes only unowned rules, or a hook, in a chain leaves the older edits there as
+// they are. A version that deletes a chain supersedes every older edit to it, and one that
+// creates a chain supersedes the older edits that deleted it.
+func (s *Server) toolEditReductions(ctx context.Context, versionID int64) ([]store.ToolEditReduction, error) {
+	edits, err := s.Store.ListToolEdits(ctx, store.ToolEditPending, store.ToolEditWatching, store.ToolEditOverwritten)
 	if err != nil {
-		s.Log.Warn("tool edits: supersede by chain", "version", versionID, "err", err)
-		return
+		return nil, err
 	}
-	s.clearSuperseded(ctx, superseded)
+	v, err := s.Store.GetVersion(ctx, versionID)
+	if err != nil {
+		return nil, err
+	}
+	type key struct{ table, chain string }
+	created, deleted := map[key]bool{}, map[key]bool{}
+	for _, ch := range v.ChangeSet.Changes {
+		switch ch.Op {
+		case rules.OpCreate:
+			created[key{ch.Table, ch.Chain}] = true
+		case rules.OpDelete:
+			deleted[key{ch.Table, ch.Chain}] = true
+		}
+	}
+	type delta struct{ added, removed []string }
+	newer := map[key]*delta{}
+	for _, e := range edits {
+		if e.VersionID == versionID && e.Status == store.ToolEditPending {
+			k := key{e.Table, e.Chain}
+			if newer[k] == nil {
+				newer[k] = &delta{}
+			}
+			newer[k].added = append(newer[k].added, e.Added...)
+			newer[k].removed = append(newer[k].removed, e.Removed...)
+		}
+	}
+	var out []store.ToolEditReduction
+	for _, e := range edits {
+		if e.VersionID >= versionID || e.Status == store.ToolEditPending {
+			continue
+		}
+		k := key{e.Table, e.Chain}
+		if deleted[k] || (e.Deleted && created[k]) {
+			out = append(out, store.ToolEditReduction{ID: e.ID, Supersede: true})
+			continue
+		}
+		n := newer[k]
+		if n == nil {
+			continue
+		}
+		r, changed := drift.ReduceToolEdit(driftEdit(e), n.added, n.removed)
+		if changed {
+			out = append(out, store.ToolEditReduction{ID: e.ID, After: r.After, Added: r.Added, Removed: r.Removed, Supersede: r.Empty()})
+		}
+	}
+	return out, nil
 }
 
-// clearSuperseded resolves the open notices of superseded tool edits as cleared.
-func (s *Server) clearSuperseded(ctx context.Context, superseded []store.ToolEdit) {
+// driftEdit is e as internal/drift sees it.
+func driftEdit(e store.ToolEdit) drift.ToolEdit {
+	return drift.ToolEdit{Owner: e.Owner, Table: e.Table, Chain: e.Chain,
+		Before: e.Before, After: e.After, Added: e.Added, Removed: e.Removed, Deleted: e.Deleted}
+}
+
+// clearSuperseded resolves the open notices of edits that the confirmed version versionID
+// superseded as cleared into that version, audited with "superseded_by". An edit with no
+// notice has nothing to resolve.
+func (s *Server) clearSuperseded(ctx context.Context, superseded []store.ToolEdit, versionID int64) {
 	for _, e := range superseded {
-		if e.DriftEventID != 0 {
-			ev := store.DriftEvent{ID: e.DriftEventID, Scope: overwriteScope(e.Table, e.Chain)}
-			s.resolveDrift(ctx, ev, store.DriftCleared, audit.DriftCleared, 0, 0)
+		if e.DriftEventID == 0 {
+			continue
 		}
+		if err := s.Store.ResolveDriftEvent(ctx, e.DriftEventID, store.DriftCleared, 0, versionID); err != nil {
+			if !errors.Is(err, store.ErrConflict) && !isNotFound(err) {
+				s.Log.Warn("overwrite: resolve superseded", "err", err)
+			}
+			continue
+		}
+		s.auditEvent(ctx, audit.Event{ActorName: "drift-scan", Type: audit.DriftCleared, Target: e.Table + "/" + e.Chain,
+			Details: map[string]any{"event": e.DriftEventID, "scope": overwriteScope(e.Table, e.Chain), "owner": e.Owner,
+				"since": "v" + strconv.FormatInt(e.VersionID, 10), "superseded_by": "v" + strconv.FormatInt(versionID, 10)}})
 	}
 }
 
@@ -122,8 +183,7 @@ func (s *Server) syncOverwrites(ctx context.Context, ls *liveState) {
 		openByID[ev.ID] = ev
 	}
 	for _, e := range edits {
-		c := drift.CheckOverwrite(drift.ToolEdit{Owner: e.Owner, Table: e.Table, Chain: e.Chain,
-			Before: e.Before, After: e.After, Added: e.Added, Removed: e.Removed, Deleted: e.Deleted}, ls.RS)
+		c := drift.CheckOverwrite(driftEdit(e), ls.RS)
 		ev, isOpen := openByID[e.DriftEventID]
 		switch {
 		case c.Overwritten() && isOpen:
@@ -185,20 +245,22 @@ func overwriteText(c drift.OverwriteCheck) string {
 	return b.String()
 }
 
-// ReapplyChain replays a tool edit (before → after, one canonical rule per line) onto the
-// chain as it is live now, with diff.MergeReapply(ours=after, base=before, theirs=live):
-// everything the tool, or anyone else, changed since before is kept, and a user's rule that
-// is still live is kept once and keeps its place relative to the tool's rules. The result
-// has the live chain's name and policy. A "remove-missing" conflict is a rule both the edit
-// and the tool removed: that is agreement, and the rule stays absent. Any other conflict is
-// returned with a nil chain (the merge reports no other kind today).
-func ReapplyChain(live *rules.Chain, before, after []string) (*rules.Chain, []diff.Conflict, error) {
+// ReapplyChain replays a tool edit onto the chain as it is live now, with
+// diff.MergeReapply(ours, base, theirs=live): everything that changed between base and the
+// live chain is kept, and a rule of ours that is still live is kept once and keeps its place
+// relative to the tool's rules. ours is the chain right after the edit and base the same
+// chain with only the edit's own (remaining) delta undone (drift.ReapplyBase), so nothing but
+// that delta is replayed. The result has the live chain's name and policy. A
+// "remove-missing" conflict is a rule both the edit and the tool removed: that is agreement,
+// and the rule stays absent. Any other conflict is returned with a nil chain (the merge
+// reports no other kind today).
+func ReapplyChain(live *rules.Chain, base, ours []string) (*rules.Chain, []diff.Conflict, error) {
 	theirs := rulesText(live)
 	byText := make(map[string]*rules.Rule, len(theirs))
 	for i, t := range theirs {
 		byText[t] = live.Rules[i]
 	}
-	merged, all := diff.MergeReapply(after, before, theirs)
+	merged, all := diff.MergeReapply(ours, base, theirs)
 	var conflicts []diff.Conflict
 	for _, c := range all {
 		if c.Kind != "remove-missing" {
@@ -294,10 +356,12 @@ func (s *Server) openOverwriteEdit(w http.ResponseWriter, r *http.Request) (stor
 	return store.ToolEdit{}, false
 }
 
-// overwriteReapply adds the user's overwritten edit, replayed onto the chain as it is now, to
-// their draft. Nothing is applied: the draft goes through the normal review, owner
-// acknowledgement, lockout analysis and rollback timer. The notice stays open until the
-// re-apply is confirmed, which records a newer edit that supersedes it.
+// overwriteReapply adds what is left of the user's overwritten edit, replayed onto the chain
+// as it is now, to their draft. Nothing is applied: the draft goes through the normal
+// review, owner acknowledgement, lockout analysis and rollback timer. The notice stays open
+// until the re-apply is confirmed: its newer edit then takes the replayed rules over, which
+// supersedes the old edit (or, if part of it was still live, reduces it, and the next scan
+// clears the notice).
 func (s *Server) overwriteReapply(w http.ResponseWriter, r *http.Request) {
 	s.reconcile.Lock() // no scan or confirm changes the row meanwhile
 	defer s.reconcile.Unlock()
@@ -337,7 +401,7 @@ func (s *Server) overwriteReapply(w http.ResponseWriter, r *http.Request) {
 		s.commit(w, r, d, "/draft", "Deleting "+key+" again is in your draft. Remove any rules that jump to it in the same draft, then review and apply as usual.")
 		return
 	}
-	c, conflicts, err := ReapplyChain(lc, e.Before, e.After)
+	c, conflicts, err := ReapplyChain(lc, drift.ReapplyBase(driftEdit(e)), e.After)
 	if err != nil {
 		redirectFlash(w, r, "/drift", flashFit("Can't re-apply: ", err.Error(), "."))
 		return

@@ -359,11 +359,9 @@ func (s *Server) driftAdopt(w http.ResponseWriter, r *http.Request) {
 	s.syncDrift(r.Context(), d) // make sure every adopted item has an event
 	var text strings.Builder
 	var scopes []string
-	var chains [][2]string
 	for _, it := range act {
 		text.WriteString(it.Text())
 		scopes = append(scopes, it.Scope())
-		chains = append(chains, [2]string{it.Table, it.Chain})
 	}
 	v, err := s.Store.InsertVersion(r.Context(), store.NewVersion{
 		ParentID: d.Confirmed.ID, Kind: store.KindDriftAdopt, Status: store.StatusConfirmed,
@@ -388,7 +386,8 @@ func (s *Server) driftAdopt(w http.ResponseWriter, r *http.Request) {
 		}
 		s.backoff.ClearScope(ev.Scope)
 	}
-	s.supersedeInChains(r.Context(), v.ID, chains) // the adopted version changed these chains
+	// Tool edits are left as they are: Adopt takes in managed and hook drift only, never a
+	// tool's rules, so the adopted version takes nothing of an older tool edit over.
 	s.audit(r, audit.DriftAdopted, "v"+strconv.FormatInt(v.ID, 10), map[string]any{
 		"scopes": scopes, "comment": comment, "since": "v" + strconv.FormatInt(d.Confirmed.ID, 10), "diff": text.String()})
 	redirectFlash(w, r, "/history/"+strconv.FormatInt(v.ID, 10), "Drift adopted as v"+strconv.FormatInt(v.ID, 10)+". Nothing was applied to the kernel."+persistedNote(o))

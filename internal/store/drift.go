@@ -30,7 +30,7 @@ type DriftEvent struct {
 	Resolution DriftResolution
 	ResolvedBy int64
 	ResolvedAt time.Time
-	VersionID  int64 // version the drift was resolved into (adopt), 0 otherwise
+	VersionID  int64 // version the drift was resolved into (adopt; for an overwrite notice, the version that superseded it), 0 otherwise
 }
 
 // DriftFilter selects drift events.
