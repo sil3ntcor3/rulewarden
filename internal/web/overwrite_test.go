@@ -731,6 +731,9 @@ func TestDriftPageShowsOverwriteGroup(t *testing.T) {
 		!strings.Contains(body, overwriteURL(e.ID, "reapply")) || !strings.Contains(body, overwriteURL(e.ID, "dismiss")) {
 		t.Fatalf("operator view\n%s", excerpt(body))
 	}
+	if !strings.Contains(body, "when Docker restarted, or after a reboot") {
+		t.Fatalf("the notice does not name a reboot as a cause\n%s", excerpt(body))
+	}
 	if i, j := strings.Index(body, "Tool overwrote your edit"), strings.Index(body, "Tool-owned changes"); i > j {
 		t.Fatal("the overwrite group should come before the tool-owned changes")
 	}

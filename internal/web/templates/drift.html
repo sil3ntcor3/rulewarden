@@ -54,7 +54,7 @@
 
 {{if .Overwrites}}
 <h2>Tool overwrote your edit</h2>
-<p>You changed rules another tool manages, and the tool has since undone part of that change (for example when Docker restarted). Such edits are runtime only. Re-apply the change through a draft, or dismiss the notice if you no longer need it; a dismissed change is not watched again.</p>
+<p>You changed rules another tool manages, and the tool has since undone part of that change (for example when Docker restarted, or after a reboot: rulewarden does not restore such edits at start-up). Such edits are runtime only. Re-apply the change through a draft, or dismiss the notice if you no longer need it; a dismissed change is not watched again.</p>
 {{range .Overwrites}}
 <h3>{{.OwnerLabel}} overwrote your change from v{{.Version}} in {{.Table}}/{{.Chain}}</h3>
 <p class="muted">First seen {{ago .FirstSeen}}. Lines marked − are your rules that are missing; + are rules you removed that are back.</p>

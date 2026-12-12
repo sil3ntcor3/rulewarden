@@ -355,8 +355,8 @@ The gate is computed from each request's live state and is web-only (the executo
 enforce it). An acknowledgement is dropped, and the drop audited as `settings.changed` by
 `drift-scan`, after the tool has been absent for 3 consecutive scans.
 
-**Tool overwrote your edit.** When an apply changes tool-owned rules in a tool-owned chain, web
-records the edit: for each (owner, table, chain), the chain as it was live when the apply passed
+**Tool overwrote your edit.** When an apply changes tool-owned rules, in a tool-owned chain or
+in a built-in chain (for example Docker's jumps in `FORWARD`), web records the edit: for each (owner, table, chain), the chain as it was live when the apply passed
 its freshness check (not the parent version, because Docker's churn between versions is not the
 user's edit), the chain as the apply observed it, the tool-owned rules added and removed, and a
 `Deleted` flag when the edit removed the chain. The row is pending until the version is
@@ -368,18 +368,34 @@ deleted it. Docker adding or removing its own rules is never a notice. An overwr
 event with scope `overwrite:<table>/<chain>` and class `overwrite`, audited as `drift.detected`
 with `class: "overwrite"`, the owner and `since: v<version>`. The notice reads "Docker overwrote
 your change from v43 in nat/DOCKER" and lists the missing rules (−) and the returned ones (+). If
-someone redoes the edit by hand, the row goes back to watching and the event is resolved as
-`cleared`.
+someone redoes the edit by hand (or a Re-apply leaves nothing of it missing), the row goes back
+to watching and the event is resolved as `cleared`. Tool-owned edits are runtime only: the
+start-up restore does not restore them, so after a reboot every watched edit shows as
+overwritten.
 
 - Overwrite events are never actionable drift: they are excluded from managed drift (the sync that resolves events),
   Adopt and its fingerprint, Discard, hook repair and the apply gate. The banner still counts them
   as open events. Only the overwrite check opens and resolves them.
-- **Supersede.** Any later confirmed version (an apply, a revert, a discard or an Adopt) that
-  changes a chain supersedes the older notices for that chain, whatever the owner and even when it
-  only changed unowned rules there. Their events are resolved as `cleared`.
+- **Reduction.** A later confirmed version (an apply, a revert or a discard, all through the
+  confirm path) takes away from each older watched or overwritten edit to the same chain only
+  what its own tool edits there touch: a rule the older edit added leaves it when the newer
+  version removes that rule or adds it again (its own edit then watches it), and a rule the older
+  edit removed leaves it when the newer version adds it back or removes it again. Counts matter,
+  and the stored after-chain follows. What is left keeps its status and is still watched, so two
+  edits to one chain lost together (a reboot) are two notices. An edit left with nothing is
+  `superseded`; its open event is resolved as `cleared` into the superseding version and audited
+  as `drift.cleared` with `superseded_by: v<version>`. A version that deletes the chain supersedes
+  every older edit to it, and one that creates it again supersedes the edit that deleted it. A
+  version that changes only unowned rules, or a hook (a Move into `RW-FORWARD` that adds the hook
+  to `DOCKER-USER`), takes nothing away, and neither does an Adopt (it adopts managed and hook
+  drift only, never a tool's rules).
 - **Re-apply my change** (`POST /drift/overwrite/{id}/reapply`, operator) adds the chain to the
-  user's draft; it applies nothing. The draft is the user's edit replayed onto the chain as it
-  is live now (`diff.MergeReapply`), so everything the tool changed since is kept. A rule that both
+  user's draft; it applies nothing. The draft is what is left of the user's edit replayed onto
+  the chain as it is live now (`diff.MergeReapply` with the stored after-chain as ours and, as
+  base, the after-chain with only that remaining delta undone), so everything the tool changed
+  since is kept and nothing but the edit replays: an unowned rule that came with the same version
+  and was deleted since is not put back. Once the re-apply is confirmed, its own edit takes the
+  replayed rules over, so each rule is watched by one edit only. A rule that both
   the edit and the tool removed counts as agreed and stays removed, and the user's rules that are
   still live act as anchors, so the tool's rules do not slip above them. If the edit deleted the chain, the draft deletes it
   again. It refuses, and drafts nothing, when the draft already touches that chain ("finish or
@@ -402,7 +418,9 @@ scan, web compares it with the recorded tables (a SHA-256 of that text per famil
   with the setting `native.baseline_recorded`, so a table that appears later on a host that
   started with none is reported.
 - After that a new table is `added`, a missing one `removed`, and a different fingerprint
-  `changed` with a line diff. The newest 200 changes are kept.
+  `changed` with a line diff. The newest 200 changes are kept. A scan writes only when something
+  changed (or to record the baseline), and then the changes and the tables in one transaction,
+  so a failed write never records the same change twice.
 - Only `added` and `removed` are audited (`nft.table_added`, `nft.table_removed`, actor
   `drift-scan`, audit category "nft"). A VPN client rewriting its table on every reconnect would
   flood the log. There is no banner and no action: the Drift page lists the changes, newest first,

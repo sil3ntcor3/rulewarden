@@ -352,8 +352,9 @@ See §5 for the full flow. Screens involved:
 - "Tool overwrote your edit" items read "Docker overwrote your change from v43 in nat/DOCKER",
   with when it was first seen and the diff (− your rules that are missing, + rules you removed
   that are back). Operators get two buttons:
-  - **Re-apply my change** puts your edit, merged with what the tool changed since, into your
-    draft and takes you to it; it applies nothing, so the normal apply flow follows (owner
+  - **Re-apply my change** puts your edit (only the rules of it that a later version has not
+    taken over), merged with what the tool and anyone else changed since, into your draft and
+    takes you to it; it applies nothing, so the normal apply flow follows (owner
     unlocked, owner tick, rollback timer). It refuses with a message if your draft already
     touches that chain ("finish or discard your draft's changes to nat/DOCKER first"). With the
     owner locked the button is replaced by "Unlock Docker to re-apply" (admins get a link to
@@ -362,8 +363,12 @@ See §5 for the full flow. Screens involved:
   - **Dismiss** closes the notice for good, after a confirmation: the edit is not watched again,
     even if it becomes live again. It is audited as `drift.dismissed`.
 
-  A later confirmed change to the same chain replaces the notice by itself. Routine tool-owned
-  changes are informational.
+  A later confirmed change that removes, adds again or restores some of your rules takes those
+  over (it watches them from then on); the notice closes by itself once nothing of your edit is
+  left to watch. A change to other rules of the chain leaves the notice open. The page notes that
+  a Docker restart or a reboot (rulewarden does not restore these edits at start-up) is the usual
+  cause; after a reboot every watched edit is listed. Routine tool-owned changes are
+  informational.
 - **Native nftables** group: the changes to other software's tables (a VPN client's, firewalld's),
   newest first, each with a "Show changes" fold for the diff. A table that appeared or vanished is
   listed without a diff. These tables are read-only here and filter independently of iptables;

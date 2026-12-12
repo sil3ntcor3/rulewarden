@@ -9,9 +9,11 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - "Tool overwrote your edit" notices: when Docker (or another tool) undoes a rule you added or
-  removed in its chain, the Drift page says so, with **Re-apply my change** (your edit merged
-  onto the chain as it is now, drafted, never applied by itself) and **Dismiss**. A later
-  confirmed change to the chain replaces the notice.
+  removed among its rules (in its chains, or its jumps in built-in chains), for example on a
+  restart or after a reboot, the Drift page says so, with **Re-apply my change** (only your edit
+  merged onto the chain as it is now, drafted, never applied by itself) and **Dismiss**. A later
+  confirmed change takes over only the rules it touches itself; the notice closes once nothing of
+  your edit is left to watch.
 - "Move into rulewarden's chain" in the row menu of an unowned rule in a built-in chain, with a
   warning about the changed evaluation order. RETURN and goto rules are refused.
 - Native nftables change notices: tables added, removed or changed (counters ignored) are listed
