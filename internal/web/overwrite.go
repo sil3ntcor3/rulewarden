@@ -298,6 +298,8 @@ func (s *Server) openOverwriteEdit(w http.ResponseWriter, r *http.Request) (stor
 // acknowledgement, lockout analysis and rollback timer. The notice stays open until the
 // re-apply is confirmed, which records a newer edit that supersedes it.
 func (s *Server) overwriteReapply(w http.ResponseWriter, r *http.Request) {
+	s.reconcile.Lock() // no scan or confirm changes the row meanwhile
+	defer s.reconcile.Unlock()
 	e, ok := s.openOverwriteEdit(w, r)
 	if !ok {
 		return
