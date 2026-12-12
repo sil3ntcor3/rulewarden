@@ -11,6 +11,7 @@ type ToolEdit struct {
 	Owner, Table, Chain string
 	Before, After       []string // whole chain, canonical rule lines, in order
 	Added, Removed      []string // this owner's tool-owned rules: after−before, before−after (multisets)
+	Deleted             bool     // the edit deleted the chain (an emptied chain also has no After)
 }
 
 // ExtractToolEdits returns one ToolEdit per (owner, table, chain) among the touched chains
@@ -29,7 +30,7 @@ func ExtractToolEdits(before, after *rules.Ruleset, touched []rules.ChainChange)
 			out = append(out, ToolEdit{
 				Owner: owner, Table: k.table, Chain: k.chain,
 				Before: chainLines(b), After: chainLines(a),
-				Added: added, Removed: removed,
+				Added: added, Removed: removed, Deleted: b != nil && a == nil,
 			})
 		}
 	}
@@ -50,12 +51,13 @@ func (c OverwriteCheck) Overwritten() bool {
 
 // CheckOverwrite reports which parts of e are no longer true live. Only the rules the edit
 // added or removed are checked; other churn in the chain is ignored. An edit that deleted
-// the chain (After empty) holds while the chain stays gone; if it comes back, its removed
-// rules that are live again are reported in Back.
+// the chain holds while the chain stays gone; if it comes back, its removed rules that are
+// live again are reported in Back. Any other edit, an emptied chain included, is overwritten
+// when the chain is gone.
 func CheckOverwrite(e ToolEdit, live *rules.Ruleset) OverwriteCheck {
 	c := lookup(live, chainKey{e.Table, e.Chain})
 	if c == nil {
-		return OverwriteCheck{ChainGone: len(e.After) > 0}
+		return OverwriteCheck{ChainGone: !e.Deleted}
 	}
 	have, want := count(chainLines(c)), count(e.After)
 	var res OverwriteCheck

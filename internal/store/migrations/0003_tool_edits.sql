@@ -11,6 +11,7 @@ CREATE TABLE tool_edits (
     after_text     TEXT    NOT NULL DEFAULT '',
     added_text     TEXT    NOT NULL DEFAULT '',
     removed_text   TEXT    NOT NULL DEFAULT '',
+    deleted        INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)), -- the edit deleted the chain
     status         TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'watching', 'overwritten', 'dismissed', 'superseded')),
     drift_event_id INTEGER REFERENCES drift_events (id),
     created_at     TEXT    NOT NULL,

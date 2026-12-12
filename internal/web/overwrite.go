@@ -39,7 +39,7 @@ func (s *Server) recordToolEdits(ctx context.Context, versionID int64, ls *liveS
 	var rows []store.NewToolEdit
 	for _, e := range drift.ExtractToolEdits(ls.RS, after, cs.Changes) {
 		rows = append(rows, store.NewToolEdit{Owner: e.Owner, Table: e.Table, Chain: e.Chain,
-			Before: e.Before, After: e.After, Added: e.Added, Removed: e.Removed})
+			Before: e.Before, After: e.After, Added: e.Added, Removed: e.Removed, Deleted: e.Deleted})
 	}
 	if len(rows) == 0 {
 		return
@@ -123,7 +123,7 @@ func (s *Server) syncOverwrites(ctx context.Context, ls *liveState) {
 	}
 	for _, e := range edits {
 		c := drift.CheckOverwrite(drift.ToolEdit{Owner: e.Owner, Table: e.Table, Chain: e.Chain,
-			Before: e.Before, After: e.After, Added: e.Added, Removed: e.Removed}, ls.RS)
+			Before: e.Before, After: e.After, Added: e.Added, Removed: e.Removed, Deleted: e.Deleted}, ls.RS)
 		ev, isOpen := openByID[e.DriftEventID]
 		switch {
 		case c.Overwritten() && isOpen:
@@ -326,7 +326,7 @@ func (s *Server) overwriteReapply(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, "/drift", "Can't re-apply: finish or discard your draft's changes to "+key+" first.")
 		return
 	}
-	if len(e.After) == 0 { // the edit deleted the chain: delete it again
+	if e.Deleted { // the edit deleted the chain: delete it again
 		if err := DeleteChain(ls.RS, &d.ChangeSet, e.Table, e.Chain); err != nil {
 			redirectFlash(w, r, "/drift", "Can't re-apply: "+err.Error()+".")
 			return

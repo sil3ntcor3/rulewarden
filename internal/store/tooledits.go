@@ -35,6 +35,7 @@ type ToolEdit struct {
 	ID, VersionID                 int64
 	Owner, Table, Chain           string
 	Before, After, Added, Removed []string
+	Deleted                       bool // the edit deleted the chain (an emptied chain also has no After)
 	Status                        ToolEditStatus
 	DriftEventID                  int64 // 0 if none
 	CreatedAt, UpdatedAt          time.Time
@@ -44,10 +45,11 @@ type ToolEdit struct {
 type NewToolEdit struct {
 	Owner, Table, Chain           string
 	Before, After, Added, Removed []string
+	Deleted                       bool
 }
 
 const toolEditColumns = `id, version_id, owner, tbl, chain, before_text, after_text, added_text, removed_text,
-	status, drift_event_id, created_at, updated_at`
+	deleted, status, drift_event_id, created_at, updated_at`
 
 func joinLines(l []string) string { return strings.Join(l, "\n") }
 
@@ -66,7 +68,7 @@ func scanToolEdit(sc rowScanner) (ToolEdit, error) {
 		ev                                  sql.NullInt64
 	)
 	if err := sc.Scan(&e.ID, &e.VersionID, &e.Owner, &e.Table, &e.Chain, &before, &after, &added, &removed,
-		&stat, &ev, &created, &updated); err != nil {
+		&e.Deleted, &stat, &ev, &created, &updated); err != nil {
 		return ToolEdit{}, notFound(err)
 	}
 	e.Before, e.After, e.Added, e.Removed = splitLines(before), splitLines(after), splitLines(added), splitLines(removed)
@@ -88,10 +90,10 @@ func (s *Store) InsertToolEdits(ctx context.Context, versionID int64, edits []Ne
 	return s.writeTx(ctx, func(tx *sql.Tx) error {
 		for _, e := range edits {
 			_, err := tx.ExecContext(ctx, `INSERT INTO tool_edits
-				(version_id, owner, tbl, chain, before_text, after_text, added_text, removed_text, status, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				(version_id, owner, tbl, chain, before_text, after_text, added_text, removed_text, deleted, status, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				versionID, e.Owner, e.Table, e.Chain, joinLines(e.Before), joinLines(e.After),
-				joinLines(e.Added), joinLines(e.Removed), string(ToolEditPending), now, now)
+				joinLines(e.Added), joinLines(e.Removed), e.Deleted, string(ToolEditPending), now, now)
 			if err != nil {
 				return err
 			}

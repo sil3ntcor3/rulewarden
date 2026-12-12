@@ -250,3 +250,20 @@ func TestSupersedeToolEditsInChains(t *testing.T) {
 		t.Fatalf("no chains: %+v, %v", sup, err)
 	}
 }
+
+func TestToolEditDeletedRoundTrip(t *testing.T) {
+	s, _ := openTest(t)
+	ctx := context.Background()
+	v := toolEditVersion(t, s)
+	gone := NewToolEdit{Owner: "docker", Table: "filter", Chain: "DOCKER-ISOLATION-STAGE-2",
+		Before: []string{"-j RETURN"}, Removed: []string{"-j RETURN"}, Deleted: true}
+	emptied := gone
+	emptied.Chain, emptied.Deleted = "DOCKER-ISOLATION-STAGE-1", false
+	if err := s.InsertToolEdits(ctx, v, []NewToolEdit{gone, emptied}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListToolEdits(ctx)
+	if err != nil || len(got) != 2 || !got[0].Deleted || got[1].Deleted || len(got[0].After) != 0 || len(got[1].After) != 0 {
+		t.Fatalf("edits = %+v, %v", got, err)
+	}
+}

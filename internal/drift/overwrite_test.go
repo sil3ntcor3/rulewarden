@@ -138,10 +138,26 @@ func natDockerGone(t *testing.T) string {
 func deletedChainEdit(t *testing.T) ToolEdit {
 	t.Helper()
 	edits := ExtractToolEdits(parse(t, base), parse(t, natDockerGone(t)), []rules.ChainChange{{Table: "nat", Chain: "DOCKER", Op: rules.OpDelete}})
-	if len(edits) != 1 || len(edits[0].After) != 0 || len(edits[0].Removed) != 1 {
+	if len(edits) != 1 || len(edits[0].After) != 0 || len(edits[0].Removed) != 1 || !edits[0].Deleted {
 		t.Fatalf("edits = %+v", edits)
 	}
 	return edits[0]
+}
+
+// An edit that emptied nat/DOCKER (the chain stays) is not a deletion: if the chain goes,
+// the edit's empty chain is gone.
+func TestCheckOverwriteEmptiedChainGone(t *testing.T) {
+	emptied := strings.Replace(base, "-A DOCKER -i docker0 -j RETURN\n", "", 1)
+	edits := ExtractToolEdits(parse(t, base), parse(t, emptied), touch("nat", "DOCKER"))
+	if len(edits) != 1 || len(edits[0].After) != 0 || edits[0].Deleted {
+		t.Fatalf("edits = %+v", edits)
+	}
+	if c := CheckOverwrite(edits[0], parse(t, emptied)); c.Overwritten() {
+		t.Errorf("emptied chain live: check = %+v", c)
+	}
+	if c := CheckOverwrite(edits[0], parse(t, natDockerGone(t))); !c.ChainGone || !c.Overwritten() {
+		t.Errorf("chain gone: check = %+v", c)
+	}
 }
 
 func TestCheckOverwriteDeletedChainStaysGone(t *testing.T) {

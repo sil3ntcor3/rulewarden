@@ -189,7 +189,7 @@ func TestDeletedToolChainRecreatedRaisesOverwrite(t *testing.T) {
 		t.Fatal("the chain should be gone")
 	}
 	e := h.oneToolEdit()
-	if e.Status != store.ToolEditWatching || e.Chain != "DOCKER-ISOLATION-STAGE-2" || len(e.After) != 0 || !slices.Equal(e.Removed, []string{"-j RETURN"}) {
+	if e.Status != store.ToolEditWatching || e.Chain != "DOCKER-ISOLATION-STAGE-2" || len(e.After) != 0 || !e.Deleted || !slices.Equal(e.Removed, []string{"-j RETURN"}) {
 		t.Fatalf("tool edit = %+v", e)
 	}
 	ctx := context.Background()
@@ -888,5 +888,81 @@ func TestAdoptSupersedesToolEdit(t *testing.T) {
 	h.srv.ScanDrift(ctx)
 	if evs := h.openDrift(); len(evs) != 0 {
 		t.Fatalf("open drift = %+v, want none", evs)
+	}
+}
+
+// confirmToolChainEdit deletes rule 1 of table/chain (Docker unlocked), applies it with the
+// docker acknowledgement and confirms it.
+func (h *harness) confirmToolChainEdit(table, chain string) {
+	h.t.Helper()
+	h.unlockDocker()
+	h.post("/ruleset/"+table+"/"+chain+"/rules/1/delete", url.Values{}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {"empty " + chain}, "timer": {"60"}, "ack_docker": {"1"}, "phrase": {RiskPhrase}}, http.StatusOK)
+	h.exec.mu.Lock()
+	if h.exec.pending == nil {
+		h.exec.mu.Unlock()
+		h.t.Fatalf("emptying %s/%s is not pending", table, chain)
+	}
+	id := h.exec.pending.ApplyID
+	h.exec.mu.Unlock()
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+}
+
+// Emptying a built-in chain is not deleting it: Re-apply drafts the empty chain again.
+func TestOverwriteReapplyEmptiedBuiltinChain(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.confirmToolChainEdit("nat", "PREROUTING")
+	e := h.oneToolEdit()
+	if e.Table != "nat" || e.Chain != "PREROUTING" || len(e.After) != 0 || e.Deleted {
+		t.Fatalf("tool edit = %+v", e)
+	}
+	h.mutate(func(string) string { return fixture }) // Docker puts its jump back
+	h.srv.ScanDrift(context.Background())
+	if e = h.oneToolEdit(); e.Status != store.ToolEditOverwritten {
+		t.Fatalf("tool edit = %+v, want overwritten", e)
+	}
+	body := h.post(overwriteURL(e.ID, "reapply"), url.Values{}, http.StatusOK)
+	if !strings.Contains(body, "Your change to nat/PREROUTING is in your draft") {
+		t.Fatalf("no success flash\n%s", excerpt(body))
+	}
+	d, err := h.st.GetDraft(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.ChangeSet.Changes) != 1 {
+		t.Fatalf("draft = %+v", d.ChangeSet.Changes)
+	}
+	ch := d.ChangeSet.Changes[0]
+	if ch.Table != "nat" || ch.Chain != "PREROUTING" || ch.Op != rules.OpReplace || ch.Desired == nil || len(ch.Desired.Rules) != 0 {
+		t.Fatalf("draft change = %+v", ch)
+	}
+}
+
+// Emptying a user chain is not deleting it: Re-apply keeps the chain, empty.
+func TestOverwriteReapplyEmptiedUserChain(t *testing.T) {
+	h := newHarnessText(t, fixtureWithIsolation)
+	h.setup()
+	h.confirmToolChainEdit("filter", "DOCKER-ISOLATION-STAGE-2")
+	e := h.oneToolEdit()
+	if e.Chain != "DOCKER-ISOLATION-STAGE-2" || len(e.After) != 0 || e.Deleted {
+		t.Fatalf("tool edit = %+v", e)
+	}
+	h.mutate(func(string) string { return fixtureWithIsolation })
+	h.srv.ScanDrift(context.Background())
+	if e = h.oneToolEdit(); e.Status != store.ToolEditOverwritten {
+		t.Fatalf("tool edit = %+v, want overwritten", e)
+	}
+	h.post(overwriteURL(e.ID, "reapply"), url.Values{}, http.StatusOK)
+	d, err := h.st.GetDraft(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.ChangeSet.Changes) != 1 {
+		t.Fatalf("draft = %+v", d.ChangeSet.Changes)
+	}
+	ch := d.ChangeSet.Changes[0]
+	if ch.Chain != "DOCKER-ISOLATION-STAGE-2" || ch.Op != rules.OpReplace || ch.Desired == nil || len(ch.Desired.Rules) != 0 {
+		t.Fatalf("draft change = %+v, want the chain kept, empty", ch)
 	}
 }
