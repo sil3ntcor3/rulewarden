@@ -1,6 +1,8 @@
 -- Drift that disappears without anyone acting on it (the change was undone by hand, or an
 -- apply restored the chain) is resolved as 'cleared'. SQLite can't alter a CHECK
--- constraint, so the table is rebuilt. Nothing references drift_events.
+-- constraint, so the table is rebuilt. Nothing references drift_events when this runs; from
+-- 0003 on tool_edits.drift_event_id does, so a later rebuild of this table must keep those
+-- rows valid (foreign keys are on).
 CREATE TABLE drift_events_new (
     id           INTEGER PRIMARY KEY,
     detected_at  TEXT    NOT NULL,
