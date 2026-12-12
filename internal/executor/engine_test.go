@@ -30,13 +30,14 @@ type call struct {
 
 // fakeRunner returns scripted iptables-save outputs and injects restore failures.
 type fakeRunner struct {
-	mu      sync.Mutex
-	saves   []string // consumed in order; the last one repeats
-	saveErr error
-	fail    func(n int, payload string, test bool) error // n counts restore calls from 1
-	calls   []call
-	nft     string
-	onApply func(f *fakeRunner, payload string) // called (locked) after each real restore
+	mu            sync.Mutex
+	saves         []string // consumed in order; the last one repeats
+	saveErr       error
+	fail          func(n int, payload string, test bool) error // n counts restore calls from 1
+	calls         []call
+	nft           string
+	statelessFail map[string]bool                     // "family name" -> NftListTableStateless fails
+	onApply       func(f *fakeRunner, payload string) // called (locked) after each real restore
 }
 
 func (f *fakeRunner) Save(context.Context, bool) (string, error) {
@@ -78,6 +79,13 @@ func (f *fakeRunner) NftListTables(context.Context) (string, error) {
 }
 func (f *fakeRunner) NftListTable(_ context.Context, family, name string) (string, error) {
 	return "table " + family + " " + name + " {}\n", nil
+}
+
+func (f *fakeRunner) NftListTableStateless(_ context.Context, family, name string) (string, error) {
+	if f.statelessFail[family+" "+name] {
+		return "", errors.New("stateless listing failed")
+	}
+	return "table " + family + " " + name + " { stateless }\n", nil
 }
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -378,6 +386,46 @@ func TestSnapshotNative(t *testing.T) {
 	}
 	if len(s.NativeTables) != 1 || s.NativeTables[0].Name != "vpnclient" || !strings.Contains(s.NativeText["inet vpnclient"], "vpnclient") {
 		t.Fatalf("%+v", s)
+	}
+}
+
+func TestSnapshotFillsNativeStateless(t *testing.T) {
+	f := &fakeRunner{saves: []string{unitBase}, nft: "table ip filter\ntable inet vendor\n"}
+	e := unitEngine(t, f, nil)
+	s, err := e.Snapshot(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.NativeStateless["inet vendor"]; !strings.Contains(got, "stateless") {
+		t.Fatalf("NativeStateless = %v", s.NativeStateless)
+	}
+	if got := s.NativeText["inet vendor"]; got == "" || strings.Contains(got, "stateless") {
+		t.Fatalf("NativeText = %v", s.NativeText)
+	}
+}
+
+func TestSnapshotStatelessFailureOmitsTable(t *testing.T) {
+	f := &fakeRunner{saves: []string{unitBase}, nft: "table inet vendor\ntable inet other\n",
+		statelessFail: map[string]bool{"inet vendor": true}}
+	e := unitEngine(t, f, nil)
+	s, err := e.Snapshot(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.NativeStateless["inet vendor"]; ok {
+		t.Fatalf("failed table present: %v", s.NativeStateless)
+	}
+	if _, ok := s.NativeStateless["inet other"]; !ok {
+		t.Fatalf("other table missing: %v", s.NativeStateless)
+	}
+	if _, ok := s.NativeText["inet vendor"]; !ok {
+		t.Fatalf("NativeText should still hold the table: %v", s.NativeText)
+	}
+}
+
+func TestNftListTableStatelessRejectsBadIdent(t *testing.T) {
+	if _, err := (ExecRunner{}).NftListTableStateless(context.Background(), "inet", "a b;rm"); err == nil {
+		t.Fatal("want error for unsafe identifier")
 	}
 }
 
