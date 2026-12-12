@@ -64,12 +64,12 @@ COMMIT
 
 // fakeExec applies change sets to an in-memory ruleset, like the executor does to the kernel.
 type fakeExec struct {
-	mu       sync.Mutex
-	text     string
-	before   string
-	pending  *executor.PendingInfo
-	recent   []executor.Outcome
-	applyErr error
+	mu        sync.Mutex
+	text      string
+	before    string
+	pending   *executor.PendingInfo
+	recent    []executor.Outcome
+	applyErr  error
 	statusErr error // Status fails while set
 	// persistence
 	status     executor.Status // PersistMode, PersistDetected, PersistFile, HasConfirmed
