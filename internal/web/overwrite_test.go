@@ -966,3 +966,37 @@ func TestOverwriteReapplyEmptiedUserChain(t *testing.T) {
 		t.Fatalf("draft change = %+v, want the chain kept, empty", ch)
 	}
 }
+
+// The edit came back live after the scan that reported it: nothing to draft.
+func TestOverwriteReapplyAlreadyLive(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.overwrite()
+	e := h.oneToolEdit()
+	h.mutate(restoreUserDockerRule) // no scan yet: the notice is still open
+	body := h.post(overwriteURL(e.ID, "reapply"), url.Values{}, http.StatusOK)
+	if !strings.Contains(body, "Your change to filter/DOCKER is already live: there is nothing to re-apply.") {
+		t.Fatalf("no flash\n%s", excerpt(body))
+	}
+	if d := h.draftText(); d != "" {
+		t.Fatalf("draft = %s, want none", d)
+	}
+}
+
+// A partial overwrite: the user's rule that is still live must not be drafted twice.
+func TestReapplyChainKeepsRuleStillLive(t *testing.T) {
+	live, err := rules.Parse("*filter\n:DOCKER - [0:0]\n-A DOCKER -s 192.0.2.2/32 -j DROP\n-A DOCKER -d 198.51.100.2/32 -j ACCEPT\n-A DOCKER -d 198.51.100.3/32 -j ACCEPT\nCOMMIT\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := []string{"-d 198.51.100.2/32 -j ACCEPT"}
+	after := []string{"-s 192.0.2.1/32 -j DROP", "-s 192.0.2.2/32 -j DROP", "-d 198.51.100.2/32 -j ACCEPT"}
+	c, conflicts, err := ReapplyChain(live.Lookup("filter", "DOCKER"), before, after)
+	if err != nil || len(conflicts) != 0 {
+		t.Fatalf("conflicts %v, err %v", conflicts, err)
+	}
+	want := []string{"-s 192.0.2.1/32 -j DROP", "-s 192.0.2.2/32 -j DROP", "-d 198.51.100.2/32 -j ACCEPT", "-d 198.51.100.3/32 -j ACCEPT"}
+	if got := rulesText(c); !slices.Equal(got, want) {
+		t.Fatalf("chain = %q, want %q", got, want)
+	}
+}
