@@ -12,7 +12,7 @@
   <div class="grid2">
   {{range .}}
     <div><label for="p-{{.Name}}">{{if .Label}}{{.Label}}{{else}}{{.Name}}{{end}} <span class="muted">({{.Type}})</span></label>
-      <input id="p-{{.Name}}" name="p_{{.Name}}" value="{{index $v .Name}}" {{if .Default}}placeholder="{{.Default}}"{{end}}>{{template "ferr" (index $e (printf "p_%s" .Name))}}</div>
+      <input id="p-{{.Name}}" name="p_{{.Name}}"{{if eq .Type "text"}} maxlength="{{$.Data.T.TextMax .Name}}"{{end}} value="{{index $v .Name}}" {{if .Default}}placeholder="{{.Default}}"{{end}}>{{template "ferr" (index $e (printf "p_%s" .Name))}}</div>
   {{end}}
   </div>
 </fieldset>

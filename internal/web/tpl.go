@@ -114,6 +114,41 @@ func builtinOf(table, chain string) string {
 // its default chain (INPUT for RW-INPUT).
 func (t ruleTemplate) PolicyChain() string { return builtinOf(t.Schema.Table, t.Schema.Chain) }
 
+// Longest text values: a comment keeps 255 characters, a LOG prefix 29 (the rules package's
+// limits); a value used as both is held to the shorter.
+const (
+	maxTextValue      = 255
+	maxLogPrefixValue = 29
+)
+
+// TextMax is the longest value the text parameter name may take: 29 when a rule uses it as a
+// LOG prefix (--log-prefix {{name}}), 255 otherwise.
+func (t ruleTemplate) TextMax(name string) int {
+	ph := "{{" + name + "}}"
+	for _, spec := range t.Rules {
+		f := strings.Fields(spec)
+		for i := 1; i < len(f); i++ {
+			if f[i] == ph && f[i-1] == "--log-prefix" {
+				return maxLogPrefixValue
+			}
+		}
+	}
+	return maxTextValue
+}
+
+// checkValue is checkParamValue plus the length limit TextMax sets for text parameters.
+func (t ruleTemplate) checkValue(p tplParam, v string) error {
+	if err := checkParamValue(p.Type, v); err != nil {
+		return err
+	}
+	if p.Type == "text" {
+		if m := t.TextMax(p.Name); m < maxTextValue && len(v) > m {
+			return fmt.Errorf("a log prefix is at most %d characters; this is %d", m, len(v))
+		}
+	}
+	return nil
+}
+
 func (t ruleTemplate) param(name string) (tplParam, bool) {
 	for _, p := range t.Schema.Params {
 		if p.Name == name {
@@ -150,7 +185,7 @@ func (t ruleTemplate) render(values map[string]string, chain string) ([]*rules.R
 			errs = append(errs, fieldErr{"p_" + p.Name, labelOf(p) + ": enter a value"})
 			continue
 		}
-		if err := checkParamValue(p.Type, v); err != nil {
+		if err := t.checkValue(p, v); err != nil {
 			errs = append(errs, fieldErr{"p_" + p.Name, labelOf(p) + ": " + err.Error()})
 			continue
 		}
@@ -243,7 +278,7 @@ func (t ruleTemplate) check() []fieldErr {
 		case !used[p.Name]:
 			add("params", "Parameter %q is not used in any rule", p.Name)
 		case p.Default != "":
-			if err := checkParamValue(p.Type, p.Default); err != nil {
+			if err := t.checkValue(p, p.Default); err != nil {
 				add("params", "Parameter %q: default: %v", p.Name, err)
 			}
 		}

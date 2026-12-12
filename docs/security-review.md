@@ -66,7 +66,7 @@ Tests marked *(new)* were added by this review.
 |---|---|---|---|
 | T1 | Comment allowlist `internal/rules/values.go:839`; log prefix `internal/rules/values.go:819`; the executor re-validates `internal/executor/engine.go:207`; fixed argv, payload on stdin `internal/executor/runner.go:51`, `internal/executor/runner.go:74` | `TestValidateRuleRejects`, `TestValidateFreeTextRejectsEscapedCharacters`, `TestRenderQuoting`, `FuzzParse`, `FuzzRenderRoundTrip`, `FuzzRenderSafety` (CI 60 s, nightly 10 min) | Holds, corrected (comments also allow `(` and `)`, and the limit is 255 characters) |
 | T2 | 1 MiB and 20,000 lines `internal/rules/parse.go:13`; strict UTF-8 `internal/rules/parse.go:70`; imports audited `internal/web/h_transfer.go:246` | `TestParseLimits`, `TestParseDocumentErrors`, `TestImportFromAnotherHost`, `TestImportUnlockedOwner`, `TestImportPreviewAddApply`, `FuzzParse` | Holds |
-| T2b | Typed values `internal/web/tpl.go:61`; text quoted as one argument `internal/web/tpl.go:127`; every filled rule re-parsed and validated `internal/web/tpl.go:165` | `TestParamValues`, `TestRenderTemplate`, `TestTemplateCheck`, `TestApplyTemplateRefuses`, `TestUserTemplates` | Holds |
+| T2b | Typed values `internal/web/tpl.go:61`; text quoted as one argument `internal/web/tpl.go:162`; every filled rule re-parsed and validated `internal/web/tpl.go:200` | `TestParamValues`, `TestRenderTemplate`, `TestTemplateCheck`, `TestApplyTemplateRefuses`, `TestUserTemplates` | Holds |
 | T3 | Per-chain payload with `--noflush` `internal/rules/restore.go:142`; three-way rollback merge `internal/diff/merge.go:25` | `TestBuildRestore`, `TestApplyChangeSetPreservedRules`, `TestRollbackMergeKeepsDockerChanges`, `TestFreshnessConflict` and `assertUntouched` in the integration tests, `FuzzMergeRollback` | Holds |
 | T3b | Owners re-derived by the executor `internal/executor/protect.go:14`, enforced `internal/executor/engine.go:226`; unlock needs admin and step-up `internal/web/h_admin.go:416`; tool rules never persisted `internal/persist/persist.go:28` | `TestProtectionPolicy` (integration), `TestApplyFailures` (deny), `TestToolOwnedNeedsUnlockAndAck`, `TestPersistableDropsToolStateAndHoistsHook` | Accepted (as in the threat model) |
 | T3c | `repair-hooks` decided by the executor `internal/executor/repair.go:27`; payload holds only hook moves `internal/rules/restore.go:287`, checked `internal/rules/restore.go:103` | `TestRepairOnlyRequested`, `TestRepairWrong`, `TestRepairPending`, `TestRepairReadOnly`, `TestRepairJournalBeforeKernel`, `TestCheckRepairPayload`, `TestPayloadRefusesNonHook`, `TestScanDoesNotReinsertMissingHook` | Holds |
@@ -74,7 +74,7 @@ Tests marked *(new)* were added by this review.
 | T5 | Header hash check `internal/persist/persist.go:195`, run on every status `internal/executor/persist.go:58`; `persist` records live state only when it matches the reviewed hash `internal/executor/persist.go:95` | `TestFileAndCheck`, `TestPersistOp`, `TestBootFileBannerAndRewrite`, `TestAdoptPersistsOrRefuses` | Holds |
 | T6 | `http.CrossOriginProtection` `internal/web/server.go:133`; `SameSite=Strict` `internal/auth/session.go:224` | `TestRolesAndCSRF`, `TestSecurityHeadersOnErrorPaths` (cross-site POST) | Holds, corrected (web has no JSON request endpoints, so the JSON content-type rule has nothing to apply to) |
 | T7 | CSP `internal/web/middleware.go:25`; htmx config `internal/web/templates/layout.html:6`; `html/template` | `TestSecurityHeadersOnEveryRoute`, `TestSecurityHeadersOnErrorPaths`, `TestUntrustedTextIsEscaped` *(new)* | Holds |
-| T8 | Pins enforced by `scripts/workflow-policy.sh`; govulncheck `.github/workflows/ci.yml:32`; Dependabot `.github/dependabot.yml:3`; CodeQL `.github/workflows/codeql.yml:29`; Trivy (§4); vendored JS checksums `internal/web/vendor.sha256:1` | `workflow-policy_test.sh`, actionlint, the `images` and `dependency-review` jobs, `TestVendoredJSChecksums` *(new)* | Fixed (F4) and corrected (Trivy fails on HIGH too; see §4 for Dependabot alerts) |
+| T8 | Pins enforced by `scripts/workflow-policy.sh`; govulncheck `.github/workflows/ci.yml:37`; Dependabot `.github/dependabot.yml:3`; CodeQL `.github/workflows/codeql.yml:29`; Trivy (§4); vendored JS checksums `internal/web/vendor.sha256:1` | `workflow-policy_test.sh`, actionlint, the `images` and `dependency-review` jobs, `TestVendoredJSChecksums` *(new)* | Fixed (F4) and corrected (Trivy fails on HIGH too; see §4 for Dependabot alerts) |
 
 ### Repudiation
 
@@ -114,7 +114,7 @@ Tests marked *(new)* were added by this review.
 | E1 | Route table `internal/web/server.go:193`; `minRole` `internal/web/server.go:149`; role re-read on every request `internal/web/server.go:348` | `TestEveryRouteHasExpectedAccess`, `TestRolesDeniedBelowMinimum`, `TestRolesServedAtOrAboveMinimum` *(§6.1)*, `TestRolesAndCSRF`, `TestOnlyRequesterOrAdminConfirms` *(new)* | Holds |
 | E2 | Structured ops only `internal/executor/server.go:158`; timer bounds `internal/executor/server.go:201`; apply checks `internal/executor/engine.go:174`; start-up timer window `cmd/rulewarden-executor/main.go:51`, checked only after start-up recovery `cmd/rulewarden-executor/main.go:81`, `cmd/rulewarden-executor/main.go:263`; `rollback_seconds` bounded before conversion `internal/executor/server.go:201`; trailing data refused `internal/executor/server.go:158` | Task 3 tests (§3), `TestProtectionPolicy`, `TestTimerBounds` *(new)*, `TestTimerConfigNeverBlocksRecovery` *(new)*, `TestSettingsConfigNeverBlocksRecovery` *(§6.1)* | Accepted (as in the threat model), fixed (F1, F9, F10) and corrected (there is no apply rate limit; ADR-0002 has an as-built note) |
 | E2b | Web-side gate `internal/web/coexist.go:101` | `TestApplyBlockedUntilAck`, `TestAckRequiresAdmin`, `TestAckNeedsStepUp` | Accepted (as in the threat model) |
-| E3 | `cap_drop: [ALL]`, `NET_ADMIN` only, `no-new-privileges`, read-only root `docker-compose.yml:19` | `scripts/e2e-inspect.sh` in the `e2e` and `upgrade-restore` jobs; Trivy in `images` and `release.yml` | Holds |
+| E3 | `cap_drop: [ALL]`, `NET_ADMIN` only, `no-new-privileges`, read-only root `docker-compose.yml:19` | `scripts/e2e-inspect.sh` in the `e2e` and `upgrade-restore` jobs; Trivy in the CI `images` job and in `images.yml` (release and pull requests) | Holds |
 | E4 | Step-up check `internal/web/h_admin.go:45`; 10-minute window `internal/auth/mfa.go:14` | `TestStepUpRequired`, `TestUnlockWithoutStepUp`, `TestSecurityNeedsStepUp`, `TestAckNeedsStepUp`, `TestHookRepairSettingStepUp`, `TestEnrollStepUp` | Holds, corrected (the hook-repair setting and the ufw/firewalld acknowledgement also need step-up) |
 
 ### Inputs collected during the earlier tasks
@@ -129,7 +129,7 @@ Tests marked *(new)* were added by this review.
 | Workflow policy limits | Accepted (§6). |
 | Local test runs have no `-race` | Accepted (§6). CI's `test` job runs `go test -race`. |
 | Web `restore` and a running web container; fail-open on an executor error reply | The fail-open is fixed (F2). The web-container case is accepted (§6). |
-| Coverage gate includes `internal/archive` and `internal/backup` | Holds. `.github/workflows/ci.yml:50`. |
+| Coverage gate includes `internal/archive` and `internal/backup` | Holds. `.github/workflows/ci.yml:55`. |
 | Secret scans | Pass. The scans (§4) first passed on `main` on 2026-12-11 for both images; the threat-model §5 box is ticked. |
 
 ### Unauthenticated inputs
@@ -194,17 +194,21 @@ environment variables (F1).
 - Script injection: the only `${{ }}` expression inside a `run:` block is the static fuzz
   matrix in `.github/workflows/fuzz-nightly.yml:36`. Every other value reaches a shell through
   `env:`.
-- Secret reach: in `.github/workflows/release.yml` only the `publish` job names the
-  `dockerhub` environment (`.github/workflows/release.yml:133`). The `gate` job runs first.
+- Secret reach: in `.github/workflows/release.yml` only the `push` job names the
+  `dockerhub` environment (`.github/workflows/release.yml:153`). The build, the scans and the
+  smoke runs happen before it, in `.github/workflows/images.yml`, which has no secrets. The `gate` job runs first.
   It accepts a `workflow_run` only for a successful CI push run on `main` of this repository,
   or a tag push matching `vX.Y.Z` on a commit of `main` whose CI succeeded.
 - Secrets in image layers: "Trivy secrets (…)" steps scan both images at every severity
-  before any push. In CI they are in the `images` job (`.github/workflows/ci.yml:437`,
-  `.github/workflows/ci.yml:452`). In the release they scan every platform image
-  (`.github/workflows/release.yml:225`, `.github/workflows/release.yml:240`,
-  `.github/workflows/release.yml:255`, `.github/workflows/release.yml:270`).
+  before any push. In CI they are in the `images` job (`.github/workflows/ci.yml:454`,
+  `.github/workflows/ci.yml:469`), on every push and pull request. Every platform image is
+  scanned in `.github/workflows/images.yml` (`.github/workflows/images.yml:154`,
+  `.github/workflows/images.yml:169`, `.github/workflows/images.yml:184`,
+  `.github/workflows/images.yml:199`), which the release runs before its `push` job and CI
+  runs on every pull request. Until the release-hardening PR these four steps were in
+  `release.yml`'s `publish` job, where they first passed on 2026-12-11.
 - The CI coverage gate includes `internal/archive` and `internal/backup`
-  (`.github/workflows/ci.yml:50`), and, since the follow-ups in §6, `internal/executor` in
+  (`.github/workflows/ci.yml:55`), and, since the follow-ups in §6, `internal/executor` in
   unit tests as well as in the integration run.
 
 **Live repository settings.** Read on 2026-12-11 with `gh api` GET requests. Nothing was
@@ -370,10 +374,14 @@ New in this review:
 - **CodeQL `go/log-injection` (6 alerts).** Both services log through `slog`'s JSON handler
   (`cmd/rulewarden/main.go:255`), which escapes control characters, so a request value cannot
   start a new log line. These are false positives in production.
-- **CodeQL `actions/untrusted-checkout/medium` (1 alert).** The `publish` job checks out the
-  commit chosen by the `gate` job. The gate accepts only a successful CI push run on `main` of
-  this repository, or a `vX.Y.Z` tag on a commit of `main` whose CI succeeded. Pull-request
-  code never reaches that job.
+- **CodeQL `actions/untrusted-checkout/medium`.** The release's `push` job (formerly
+  `publish`) checks out the commit chosen by the `gate` job. The gate accepts only a
+  successful CI push run on `main` of this repository, or a `vX.Y.Z` tag on a commit of `main`
+  whose CI succeeded. Pull-request code never reaches that job. The release-hardening PR adds
+  a second alert of this kind on the checkout in `.github/workflows/images.yml:60`: on a pull
+  request, CI passes it the run's own commit, the same one a plain checkout would use, in a
+  job with `contents: read` and no secrets. Its cache entries are scoped to the pull request,
+  so release builds can't restore them.
 - **Repository settings.** Dependabot alerts are off and the "require SHA pinning" Actions
   setting is off. govulncheck, dependency review and the policy script cover these in CI.
   Turning the settings on is the maintainer's decision.
