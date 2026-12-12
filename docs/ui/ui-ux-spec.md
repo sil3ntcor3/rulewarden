@@ -221,6 +221,13 @@ the chain visible so the user sees where the rule lands.
   the offending token. It is never passed through unparsed.
 - **Actions:** Save to draft (primary) · Cancel (Esc). Delete appears only when editing an
   existing rule, separated and styled as destructive.
+- **Move into rulewarden's chain** is in the row menu of an unowned rule in a built-in chain of
+  filter, nat, mangle or raw (not for tool-owned rules, the hook, user chains or rules already in
+  `RW-*`). A confirmation shows: "rulewarden's rules are checked before the rest of INPUT, so this
+  rule will now be evaluated earlier. Review the order before you apply." Move puts the rule at
+  the end of `RW-INPUT` in the draft. It is disabled with the reason for RETURN rules (inside
+  `RW-*`, RETURN continues the built-in chain instead of applying its policy) and goto (`-g`)
+  rules (the return would land somewhere else).
 
 ### 3.5 Draft and diff review (`/draft`)
 
@@ -342,8 +349,26 @@ See §5 for the full flow. Screens involved:
   and a paused hook keeps that note while it is paused.
   Below the items, "Recent hook repairs" names the newest repair and links admins to the audit
   log filtered to `hook.repaired`.
-- "Tool overwrote your edit" items offer **Re-apply my change** (normal apply flow; requires
-  the owner to still be unlocked). Routine tool-owned changes are informational.
+- "Tool overwrote your edit" items read "Docker overwrote your change from v43 in nat/DOCKER",
+  with when it was first seen and the diff (− your rules that are missing, + rules you removed
+  that are back). Operators get two buttons:
+  - **Re-apply my change** puts your edit, merged with what the tool changed since, into your
+    draft and takes you to it; it applies nothing, so the normal apply flow follows (owner
+    unlocked, owner tick, rollback timer). It refuses with a message if your draft already
+    touches that chain ("finish or discard your draft's changes to nat/DOCKER first"). With the
+    owner locked the button is replaced by "Unlock Docker to re-apply" (admins get a link to
+    Settings → Protection). If the chain is gone it says Re-apply is offered again once the chain
+    exists.
+  - **Dismiss** closes the notice for good, after a confirmation: the edit is not watched again,
+    even if it becomes live again. It is audited as `drift.dismissed`.
+
+  A later confirmed change to the same chain replaces the notice by itself. Routine tool-owned
+  changes are informational.
+- **Native nftables** group: the changes to other software's tables (a VPN client's, firewalld's),
+  newest first, each with a "Show changes" fold for the diff. A table that appeared or vanished is
+  listed without a diff. These tables are read-only here and filter independently of iptables;
+  counters never count as a change. There is no banner and no action. The dashboard adds "Native
+  nftables tables changed 3 min ago" while the newest change is under 24 hours old.
 
 ### 3.9 Coexistence panel
 

@@ -71,7 +71,10 @@ satisfied by a lock that is on by default and can be lifted deliberately.
   lockout risks (typed confirmation, shorter suggested timer).
 - **Runtime-only:** tool-owned edits are never persisted (ADR-0004) and never reconciled at
   start-up. Drift detection reports when the owning tool reverts them ("Docker overwrote your
-  change from v43") and offers to re-apply.
+  change from v43") and offers to re-apply or **Dismiss**. Re-apply only adds the merged chain
+  to the user's draft and goes through the normal apply. Dismiss resolves the notice as `ignored`
+  and is final; it is audited as `drift.dismissed`. A later confirmed change to the same chain
+  supersedes the notice.
 
 ### 3. How edits to other tools' chains are applied
 

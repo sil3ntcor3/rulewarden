@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- "Tool overwrote your edit" notices: when Docker (or another tool) undoes a rule you added or
+  removed in its chain, the Drift page says so, with **Re-apply my change** (your edit merged
+  onto the chain as it is now, drafted, never applied by itself) and **Dismiss**. A later
+  confirmed change to the chain replaces the notice.
+- "Move into rulewarden's chain" in the row menu of an unowned rule in a built-in chain, with a
+  warning about the changed evaluation order. RETURN and goto rules are refused.
+- Native nftables change notices: tables added, removed or changed (counters ignored) are listed
+  on the Drift page and the dashboard; added and removed tables are audited as
+  `nft.table_added` and `nft.table_removed`. The newest 200 changes are kept.
+- `GET /readyz`: 200 `ready` only while the database and the executor answer, otherwise 503. The
+  container healthcheck stays on `/healthz`.
 - Security review against the threat model (`docs/security-review.md`): file:line evidence and a
   test or check for every threat, a socket and a workflow attack pass, the live repository
   settings, and the accepted risks. The threat model is corrected where it disagreed with the
