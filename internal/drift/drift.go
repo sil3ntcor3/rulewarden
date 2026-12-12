@@ -33,6 +33,9 @@ const (
 	ClassManaged Class = "managed"
 	ClassHook    Class = "hook"
 	ClassTool    Class = "tool"
+	// ClassOverwrite: a tool undid a tool-owned edit that rulewarden confirmed. Informational
+	// for the drift banner; the user acts on it through its own notice.
+	ClassOverwrite Class = "overwrite"
 )
 
 // Item is the drift of one class in one chain.
@@ -49,7 +52,7 @@ func (it Item) Scope() string { return string(it.Class) + ":" + it.Table + "/" +
 
 // Actionable reports whether the item needs a decision (adopt or discard). Tool-owned
 // drift is informational.
-func (it Item) Actionable() bool { return it.Class != ClassTool }
+func (it Item) Actionable() bool { return it.Class != ClassTool && it.Class != ClassOverwrite }
 
 // Text renders the item's diff as unified-style lines for storage and display.
 func (it Item) Text() string {
