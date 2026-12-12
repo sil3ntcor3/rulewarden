@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"testing"
@@ -104,6 +105,28 @@ func TestTemporaryPasswordAndReset(t *testing.T) {
 	}
 	e.clock.Advance(time.Minute) // let the per-IP bucket refill a little
 	e.login(t, "alice", alicePassword)
+}
+
+// A wrong setup token is refused before the password is hashed: with every hashing slot
+// taken, the attempt still returns at once.
+func TestSetupChecksTokenBeforeHashing(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.svc.EnsureSetupToken(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	r1, _ := e.svc.limiter.Acquire(e.ctx)
+	r2, _ := e.svc.limiter.Acquire(e.ctx)
+	defer r1()
+	defer r2()
+	ctx, cancel := context.WithTimeout(e.ctx, time.Second)
+	defer cancel()
+	_, _, err := e.svc.CompleteSetup(ctx, SetupRequest{Token: "wrong", Username: "alice", Password: alicePassword, IP: "192.0.2.1"})
+	if !errors.Is(err, ErrSetupNotAvailable) {
+		t.Fatalf("setup with a wrong token = %v, want ErrSetupNotAvailable", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("setup with a wrong token waited for a hashing slot")
+	}
 }
 
 func TestFirstRunSetup(t *testing.T) {

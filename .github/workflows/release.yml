@@ -6,7 +6,7 @@ name: Release
 #
 # gate      decides the commit, version and channel.
 # images    (images.yml, no secrets) builds all four platform images into tarballs, scans each
-#           with Trivy and smoke-runs each. Nothing is pushed unless all of that passed.
+#           with Trivy for vulnerabilities and for secrets, and smoke-runs each. Nothing is pushed unless all of that passed.
 # push      (environment dockerhub) pushes both images by digest, without tags; checks that
 #           every platform's layers (rootfs.diff_ids) are exactly the scanned tarball's; only
 #           then applies the tags, both images back to back.

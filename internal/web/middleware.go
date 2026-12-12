@@ -142,6 +142,21 @@ func (s *statusWriter) Write(b []byte) (int, error) {
 
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
+// Bounds on request fields written to logs.
+const (
+	maxLoggedPath   = 512
+	maxLoggedMethod = 32
+)
+
+// logField returns s for a log line: cut to n bytes (on a UTF-8 boundary) and marked with "…"
+// when it is longer.
+func logField(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "…"
+}
+
 // accessLog logs each request and recovers from panics with a generic 500 (threat model I5).
 func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +172,7 @@ func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 			if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/static/") {
 				return
 			}
-			log.Info("http", "request_id", reqID(r), "method", r.Method, "path", r.URL.Path,
+			log.Info("http", "request_id", reqID(r), "method", logField(r.Method, maxLoggedMethod), "path", logField(r.URL.Path, maxLoggedPath),
 				"status", sw.code, "ms", time.Since(start).Milliseconds(), "ip", clientIP(r).String())
 		}()
 		next.ServeHTTP(sw, r)

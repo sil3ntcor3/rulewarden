@@ -88,7 +88,9 @@ uses the same images. Open `https://<RULEWARDEN_LISTEN>/setup`, check the certif
 fingerprint printed in the log, enter the setup token and create the first admin. Every apply
 rolls back automatically unless you confirm it. If you ever lose access, run
 `docker compose run --rm executor rollback-pending` from a console (see the
-[operations runbook](docs/operations-runbook.md)).
+[operations runbook](docs/operations-runbook.md)). The same runbook covers
+[upgrading](docs/operations-runbook.md#5-upgrade) and
+[backup and restore](docs/operations-runbook.md#6-backup-and-restore).
 
 ### Persistence across reboots
 

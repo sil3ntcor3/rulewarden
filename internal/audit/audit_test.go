@@ -453,7 +453,7 @@ func TestListExportAndOfflineVerify(t *testing.T) {
 }
 
 func TestTypes(t *testing.T) {
-	if len(Types()) != 36 {
+	if len(Types()) != 37 || !AuthLoginThrottled.Valid() || AuthLoginThrottled.Category() != "auth" {
 		t.Fatalf("%d types", len(Types()))
 	}
 	if tt := CategoryTypes("template"); len(tt) != 1 || tt[0] != "template.*" {

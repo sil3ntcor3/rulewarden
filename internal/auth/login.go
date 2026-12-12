@@ -3,7 +3,9 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
@@ -11,6 +13,22 @@ import (
 // maxPasswordInput bounds the password bytes we are willing to hash at login. Longer input
 // cannot be a valid password (MaxPasswordLength code points is at most 1024 bytes).
 const maxPasswordInput = 4 * MaxPasswordLength
+
+// MaxUsernameLength is the longest username, in characters (store.MaxUsernameLength).
+const MaxUsernameLength = store.MaxUsernameLength
+
+// BoundUsername returns s cut to MaxUsernameLength characters, for audit events and pages that
+// show a name someone typed.
+func BoundUsername(s string) string {
+	n := 0
+	for i := range s {
+		if n == MaxUsernameLength {
+			return s[:i]
+		}
+		n++
+	}
+	return s
+}
 
 // LoginRequest is a username/password login attempt.
 type LoginRequest struct {
@@ -45,13 +63,28 @@ type LoginResult struct {
 //  3. Argon2id verification under the hashing concurrency limit, against a dummy hash
 //     when the user does not exist, so timing does not reveal existence.
 //
-// Failures return ErrInvalidCredentials or a *ThrottledError (ErrTooManyAttempts) and
-// never say which part was wrong. On success a new session is issued; if the user has
-// TOTP enabled, the failure counter is only reset once the second factor succeeds.
+// Failures return ErrInvalidCredentials, a *ThrottledError (ErrTooManyAttempts) or a
+// *BusyError (ErrBusy) and never say which part was wrong; RefusalOf tells the refusals
+// that did no password check from the rest. On success a new session is issued; if the
+// user has TOTP enabled, the failure counter is only reset once the second factor succeeds.
 func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, error) {
+	res, err := s.login(ctx, req)
+	return res, s.ended(ctx, err)
+}
+
+func (s *Service) login(ctx context.Context, req LoginRequest) (LoginResult, error) {
 	var res LoginResult
-	if ok, retry := s.ipLimit.Allow(req.IP); !ok {
-		return res, &ThrottledError{RetryAfter: retry}
+	if d := s.ipLimit.take(req.IP); !d.ok {
+		return res, &ThrottledError{RetryAfter: d.retry, Report: d.report, Refused: d.refused}
+	}
+	// No account has a longer name: fail before the name reaches a lookup or a lockout key,
+	// after the same dummy-hash check as an unknown name, so every failure audited one row
+	// each has done one hash through the limiter.
+	if utf8.RuneCountInString(req.Username) > MaxUsernameLength {
+		if _, err := s.passwords.Verify(ctx, s.dummyHash, ""); err != nil {
+			return res, s.hashErr(err)
+		}
+		return res, ErrInvalidCredentials
 	}
 	now := s.now()
 
@@ -64,13 +97,13 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, err
 		res.User = u
 	}
 
-	// Lockout check, without hashing.
+	// Lockout check, without hashing. Refusals are counted, not reported one by one.
 	if known && u.LockedAt(now) {
-		return res, &ThrottledError{RetryAfter: u.LockedUntil.Sub(now), Account: true}
+		return res, s.lockedRefusal(u.LockedUntil.Sub(now))
 	}
 	if !known {
 		if until := s.phantoms.lockedUntil(req.Username, now); !until.IsZero() {
-			return res, &ThrottledError{RetryAfter: until.Sub(now), Account: true}
+			return res, s.lockedRefusal(until.Sub(now))
 		}
 	}
 
@@ -89,7 +122,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, err
 		match = false
 	}
 	if err != nil {
-		return res, err
+		return res, s.hashErr(err)
 	}
 	if !known || !match || u.Disabled || len(req.Password) > maxPasswordInput {
 		return res, s.loginFailed(ctx, &res, req.Username, now)
@@ -123,12 +156,16 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (LoginResult, err
 // loginFailed counts a failure against the real or phantom account and returns the
 // generic error.
 func (s *Service) loginFailed(ctx context.Context, res *LoginResult, username string, now time.Time) error {
+	// The check has finished: count it, under the policy in force, even if the request has
+	// ended since, so a real and an unknown name lock the same way.
+	wctx := context.WithoutCancel(ctx)
+	policy := s.limits(wctx).lockout
 	var f store.LoginFailure
 	if res.User.ID == 0 {
-		f = s.phantoms.fail(username, now, s.limits(ctx).lockout)
+		f = s.phantoms.fail(username, now, policy)
 	} else {
 		var err error
-		if f, err = s.st.RecordLoginFailure(ctx, res.User.ID, s.limits(ctx).lockout); err != nil {
+		if f, err = s.st.RecordLoginFailure(wctx, res.User.ID, policy); err != nil {
 			return err
 		}
 	}
@@ -137,6 +174,26 @@ func (s *Service) loginFailed(ctx context.Context, res *LoginResult, username st
 }
 
 // recordFactorFailure counts a failed second factor or step-up check like a failed login.
+// The check has finished, so it is counted even if the request has ended since.
 func (s *Service) recordFactorFailure(ctx context.Context, userID int64) (store.LoginFailure, error) {
+	ctx = context.WithoutCancel(ctx)
 	return s.st.RecordLoginFailure(ctx, userID, s.limits(ctx).lockout)
+}
+
+// ended turns an error caused by the request ending into a counted busy refusal, so a
+// sign-in step answers the same way for a known and an unknown name whichever store call
+// noticed first. Refusals, and failures a finished check has decided (and counted), are
+// kept.
+func (s *Service) ended(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	if _, refused := RefusalOf(err); refused ||
+		errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrInvalidCode) || errors.Is(err, ErrCodeReplayed) {
+		return err
+	}
+	if !errors.Is(err, ErrBusy) {
+		err = fmt.Errorf("%w: %v", ErrBusy, ctx.Err())
+	}
+	return s.hashErr(err)
 }

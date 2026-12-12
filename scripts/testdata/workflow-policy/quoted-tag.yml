@@ -1,0 +1,9 @@
+name: quoted
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: 'actions/checkout@v4'

@@ -51,7 +51,7 @@ func TestFormatEdgeCases(t *testing.T) {
 
 func TestSeverity(t *testing.T) {
 	cases := map[string]int{
-		"auth.login_failed": 4, "auth.locked": 4, "apply.failed": 4,
+		"auth.login_failed": 4, "auth.login_throttled": 4, "auth.locked": 4, "apply.failed": 4,
 		"apply.rolled_back": 4, "drift.detected": 4,
 		"user.created": 5, "auth.login": 5,
 	}

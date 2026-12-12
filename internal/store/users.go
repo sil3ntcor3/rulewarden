@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Role names as stored in users.role. The auth package defines the typed Role and its
@@ -88,10 +89,17 @@ func scanUser(sc rowScanner) (User, error) {
 	return u, ts.err
 }
 
+// MaxUsernameLength is the longest username, in characters (Unicode code points). The setup and
+// user forms use the same maxlength.
+const MaxUsernameLength = 64
+
 // validateNewUser checks the invariants of a NewUser.
 func validateNewUser(nu NewUser) error {
 	if strings.TrimSpace(nu.Username) == "" || nu.Username != strings.TrimSpace(nu.Username) {
 		return fmt.Errorf("%w: username must be non-empty without surrounding spaces", ErrInvalid)
+	}
+	if utf8.RuneCountInString(nu.Username) > MaxUsernameLength {
+		return fmt.Errorf("%w: username is longer than %d characters", ErrInvalid, MaxUsernameLength)
 	}
 	if nu.PasswordHash == "" {
 		return fmt.Errorf("%w: empty password hash", ErrInvalid)

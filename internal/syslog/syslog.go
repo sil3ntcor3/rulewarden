@@ -110,7 +110,7 @@ type Message struct {
 // Severity maps an audit event type to a syslog severity.
 func Severity(eventType string) int {
 	switch eventType {
-	case "auth.login_failed", "auth.locked", "apply.failed", "apply.rolled_back", "drift.detected":
+	case "auth.login_failed", "auth.login_throttled", "auth.locked", "apply.failed", "apply.rolled_back", "drift.detected":
 		return 4
 	}
 	return 5

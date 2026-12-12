@@ -23,6 +23,9 @@ func NewLimiter(n int) *Limiter {
 // Acquire waits for a free slot or for ctx to end. On success the returned function must
 // be called exactly once to release the slot.
 func (l *Limiter) Acquire(ctx context.Context) (release func(), err error) {
+	if err := ctx.Err(); err != nil { // an ended request never takes a free slot
+		return nil, fmt.Errorf("%w: %v", ErrBusy, err)
+	}
 	select {
 	case l.slots <- struct{}{}:
 		return func() { <-l.slots }, nil

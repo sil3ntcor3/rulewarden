@@ -8,6 +8,7 @@ import (
 
 	"github.com/sil3ntcor3/rulewarden/internal/audit"
 	"github.com/sil3ntcor3/rulewarden/internal/auth"
+	"github.com/sil3ntcor3/rulewarden/internal/store"
 )
 
 type authForm struct {
@@ -41,7 +42,7 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	user := strings.TrimSpace(r.PostFormValue("username"))
 	pw, pw2 := r.PostFormValue("password"), r.PostFormValue("password2")
-	f := authForm{Username: user, Fingerprint: s.SelfSignedFingerprint}
+	f := authForm{Username: auth.BoundUsername(user), Fingerprint: s.SelfSignedFingerprint}
 	if pw != pw2 {
 		f.Error = "The passwords do not match."
 		s.render(w, r, http.StatusUnprocessableEntity, "setup", "First-run setup", f)
@@ -56,6 +57,8 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.As(err, &pe):
 			f.Error = pe.Error()
+		case errors.Is(err, store.ErrInvalid):
+			f.Error = "Usernames are 1–64 characters."
 		case errors.Is(err, auth.ErrSetupNotAvailable):
 			f.Error = "The setup token is wrong, expired or already used. Check the container log (docker compose logs web) for the current token."
 		default:
@@ -84,21 +87,28 @@ func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
-	user := strings.TrimSpace(r.PostFormValue("username"))
+	typed := strings.TrimSpace(r.PostFormValue("username"))
+	// user is what the audit event and the page show: at most MaxUsernameLength characters.
+	user := auth.BoundUsername(typed)
 	res, err := s.Auth.Login(r.Context(), auth.LoginRequest{
-		Username: user, Password: r.PostFormValue("password"), IP: clientIP(r).String(),
+		Username: typed, Password: r.PostFormValue("password"), IP: clientIP(r).String(),
 		UserAgent: r.UserAgent(), PreviousToken: auth.SessionTokenFromRequest(r),
 	})
 	if err != nil {
-		ev := audit.Event{ActorID: res.User.ID, ActorName: user, ActorIP: clientIP(r).String(), Type: audit.AuthLoginFailed, Target: user}
-		s.auditEvent(r.Context(), ev)
-		if res.LockedNow {
-			ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
+		if ref, refused := auth.RefusalOf(err); refused {
+			s.auditRefusal(r, ref)
+		} else {
+			// The attempt finished a password check (one hash through the limiter) and was
+			// counted: one row each (auditEvent writes it even if the client has gone since).
+			ev := audit.Event{ActorID: res.User.ID, ActorName: user, ActorIP: clientIP(r).String(), Type: audit.AuthLoginFailed, Target: user}
 			s.auditEvent(r.Context(), ev)
+			if res.LockedNow {
+				ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
+				s.auditEvent(r.Context(), ev)
+			}
 		}
 		msg := "Wrong username or password."
-		var te *auth.ThrottledError
-		if errors.As(err, &te) || errors.Is(err, auth.ErrTooManyAttempts) {
+		if errors.Is(err, auth.ErrTooManyAttempts) {
 			msg = "Too many attempts. Wait a few minutes and try again."
 		} else if errors.Is(err, auth.ErrBusy) {
 			msg = "The server is busy. Try again in a moment."
@@ -128,6 +138,21 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// auditRefusal records sign-in attempts refused before any password or code check
+// (auth.RefusalOf): one auth.login_throttled event per reason and window with the count,
+// never one row per request. Only the per-IP count belongs to one client address.
+func (s *Server) auditRefusal(r *http.Request, ref auth.Refusal) {
+	if !ref.Report {
+		return // counted; the next report carries it
+	}
+	ev := audit.Event{Type: audit.AuthLoginThrottled, Details: map[string]any{"reason": ref.Reason, "refused": ref.Refused}}
+	if ref.Reason == auth.RefusedIPLimit {
+		ev.ActorIP = clientIP(r).String()
+	}
+	// A busy refusal arrives after the request context ended; auditEvent still writes it.
+	s.auditEvent(r.Context(), ev)
+}
+
 func (s *Server) mfaForm(w http.ResponseWriter, r *http.Request) {
 	sc := sess(r)
 	if sc == nil || sc.State != auth.StateNeedsTOTP {
@@ -153,12 +178,16 @@ func (s *Server) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	base := audit.Event{ActorID: sc.User.ID, ActorName: sc.User.Username, ActorIP: clientIP(r).String(), Target: sc.User.Username}
 	if err != nil {
-		ev := base
-		ev.Type, ev.Details = audit.AuthLoginFailed, map[string]any{"stage": "2fa"}
-		s.auditEvent(r.Context(), ev)
-		if res.LockedNow {
-			ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
+		if ref, refused := auth.RefusalOf(err); refused {
+			s.auditRefusal(r, ref)
+		} else {
+			ev := base
+			ev.Type, ev.Details = audit.AuthLoginFailed, map[string]any{"stage": "2fa"}
 			s.auditEvent(r.Context(), ev)
+			if res.LockedNow {
+				ev.Type, ev.Details = audit.AuthLocked, map[string]any{"until": res.LockedUntil}
+				s.auditEvent(r.Context(), ev)
+			}
 		}
 		if errors.Is(err, auth.ErrSessionInvalid) {
 			http.SetCookie(w, auth.ClearSessionCookie())
@@ -168,6 +197,8 @@ func (s *Server) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		msg := "That code is not valid."
 		if errors.Is(err, auth.ErrTooManyAttempts) {
 			msg = "Too many attempts. Wait a few minutes and try again."
+		} else if errors.Is(err, auth.ErrBusy) {
+			msg = "The server is busy. Try again in a moment."
 		}
 		s.render(w, r, http.StatusUnauthorized, "mfa", "Two-factor authentication", authForm{Error: msg})
 		return

@@ -1,8 +1,9 @@
 name: Images
 
 # Builds both images for linux/amd64 and linux/arm64 into tarballs, scans all four with Trivy
-# and smoke-runs each (arm64 under QEMU). It holds no secrets and can't push: release.yml calls
-# it before its credentialed push job, and ci.yml calls it on pull requests. Everything this
+# (vulnerabilities, and secrets left in a layer) and smoke-runs each (arm64 under QEMU). It
+# holds no secrets and can't push: release.yml calls it before its credentialed push job, and
+# ci.yml calls it on pull requests. Everything this
 # job downloads at runtime (binfmt, BuildKit, the Dockerfile frontend, base images, Trivy and
 # its database) therefore runs outside the Docker Hub credential trust boundary.
 #
@@ -140,34 +141,67 @@ jobs:
           provenance: false
           sbom: false
 
-      # 2. Scan every platform image.
+      # 2. Scan every platform image: vulnerabilities (CRITICAL and HIGH, fixed ones) and
+      #    secrets left in a layer (every severity).
       - name: Trivy (web amd64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: ${{ runner.temp }}/images/web-amd64.tar
+          scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy secrets (web amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/images/web-amd64.tar
+          scanners: secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
       - name: Trivy (web arm64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: ${{ runner.temp }}/images/web-arm64.tar
+          scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy secrets (web arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/images/web-arm64.tar
+          scanners: secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
       - name: Trivy (executor amd64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: ${{ runner.temp }}/images/executor-amd64.tar
+          scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy secrets (executor amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/images/executor-amd64.tar
+          scanners: secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
       - name: Trivy (executor arm64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           input: ${{ runner.temp }}/images/executor-arm64.tar
+          scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
+          exit-code: "1"
+      - name: Trivy secrets (executor arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/images/executor-arm64.tar
+          scanners: secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
 
       # 3. Every image must start on its platform (arm64 under QEMU) and report the version.

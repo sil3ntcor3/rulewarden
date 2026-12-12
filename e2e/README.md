@@ -44,6 +44,30 @@ rely on earlier ones. The per-test timeout is 120 s.
 
 Addresses are RFC 5737 documentation addresses and the user is `alice`.
 
+## Upgrade and restore project
+
+`playwright.upgrade.config.ts` (`testDir: 'upgrade'`) is a second Playwright project with the same
+settings as the default one. The default config only picks up `specs/`, so these specs never run
+in the `e2e` job. They run only in the `upgrade-restore` job, on a GitHub-hosted runner, with
+shell steps in between; the same host guard applies. Each spec is its own invocation
+(`npx playwright test -c playwright.upgrade.config.ts upgrade/<file>`), so state travels through
+`e2e/.auth/alice.json` (credentials) and `e2e/.auth/upgrade.json` (`versionId`, `applyEvents`).
+
+Order the job runs them in:
+
+1. `u1-install`: fresh install on the published `edge` images, one confirmed rule
+   (`192.0.2.10/32` in `RW-INPUT`), records the version and the number of `apply.*` audit events.
+2. Upgrade to the images built from the branch.
+3. `u2-verify` with `RW_EXPECT_RESTORED=0`: the version, the live rule, `Chain verified`, the
+   same `apply.*` count, no `persist.restored` event and no drift banner after a drift scan.
+4. Backup, wipe, restore on the same host, then `u2-verify` with `RW_EXPECT_RESTORED=0`.
+5. Wipe, restore onto a rebuilt host, then `u2-verify` with `RW_EXPECT_RESTORED=1`.
+6. `u3-pending-backup`: with an apply pending, `rulewarden backup` exits 1, prints nothing on
+   stdout and says an apply is in progress on stderr.
+7. `u4-cleanup`: revert to the bootstrap version so the ruleset matches the baseline.
+
+`npx playwright test --list -c playwright.upgrade.config.ts` lists them and runs nothing.
+
 ## Reading a failure
 
 A failed job uploads the artifact `e2e-failure`, kept for 7 days:

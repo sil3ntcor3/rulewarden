@@ -32,7 +32,8 @@ var (
 	ErrSetupNotAvailable = errors.New("auth: setup not available")
 	// ErrReauthRequired means the action needs a recent step-up re-authentication.
 	ErrReauthRequired = errors.New("auth: please re-enter your password")
-	// ErrBusy means the context ended while waiting for a hashing slot.
+	// ErrBusy means the context ended before a hash was done: while waiting for a hashing
+	// slot or during the work.
 	ErrBusy = errors.New("auth: hashing capacity exhausted")
 )
 
@@ -73,6 +74,13 @@ type ThrottledError struct {
 	// Account is true for an account lockout, false for the per-IP limit. Lockouts of
 	// unknown usernames are simulated, so this does not reveal whether a user exists.
 	Account bool
+	// Report is true when this refusal should be audited: the first refusal, then at most
+	// one per refill period (burst/rate). The per-IP limit counts per client; account
+	// lockouts at sign-in (Login and the second-factor step) share one count for the
+	// process. Refused counts the refusals since the last report, this one included; it
+	// is zero when Report is false. Other callers leave both unset.
+	Report  bool
+	Refused int
 }
 
 func (e *ThrottledError) Error() string {
@@ -81,3 +89,50 @@ func (e *ThrottledError) Error() string {
 
 // Unwrap returns ErrTooManyAttempts.
 func (e *ThrottledError) Unwrap() error { return ErrTooManyAttempts }
+
+// Reasons a sign-in attempt is refused before any password or code check (RefusalOf).
+const (
+	RefusedIPLimit = "ip_limit" // the client's per-IP bucket is empty
+	RefusedLocked  = "locked"   // the account (or a simulated one) is locked
+	RefusedBusy    = "busy"     // the request ended before its check was done
+)
+
+// BusyError is returned by the sign-in steps (Login, CompleteTOTP, CompleteRecoveryCode) when
+// the request ended before its check was done: while waiting for a hashing slot, during the
+// hash, or in a store call. It wraps an ErrBusy error. Report and Refused work
+// as in ThrottledError, with one count for the whole process.
+type BusyError struct {
+	Report  bool
+	Refused int
+	Err     error
+}
+
+func (e *BusyError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the underlying error, which wraps ErrBusy.
+func (e *BusyError) Unwrap() error { return e.Err }
+
+// Refusal says how to audit a refused sign-in attempt.
+type Refusal struct {
+	Reason  string // RefusedIPLimit, RefusedLocked or RefusedBusy
+	Report  bool   // audit it now (one event per reason and window)
+	Refused int    // refusals since the last report, this one included (when Report is set)
+}
+
+// RefusalOf reports whether err is a sign-in attempt refused before any password or code
+// check, and how to audit it.
+func RefusalOf(err error) (Refusal, bool) {
+	var te *ThrottledError
+	if errors.As(err, &te) {
+		r := Refusal{Reason: RefusedIPLimit, Report: te.Report, Refused: te.Refused}
+		if te.Account {
+			r.Reason = RefusedLocked
+		}
+		return r, true
+	}
+	var be *BusyError
+	if errors.As(err, &be) {
+		return Refusal{Reason: RefusedBusy, Report: be.Report, Refused: be.Refused}, true
+	}
+	return Refusal{}, false
+}

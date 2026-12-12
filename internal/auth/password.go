@@ -137,7 +137,7 @@ func NewHasher(params Params, limiter *Limiter, rand io.Reader) (*Hasher, error)
 func (h *Hasher) Params() Params { return h.params }
 
 // Hash returns the PHC-encoded Argon2id hash of secret. It blocks until a hashing slot is
-// free or ctx ends (ErrBusy).
+// free. If ctx ends before the hash is done (waiting or during the work) it returns ErrBusy.
 func (h *Hasher) Hash(ctx context.Context, secret string) (string, error) {
 	salt := make([]byte, h.params.SaltLen)
 	if _, err := io.ReadFull(h.rand, salt); err != nil {
@@ -149,11 +149,16 @@ func (h *Hasher) Hash(ctx context.Context, secret string) (string, error) {
 	}
 	defer release()
 	key := argon2.IDKey([]byte(secret), salt, h.params.Time, h.params.Memory, h.params.Threads, h.params.KeyLen)
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("%w: %v", ErrBusy, err)
+	}
 	return encodePHC(h.params, salt, key), nil
 }
 
 // Verify reports whether secret matches the PHC-encoded hash, using the parameters stored
-// in the hash and a constant-time comparison. A malformed hash is an error.
+// in the hash and a constant-time comparison. A malformed hash is an error. If ctx ends
+// before the check is done (waiting or during the work) it returns ErrBusy and no result, so
+// a request that has gone away never acts on the outcome.
 func (h *Hasher) Verify(ctx context.Context, encoded, secret string) (bool, error) {
 	d, err := decodePHC(encoded)
 	if err != nil {
@@ -165,6 +170,9 @@ func (h *Hasher) Verify(ctx context.Context, encoded, secret string) (bool, erro
 	}
 	defer release()
 	key := argon2.IDKey([]byte(secret), d.salt, d.params.Time, d.params.Memory, d.params.Threads, d.params.KeyLen)
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("%w: %v", ErrBusy, err)
+	}
 	return subtle.ConstantTimeCompare(key, d.key) == 1, nil
 }
 

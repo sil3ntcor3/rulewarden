@@ -65,7 +65,17 @@ type SetupRequest struct {
 // then logs the new admin in. It fails with ErrSetupNotAvailable if users already exist
 // or the token is wrong, expired or used, and with a *PolicyError for a weak password.
 // The caller audits setup.completed and user.created.
+//
+// The token is checked (constant-time) before the password is hashed, so a wrong token
+// costs no Argon2id work; the transaction below checks it again and consumes it.
 func (s *Service) CompleteSetup(ctx context.Context, req SetupRequest) (store.User, IssuedSession, error) {
+	ok, err := s.CheckSetupToken(ctx, req.Token)
+	if err != nil {
+		return store.User{}, IssuedSession{}, err
+	}
+	if !ok {
+		return store.User{}, IssuedSession{}, ErrSetupNotAvailable
+	}
 	hash, err := s.HashPassword(ctx, req.Password, req.Username)
 	if err != nil {
 		return store.User{}, IssuedSession{}, err

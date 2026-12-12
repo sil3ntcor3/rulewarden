@@ -29,6 +29,36 @@ type IPLimiter struct {
 type ipBucket struct {
 	lim      *rate.Limiter
 	lastSeen time.Time
+	reports  windowCount
+}
+
+// windowCount turns a stream of refusals into at most one report per window: the first
+// refusal is reported, later ones are counted, and the first refusal after the window has
+// passed is reported with the count. A count still pending when refusals stop is reported
+// only by the next refusal.
+type windowCount struct {
+	reported time.Time // when a refusal was last reported (zero: never)
+	refused  int       // refusals since then
+}
+
+// note records one refusal and says whether to report it, with the refusals since the
+// last report (this one included).
+func (w *windowCount) note(now time.Time, every time.Duration) (report bool, refused int) {
+	w.refused++
+	if !w.reported.IsZero() && now.Sub(w.reported) < every {
+		return false, 0
+	}
+	refused = w.refused
+	w.reported, w.refused = now, 0
+	return true, refused
+}
+
+// ipDecision is the outcome of one attempt against a client's bucket.
+type ipDecision struct {
+	ok      bool
+	retry   time.Duration
+	report  bool // a refusal to audit: the first, then at most one per refill period
+	refused int  // refusals since the last report, this one included (when report is set)
 }
 
 // NewIPLimiter allows burst attempts at once and then limit attempts per second per client.
@@ -56,6 +86,14 @@ func clientKey(ip string) string {
 // Allow consumes one token for ip. When the bucket is empty it returns false and how long
 // until the next token.
 func (l *IPLimiter) Allow(ip string) (bool, time.Duration) {
+	d := l.take(ip)
+	return d.ok, d.retry
+}
+
+// take is Allow plus the reporting decision for a refusal. A refused client is reported
+// once when its bucket first runs dry, then at most once per refill period while it keeps
+// being refused, so refusals never cost one audit row each.
+func (l *IPLimiter) take(ip string) ipDecision {
 	now := l.clock.Now()
 	key := clientKey(ip)
 	l.mu.Lock()
@@ -67,15 +105,22 @@ func (l *IPLimiter) Allow(ip string) (bool, time.Duration) {
 		l.buckets[key] = b
 	}
 	b.lastSeen = now
-	r := b.lim.ReserveN(now, 1)
-	if !r.OK() {
-		return false, time.Hour
-	}
-	if d := r.DelayFrom(now); d > 0 {
+	d := ipDecision{retry: time.Hour}
+	if r := b.lim.ReserveN(now, 1); r.OK() {
+		if d.retry = r.DelayFrom(now); d.retry <= 0 {
+			return ipDecision{ok: true}
+		}
 		r.CancelAt(now)
-		return false, d
 	}
-	return true, 0
+	d.report, d.refused = b.reports.note(now, l.refill())
+	return d
+}
+
+// refill is how long an empty bucket takes to fill up again: the reporting window for
+// refusals (per client here, and process-wide for the other refusal reasons), and the age
+// after which an idle bucket is the same as a new one.
+func (l *IPLimiter) refill() time.Duration {
+	return time.Duration(float64(l.burst) / float64(l.limit) * float64(time.Second))
 }
 
 // makeRoom keeps the map bounded: it first drops buckets that have refilled completely
@@ -84,7 +129,7 @@ func (l *IPLimiter) makeRoom(now time.Time) {
 	if len(l.buckets) < l.max {
 		return
 	}
-	refill := time.Duration(float64(l.burst) / float64(l.limit) * float64(time.Second))
+	refill := l.refill()
 	for k, b := range l.buckets {
 		if now.Sub(b.lastSeen) >= refill {
 			delete(l.buckets, k)
