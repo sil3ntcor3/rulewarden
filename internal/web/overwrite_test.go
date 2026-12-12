@@ -835,3 +835,58 @@ func TestUnownedEditSupersedesToolEdit(t *testing.T) {
 		t.Fatalf("open drift = %+v, want none", evs)
 	}
 }
+
+// Adopting drift in a chain replaces an older tool edit's notice there, like a confirmed apply.
+func TestAdoptSupersedesToolEdit(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.unlockDocker()
+	const dockerJump = "-A FORWARD -o br-1a2b3c4d5e6f -j DOCKER\n"
+	h.post("/ruleset/filter/FORWARD/rules", url.Values{"mode": {"raw"}, "raw": {"-o br-1a2b3c4d5e6f -j DOCKER"}, "position": {"3"}}, http.StatusOK)
+	h.post("/draft/apply", url.Values{"comment": {"route the new bridge"}, "timer": {"60"}, "ack_docker": {"1"}, "phrase": {RiskPhrase}}, http.StatusOK)
+	h.exec.mu.Lock()
+	if h.exec.pending == nil {
+		h.exec.mu.Unlock()
+		t.Fatal("the docker edit is not pending")
+	}
+	id := h.exec.pending.ApplyID
+	h.exec.mu.Unlock()
+	h.post("/apply/confirm", url.Values{"apply_id": {id}}, http.StatusOK)
+	e := h.oneToolEdit()
+	if e.Chain != "FORWARD" || e.Status != store.ToolEditWatching {
+		t.Fatalf("tool edit = %+v", e)
+	}
+	ctx := context.Background()
+	// Docker drops the jump (a notice opens), and someone adds an unowned rule by hand.
+	h.mutate(func(s string) string {
+		return strings.Replace(s, dockerJump, "-A FORWARD -s 203.0.113.0/24 -j DROP\n", 1)
+	})
+	h.srv.ScanDrift(ctx)
+	var notice store.DriftEvent
+	for _, ev := range h.openDrift() {
+		if ev.Scope == "overwrite:filter/FORWARD" {
+			notice = ev
+		}
+	}
+	if notice.ID == 0 {
+		t.Fatalf("open drift = %+v, want the FORWARD notice", h.openDrift())
+	}
+	m := fpRE.FindStringSubmatch(h.get("/drift", http.StatusOK))
+	if m == nil {
+		t.Fatal("no fingerprint in the adopt form")
+	}
+	h.post("/drift/adopt", url.Values{"fp": {m[1]}, "comment": {"drop the test net, added by bob"}}, http.StatusOK)
+	if v, err := h.st.LatestVersion(ctx); err != nil || v.Kind != store.KindDriftAdopt {
+		t.Fatalf("latest version = %+v, %v", v, err)
+	}
+	if got, err := h.st.GetToolEdit(ctx, e.ID); err != nil || got.Status != store.ToolEditSuperseded {
+		t.Fatalf("old edit = %+v, %v", got, err)
+	}
+	if got, err := h.st.GetDriftEvent(ctx, notice.ID); err != nil || got.Resolution != store.DriftCleared {
+		t.Fatalf("notice = %+v, %v", got, err)
+	}
+	h.srv.ScanDrift(ctx)
+	if evs := h.openDrift(); len(evs) != 0 {
+		t.Fatalf("open drift = %+v, want none", evs)
+	}
+}

@@ -73,12 +73,25 @@ func (s *Server) settleToolEdits(ctx context.Context, versionID int64, confirmed
 		for _, ch := range v.ChangeSet.Changes {
 			chains = append(chains, [2]string{ch.Table, ch.Chain})
 		}
-		more, err := s.Store.SupersedeToolEditsInChains(ctx, versionID, chains)
-		if err != nil {
-			s.Log.Warn("tool edits: supersede by chain", "version", versionID, "err", err)
-		}
-		superseded = append(superseded, more...)
+		s.supersedeInChains(ctx, versionID, chains)
 	}
+	s.clearSuperseded(ctx, superseded)
+}
+
+// supersedeInChains supersedes the older tool edits, of any owner, to chains that the
+// confirmed version versionID changed, and resolves their notices as cleared. The caller
+// holds s.reconcile.
+func (s *Server) supersedeInChains(ctx context.Context, versionID int64, chains [][2]string) {
+	superseded, err := s.Store.SupersedeToolEditsInChains(ctx, versionID, chains)
+	if err != nil {
+		s.Log.Warn("tool edits: supersede by chain", "version", versionID, "err", err)
+		return
+	}
+	s.clearSuperseded(ctx, superseded)
+}
+
+// clearSuperseded resolves the open notices of superseded tool edits as cleared.
+func (s *Server) clearSuperseded(ctx context.Context, superseded []store.ToolEdit) {
 	for _, e := range superseded {
 		if e.DriftEventID != 0 {
 			ev := store.DriftEvent{ID: e.DriftEventID, Scope: overwriteScope(e.Table, e.Chain)}
