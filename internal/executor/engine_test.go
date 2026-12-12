@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -535,5 +536,43 @@ func TestDispatch(t *testing.T) {
 	}
 	if r := s.dispatch(ctx, Request{V: 1, Op: OpSnapshot}); r.Error != nil || r.Snapshot == nil {
 		t.Fatalf("snapshot: %+v", r.Error)
+	}
+}
+
+func TestSnapshotStatelessZeroTablesIsEmptyNotNil(t *testing.T) {
+	f := &fakeRunner{saves: []string{unitBase}, nft: "table ip filter\n"}
+	e := unitEngine(t, f, nil)
+	s, err := e.Snapshot(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.NativeStateless == nil || len(s.NativeStateless) != 0 {
+		t.Fatalf("NativeStateless = %#v, want empty non-nil", s.NativeStateless)
+	}
+}
+
+func TestSnapshotStatelessJSON(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in      map[string]string
+		want    string
+		wantNil bool
+	}{
+		"empty": {map[string]string{}, `"native_stateless":{}`, false},
+		"nil":   {nil, `"native_stateless":null`, true},
+	} {
+		b, err := json.Marshal(Snapshot{NativeStateless: tc.in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), tc.want) {
+			t.Errorf("%s: %s lacks %s", name, b, tc.want)
+		}
+		var back Snapshot
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		if (back.NativeStateless == nil) != tc.wantNil {
+			t.Errorf("%s: nil=%v after round trip", name, back.NativeStateless == nil)
+		}
 	}
 }
