@@ -8,8 +8,9 @@
   and a test, a script or a configuration check that keeps running. The review fixed two Medium
   and nine Low findings (F1–F11, §5) and corrected eleven rows of the threat model. It found
   nothing rated High or Critical.
-  Four of the six boxes in threat-model §5 are ticked. The nightly fuzz run and the image
-  secret scans exist but had not run yet; their boxes stay open until they have.
+  Five of the six boxes in threat-model §5 are ticked. The image secret scans first passed on
+  `main` on 2026-12-11. The nightly fuzz run exists but had not run yet; its box stays open
+  until it has.
 
 ## 1. Scope and method
 
@@ -129,7 +130,7 @@ Tests marked *(new)* were added by this review.
 | Local test runs have no `-race` | Accepted (§6). CI's `test` job runs `go test -race`. |
 | Web `restore` and a running web container; fail-open on an executor error reply | The fail-open is fixed (F2). The web-container case is accepted (§6). |
 | Coverage gate includes `internal/archive` and `internal/backup` | Holds. `.github/workflows/ci.yml:50`. |
-| Secret scans | Pending. The scans are in place (§4) but had not run yet; the threat-model §5 box stays open until they pass. |
+| Secret scans | Pass. The scans (§4) first passed on `main` on 2026-12-11 for both images; the threat-model §5 box is ticked. |
 
 ### Unauthenticated inputs
 
