@@ -246,6 +246,18 @@ func TestSupersedeToolEditsInChains(t *testing.T) {
 	if w, _ := s.ListToolEdits(ctx, ToolEditWatching); len(w) != 1 || w[0].VersionID != v2 {
 		t.Fatalf("watching = %+v, want v2's edit only", w)
 	}
+	// Only older edits are superseded: a newer version's edit to the chain stays.
+	clk.Advance(1)
+	v3 := toolEditVersion(t, s)
+	if err := s.InsertToolEdits(ctx, v3, []NewToolEdit{dockerEdit("DOCKER-USER")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ActivateToolEdits(ctx, v3); err != nil {
+		t.Fatal(err)
+	}
+	if sup, err := s.SupersedeToolEditsInChains(ctx, v2, [][2]string{{"nat", "DOCKER-USER"}}); err != nil || len(sup) != 0 {
+		t.Fatalf("newer edit superseded: %+v, %v", sup, err)
+	}
 	if sup, err := s.SupersedeToolEditsInChains(ctx, v2, nil); err != nil || len(sup) != 0 {
 		t.Fatalf("no chains: %+v, %v", sup, err)
 	}

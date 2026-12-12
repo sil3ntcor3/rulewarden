@@ -125,7 +125,7 @@ func (s *Store) ActivateToolEdits(ctx context.Context, versionID int64) ([]ToolE
 }
 
 // SupersedeToolEditsInChains marks superseded every watching or overwritten edit, of any
-// owner, to one of chains ({table, chain}) that a version other than versionID recorded: a
+// owner, to one of chains ({table, chain}) that a version older than versionID recorded: a
 // confirmed version that changes a chain replaces the older edits to it, even when it
 // records no tool edit itself. The superseded edits are returned so the caller can resolve
 // their drift events.
@@ -133,7 +133,7 @@ func (s *Store) SupersedeToolEditsInChains(ctx context.Context, versionID int64,
 	if len(chains) == 0 {
 		return nil, nil
 	}
-	cond := `o.version_id != ? AND (` + strings.TrimSuffix(strings.Repeat(`(o.tbl = ? AND o.chain = ?) OR `, len(chains)), ` OR `) + `)`
+	cond := `o.version_id < ? AND (` + strings.TrimSuffix(strings.Repeat(`(o.tbl = ? AND o.chain = ?) OR `, len(chains)), ` OR `) + `)`
 	args := []any{versionID}
 	for _, c := range chains {
 		args = append(args, c[0], c[1])
