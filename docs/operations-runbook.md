@@ -214,10 +214,11 @@ leaves out.
 
 ### 4.1 Get the images and start the stack
 
-From Docker Hub, with no build step:
+From Docker Hub, with no build step. Clone the release you will run, so the compose files match
+its images (for `edge`, clone without `--branch`):
 
 ```bash
-git clone https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
+git clone --branch v0.9.1 https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
 ```
 
 ```bash
@@ -229,10 +230,11 @@ Edit `.env`: set `RULEWARDEN_SECRET_KEY` (generate it with `openssl rand -base64
 `0.0.0.0:9473` listens on every network). Then pick the image tag:
 
 ```bash
-sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=edge/' .env
+sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=0.9.1/' .env
 ```
 
-`edge` follows `main`. Once a release is tagged, use its version (for example `1.0.0`). From
+Pin the same release version as the clone, so an upgrade happens only when you change it (§5).
+For `edge`, which follows `main` including changes not yet released, set `edge` instead. From
 source, build the two images as in the README, set `RULEWARDEN_VERSION=dev`, and carry on below.
 Every later `docker compose` command reads `RULEWARDEN_VERSION` from `.env`, so keep it set.
 
@@ -693,32 +695,37 @@ Two things start it:
 
 ### 8.1 Steps
 
-1. Make sure CI is green on the commit you want to release, and that the commit is on `main`.
-2. Tag the commit and push the tag:
+1. In a pull request, move the CHANGELOG's `[Unreleased]` entries under
+   `## [X.Y.Z] - <date>`, add its link at the end of the file and point `[Unreleased]` at
+   `vX.Y.Z...HEAD`. Change the pinned version in the README's quick start, in §4 and in
+   `.env.example`, and the `--branch` of both clone commands, to `X.Y.Z`. Merge it; that merge
+   commit is the one you tag.
+2. Make sure CI is green on the commit you want to release, and that the commit is on `main`.
+3. Tag the commit and push the tag:
 
    ```bash
    git tag -s vX.Y.Z <sha>
    git push origin vX.Y.Z
    ```
 
-3. The gate job then checks that a CI run on a push succeeded for that exact commit, and that
+4. The gate job then checks that a CI run on a push succeeded for that exact commit, and that
    the commit is the tip of `main` or one of its ancestors. If either check fails, nothing is
    built or pushed. If you pushed the tag before CI on that commit finished, the gate fails:
    wait until CI is green, then re-run the Release workflow run for the tag from the Actions
    page.
-4. The `images` job (`.github/workflows/images.yml`, no secrets; it also runs on every pull
+5. The `images` job (`.github/workflows/images.yml`, no secrets; it also runs on every pull
    request) builds both images for linux/amd64 and linux/arm64 into tarballs, scans all four
    with Trivy (vulnerabilities: CRITICAL and HIGH, unfixed ones ignored; secrets: every
    severity) and starts each once with `version`, which must print exactly the version.
-5. Only if all of that passed does the `push` job log in. It pushes both images **by digest,
+6. Only if all of that passed does the `push` job log in. It pushes both images **by digest,
    without tags**. The push is a second build from the `images` job's layer cache, so the job
    then compares each platform's pushed layers (`rootfs.diff_ids`) with the scanned tarball's
    (`RootFS.Layers`) and fails on any difference. Only then does it tag both images, back to
    back, with `docker buildx imagetools create`, and check that every tag resolves to the
    checked digest. Pushes carry max-mode provenance and a BuildKit SBOM.
-6. For a release, the read-only `sbom` job writes SPDX SBOMs of the pushed digests and
+7. For a release, the read-only `sbom` job writes SPDX SBOMs of the pushed digests and
    `release-assets` attaches them to the GitHub release. They describe the amd64 image.
-7. Check the result:
+8. Check the result:
 
    ```bash
    docker manifest inspect sil3ntcor3/rulewarden:X.Y.Z            # lists linux/amd64 and linux/arm64

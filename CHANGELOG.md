@@ -21,6 +21,24 @@ All notable changes to this project are documented here. The format follows
   `nft.table_added` and `nft.table_removed`. The newest 200 changes are kept.
 - `GET /readyz`: 200 `ready` only while the database and the executor answer, otherwise 503. The
   container healthcheck stays on `/healthz`.
+
+## [0.9.1] - 2026-12-12
+
+Pre-release. The application code is the same as 0.9.0; this release completes the publishing
+that 0.9.0's release run did not finish.
+
+### Fixed
+
+- The release's `sbom` job creates its output directory before writing the SBOMs. Without it
+  the v0.9.0 tag published its images but failed before creating the GitHub release.
+
+## [0.9.0] - 2026-12-12
+
+First tagged pre-release. Its images (`0.9.0`) are on Docker Hub, but its release run stopped
+before creating the GitHub release and its SBOM assets; see 0.9.1.
+
+### Added
+
 - Security review against the threat model (`docs/security-review.md`): file:line evidence and a
   test or check for every threat, a socket and a workflow attack pass, the live repository
   settings, and the accepted risks. The threat model is corrected where it disagreed with the
@@ -126,6 +144,19 @@ All notable changes to this project are documented here. The format follows
   chosen chain and position of the draft, optionally with the template's suggested policy.
   Rules can be saved as a template from the chain page; built-ins can be duplicated. Template
   changes are audited (`template.created`, `template.updated`, `template.deleted`).
+- MVP: the privileged executor (atomic per-chain apply with `iptables-restore`, journal,
+  backend-owned rollback timer, three-way merge rollback, phase-2 chain deletion) and the
+  unprivileged web service (staged drafts, rule-level diff, lockout analysis for SSH, the UI
+  and Docker published ports, apply/confirm/rollback, history with revert, coexistence view,
+  per-owner unlock for tool-owned chains).
+- Local users with Argon2id, TOTP 2FA with recovery codes, admin/operator/viewer roles,
+  first-run setup token, and a hash-chained audit log with NDJSON export.
+- Self-signed TLS on first run, strict CSP, CSRF protection, security headers.
+- Docker images (distroless web, Debian executor), Compose files, CI (lint, tests,
+  network-namespace integration tests, CodeQL, Trivy) and a release workflow.
+- Design documentation: architecture, ADRs 0001–0005, threat model, UI/UX specification with
+  wireframes, MVP vs production scope, and test plan.
+- Repository scaffold: license (Apache-2.0), security policy, contributing guide.
 
 ### Changed
 
@@ -140,8 +171,6 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- The release's `sbom` job creates its output directory before writing the SBOMs. Without it
-  the v0.9.0 tag published its images but failed before creating the GitHub release.
 - The executor checks `rollback_seconds` against 15–600 s before converting it to a duration,
   and refuses data after the JSON request on its socket.
 - The executor refuses to start unless `RULEWARDEN_MIN_TIMER` and `RULEWARDEN_MAX_TIMER` lie
@@ -207,16 +236,6 @@ All notable changes to this project are documented here. The format follows
   ran an earlier build and already shows that drift, adopt it once on that chain (Drift →
   Adopt), or confirm any new version that touches the chain.
 
-- MVP: the privileged executor (atomic per-chain apply with `iptables-restore`, journal,
-  backend-owned rollback timer, three-way merge rollback, phase-2 chain deletion) and the
-  unprivileged web service (staged drafts, rule-level diff, lockout analysis for SSH, the UI
-  and Docker published ports, apply/confirm/rollback, history with revert, coexistence view,
-  per-owner unlock for tool-owned chains).
-- Local users with Argon2id, TOTP 2FA with recovery codes, admin/operator/viewer roles,
-  first-run setup token, and a hash-chained audit log with NDJSON export.
-- Self-signed TLS on first run, strict CSP, CSRF protection, security headers.
-- Docker images (distroless web, Debian executor), Compose files, CI (lint, tests,
-  network-namespace integration tests, CodeQL, Trivy) and a release workflow.
-- Design documentation: architecture, ADRs 0001–0005, threat model, UI/UX specification with
-  wireframes, MVP vs production scope, and test plan.
-- Repository scaffold: license (Apache-2.0), security policy, contributing guide.
+[Unreleased]: https://github.com/sil3ntcor3/rulewarden/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/sil3ntcor3/rulewarden/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/sil3ntcor3/rulewarden/tree/v0.9.0
