@@ -3,8 +3,8 @@
   --page: #eef2f0; --bg: #ffffff; --surface: #f6f8f7; --border: #e2e7e3; --border-strong: #d2dad4;
   --text: #16201b; --text-muted: #51605a;
   --accent: #15795f; --accent-weak: #e3f1eb; --accent-ink: #0b4a39;
-  --ok: #167a48; --ok-weak: #def2e7; --warn: #8a5a00; --warn-weak: #f7ecce;
-  --danger: #b42318; --danger-weak: #fbe4e0; --pending: #5a46b0; --pending-weak: #ebe7fa;
+  --ok: #167a48; --ok-weak: #def2e7; --ok-ink: #146a40; --warn: #8a5a00; --warn-weak: #f7ecce;
+  --danger: #b42318; --danger-weak: #fbe4e0; --pending: #5a46b0; --pending-weak: #ebe7fa; --pending-ink: #3f2f87;
   --tool: #8a5a00; --tool-weak: #f6ecd6;
   --readonly-bg: #eef1ef; --diff-add-bg: #e3f3e9; --diff-del-bg: #fbe6e2;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -16,8 +16,8 @@
     --page: #0d1310; --bg: #141b17; --surface: #19211c; --border: #2b342d; --border-strong: #3a453d;
     --text: #e6ece8; --text-muted: #98a69d;
     --accent: #4cc79b; --accent-weak: #16352a; --accent-ink: #bdecd9;
-    --ok: #4cc79b; --ok-weak: #123528; --warn: #e0b24a; --warn-weak: #332810;
-    --danger: #f07a6d; --danger-weak: #3a1913; --pending: #b29bf0; --pending-weak: #221b3c;
+    --ok: #4cc79b; --ok-weak: #123528; --ok-ink: #4cc79b; --warn: #e0b24a; --warn-weak: #332810;
+    --danger: #f07a6d; --danger-weak: #3a1913; --pending: #b29bf0; --pending-weak: #221b3c; --pending-ink: #c4b3f5;
     --tool: #d7a94a; --tool-weak: #2f2512;
     --readonly-bg: #1c241e; --diff-add-bg: #133527; --diff-del-bg: #3a1913;
     color-scheme: dark;
@@ -64,6 +64,7 @@ h3 { font-size: 1.05rem; margin: 1rem 0 .4rem; }
 .banner strong { display: inline-flex; align-items: center; gap: .4rem; }
 .banner-pending { position: sticky; top: 0; z-index: 50; background: var(--pending-weak); border-color: var(--pending); }
 .banner-pending strong { color: var(--pending); }
+.banner-pending a { color: var(--pending-ink); } /* brand green fails AA on the lavender tint; use a pending-family ink */
 .banner-drift, .banner-warn { background: var(--warn-weak); border-color: var(--warn); }
 .banner-drift strong, .banner-warn strong { color: var(--warn); }
 .banner-error { background: var(--danger-weak); border-color: var(--danger); }
@@ -200,6 +201,7 @@ details.row-detail summary { cursor: pointer; }
 
 /* Probe table */
 .probe-regressed { background: var(--diff-del-bg); font-weight: 700; }
+.probe-regressed .v-ACCEPT { color: var(--ok-ink); } /* darker green: --ok fails AA on the red-wash regressed row */
 .risk-box { border: 2px solid var(--danger); border-radius: var(--radius); padding: .75rem 1rem; margin: 1rem 0; }
 .badge.warn { border-color: var(--warn); }
 .badge.err { border-color: var(--danger); }
