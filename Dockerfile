@@ -47,7 +47,7 @@ LABEL org.opencontainers.image.title="rulewarden-executor" \
 # upgrade picks up Debian security fixes released after the pinned base digest.
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
- && apt-get install -y --no-install-recommends iptables nftables \
+ && apt-get install -y --no-install-recommends iptables nftables ipset \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/rulewarden-executor /usr/local/bin/rulewarden-executor
 # Socket directory: setgid and group-owned by web's gid, so the socket web connects to gets

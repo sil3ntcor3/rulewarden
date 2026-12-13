@@ -12,7 +12,7 @@ import (
 // rules never require an acknowledgement; creating or deleting a tool-named chain, or adding,
 // removing, modifying or moving a tool-owned rule, does.
 func RequiredAcks(base, desired *rules.Ruleset, cs rules.ChangeSet) []string {
-	need := map[string]bool{}
+	_, need := affectedRules(base, cs)
 	for _, ch := range cs.Changes {
 		b := base.Lookup(ch.Table, ch.Chain)
 		d := desired.Lookup(ch.Table, ch.Chain)

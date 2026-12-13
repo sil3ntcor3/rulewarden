@@ -147,6 +147,9 @@ func TestSecurityHeadersOnErrorPaths(t *testing.T) {
 // expectedAccess is the reviewed second copy of who may use each route, keyed by the exact
 // pattern. A new route fails TestEveryRouteHasExpectedAccess until it is added here.
 var expectedAccess = map[string]string{
+	"GET /ipsets":  "viewer",
+	"POST /ipsets": "operator",
+
 	"GET /static/":                                         "public",
 	"GET /healthz":                                         "public",
 	"GET /readyz":                                          "public",
@@ -353,6 +356,9 @@ var servedAs = map[string]struct {
 	code int
 	loc  string
 }{
+	"GET /ipsets":  {code: http.StatusOK},
+	"POST /ipsets": {code: http.StatusUnprocessableEntity},
+
 	"GET /{$}":                                             {code: http.StatusOK},
 	"GET /ruleset":                                         {code: http.StatusSeeOther, loc: "/ruleset/filter/INPUT"},
 	"GET /ruleset/nft":                                     {code: http.StatusOK},

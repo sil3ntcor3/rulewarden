@@ -6,6 +6,7 @@
 #
 # On hosts that use the iptables-legacy backend, add docker-compose.legacy.yml:
 #   docker compose -f docker-compose.yml -f docker-compose.legacy.yml up -d
+# For ipset matches on nft, include docker-compose.ipset.yml (see README).
 
 name: rulewarden
 

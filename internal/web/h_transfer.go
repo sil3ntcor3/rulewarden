@@ -32,7 +32,7 @@ func (s *Server) transferView(w http.ResponseWriter, r *http.Request) {
 	p := transferPage{}
 	if sess(r).Role.AtLeast("operator") {
 		if d, err := s.loadDraft(r.Context(), sess(r).User.ID); err == nil {
-			p.HasDraft = len(d.ChangeSet.Changes) > 0
+			p.HasDraft = d.ChangeSet.Count() > 0
 		}
 	}
 	s.render(w, r, http.StatusOK, "transfer", "Import and export", p)
@@ -199,7 +199,7 @@ func (s *Server) transferImport(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, err)
 		return
 	}
-	p.HasDraft = len(d.ChangeSet.Changes) > 0
+	p.HasDraft = d.ChangeSet.Count() > 0
 	for o := range ls.Unlocked {
 		p.Unlocked = append(p.Unlocked, o)
 	}

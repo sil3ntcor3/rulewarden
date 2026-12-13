@@ -1,0 +1,15 @@
+#!/bin/sh
+# Install in /usr/share/netfilter-persistent/plugins.d/ before 15-ip4tables.
+# Only the boot path loads sets. Never flush or save the host's inventory.
+set -eu
+[ "${1:-}" = start ] || exit 0
+file=/etc/iptables/rules.v4
+[ -r "$file" ] || exit 0
+grep -q '^# Managed by rulewarden\.' "$file" || exit 0
+grep -q '^# rulewarden-ipset create RWSET-' "$file" || exit 0
+# Only read the static IPv4 records emitted by the typed renderer. This
+# input goes to ipset on stdin and is never evaluated as shell commands.
+sed -nE '
+  /^# rulewarden-ipset create RWSET-[A-Za-z0-9_.-]+ (hash:net family inet|list:set size 128)$/s/^# rulewarden-ipset //p
+  /^# rulewarden-ipset add RWSET-[A-Za-z0-9_.-]+ ([0-9.\/]+|RWSET-[A-Za-z0-9_.-]+)$/s/^# rulewarden-ipset //p
+' "$file" | /usr/sbin/ipset restore

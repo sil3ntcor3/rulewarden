@@ -23,6 +23,7 @@
 
 | Area | Added |
 |---|---|
+| IP sets | Named static IPv4 hosts and networks, groups of address sets, source and destination matches, staged membership changes, rollback and boot ordering |
 | Rule authoring | Wizards (allow port or service, masquerade, port forward with Docker-aware FORWARD rule, block IP or range); built-in and user-defined templates |
 | Import and export | `iptables-save` import into a draft with validation and a tool-owned-chain filter (skipped unless unlocked); export of the full live ruleset or the persistable part only |
 | Drift | Periodic drift scan; adopt or discard; hook auto-repair with backoff; "tool overwrote your edit" detection with re-apply; move unowned rules into rulewarden's chain |
@@ -34,7 +35,7 @@
 
 ### Out of scope for v1
 
-ip6tables, native nftables management, SSO or LDAP, managing multiple hosts, ipset management,
+ip6tables, native nftables management, SSO or LDAP, managing multiple hosts, dynamic ipsets,
 and an HA or clustered deployment.
 
 ## 2. Test plan
@@ -93,6 +94,8 @@ vet, golangci-lint, govulncheck), `test` (unit tests with `-race` and the 80% co
     present → applied, not written to the persistence file, and rolled back correctly.
 17. **Docker impact probes:** a draft that sets FORWARD policy DROP and removes the
     `DOCKER-FORWARD` jump → the evaluator reports every fixture published port as broken.
+18. **IP sets** → create an address set and a group with a rule referencing both, confirm,
+    swap membership, roll it back, then remove the rule and both sets. Check for leaked sets.
 
 ### 2.3 Dev host end-to-end session (Phase 2, step 11)
 

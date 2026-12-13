@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Named IPv4 hosts, networks and groups through **IP sets**, with source and destination
+  selectors, draft review, rollback and drift detection. See [IP set setup](README.md#ip-sets)
+  for the optional Compose override and netfilter-persistent boot helper.
 - "Tool overwrote your edit" notices: when Docker (or another tool) undoes a rule you added or
   removed among its rules (in its chains, or its jumps in built-in chains), for example on a
   restart or after a reboot, the Drift page says so, with **Re-apply my change** (only your edit

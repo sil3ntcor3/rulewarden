@@ -33,12 +33,17 @@
   <div data-mode="form" {{if eq .Form.Mode "raw"}}class="hidden"{{end}}>
   <fieldset>
     <legend>Match</legend>
+    <p class="muted">Choose an address or a named set for each direction. <a href="/ipsets">Manage IP sets</a></p>
     <div class="grid2">
       <div><label for="f-proto">Protocol</label>
         <select id="f-proto" name="proto">{{range $p := (list "" "tcp" "udp" "icmp" "sctp")}}<option value="{{$p}}" {{if eq $p $.Data.Form.Proto}}selected{{end}}>{{if $p}}{{$p}}{{else}}all{{end}}</option>{{end}}</select></div>
-      <div><label for="f-src">Source</label><input id="f-src" name="src" value="{{.Form.Src}}" placeholder="any, 192.0.2.0/24 or a range">
+      <div><label for="f-src">Source</label>{{if .IPSets}}<label class="sr-only" for="f-src-set">Source IP set</label>
+        <select id="f-src-set" name="src_set" data-address="f-src"><option value="">Address or range</option>{{range .IPSets}}<option value="{{.}}" {{if eq . $.Data.Form.SrcSet}}selected{{end}}>Set · {{trimPrefix . "RWSET-"}}</option>{{end}}</select>{{end}}
+        <input id="f-src" name="src" value="{{.Form.Src}}" placeholder="any, 192.0.2.0/24 or a range">
         <label class="inline"><input type="checkbox" name="src_not" {{if .Form.SrcNot}}checked{{end}}> not</label></div>
-      <div><label for="f-dst">Destination</label><input id="f-dst" name="dst" value="{{.Form.Dst}}" placeholder="any">
+      <div><label for="f-dst">Destination</label>{{if .IPSets}}<label class="sr-only" for="f-dst-set">Destination IP set</label>
+        <select id="f-dst-set" name="dst_set" data-address="f-dst"><option value="">Address or range</option>{{range .IPSets}}<option value="{{.}}" {{if eq . $.Data.Form.DstSet}}selected{{end}}>Set · {{trimPrefix . "RWSET-"}}</option>{{end}}</select>{{end}}
+        <input id="f-dst" name="dst" value="{{.Form.Dst}}" placeholder="any">
         <label class="inline"><input type="checkbox" name="dst_not" {{if .Form.DstNot}}checked{{end}}> not</label></div>
       <div><label for="f-in">In interface</label><input id="f-in" name="in" value="{{.Form.In}}" placeholder="any, eth0, wg+">
         <label class="inline"><input type="checkbox" name="in_not" {{if .Form.InNot}}checked{{end}}> not</label></div>

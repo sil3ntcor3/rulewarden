@@ -302,6 +302,12 @@ an error.
   docker compose -f docker-compose.yml -f docker-compose.legacy.yml up -d
   ```
 
+- For ipset on nft hosts, include `docker-compose.ipset.yml` in `COMPOSE_FILE` in
+  `.env`. The iptables set match needs `NET_RAW` even when the executor can already
+  list sets. The legacy override includes it. When using netfilter-persistent, install
+  `ipset` and the `12-rulewarden-ipset` plugin on the host, including on a replacement
+  host during recovery. Follow the [IP set setup guide](../README.md#ip-sets).
+  Keep the overlay and plugin in place until all set references are removed.
 - A bad value in `RULEWARDEN_FOREIGN_EDITS`, `RULEWARDEN_PERSIST`,
   `RULEWARDEN_EXTRA_TOOL_PREFIXES`, `RULEWARDEN_MIN_TIMER` or `RULEWARDEN_MAX_TIMER` stops
   the executor from serving, with a log line naming the variable. It still rolls back a
@@ -353,6 +359,7 @@ one.
    git checkout vX.Y.Z -- docker-compose.yml docker-compose.legacy.yml
    ```
 
+   For IP sets, also refresh `docker-compose.ipset.yml` and the installed boot helper.
    For `edge`, run `git pull` instead. Check `git diff` for changes you need to repeat in your
    `docker-compose.override.yml`. Then:
 

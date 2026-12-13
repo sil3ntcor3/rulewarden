@@ -80,7 +80,7 @@ func parseImport(text string, cl owners.Classifier) (*rules.Ruleset, error) {
 	for _, t := range rs.Tables {
 		n += len(t.Chains)
 	}
-	if n == 0 {
+	if n == 0 && len(rs.IPSets) == 0 {
 		return nil, fmt.Errorf("the file has no tables; expected iptables-save output (*filter … COMMIT)")
 	}
 	cl.Classify(rs)
@@ -100,6 +100,18 @@ func planImport(base *rules.Ruleset, cs rules.ChangeSet, file *rules.Ruleset, cl
 	if out.Changes.Family == "" {
 		out.Changes.Family = rules.FamilyIPv4
 	}
+	sets := view.IPSets.Clone()
+	for _, name := range file.IPSets.Names() {
+		action := ImportReplace
+		if _, ok := sets[name]; !ok {
+			action = ImportCreate
+		} else if sets.Hash(name) == file.IPSets.Hash(name) {
+			action = ImportUnchanged
+		}
+		sets[name] = file.IPSets[name]
+		out.Items = append(out.Items, importItem{Table: "ipset", Chain: name, Owner: rules.Owner{Kind: rules.OwnerRulewarden}, Action: action, Rules: len(sets[name].Members), Reason: sets[name].Type})
+	}
+	out.Changes.IPSets = base.IPSets.ChangesTo(sets)
 	inFile := map[[2]string]bool{}
 	for _, ft := range file.Tables {
 		if !slices.Contains(rules.LiveTables, ft.Name) {

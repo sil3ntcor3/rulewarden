@@ -222,6 +222,8 @@ func (s *Server) routeTable() []route {
 		pub("POST /logout", s.logout),                // needs no session: it clears the cookie and ends a session only if one exists
 
 		v("GET /{$}", s.dashboard),
+		v("GET /ipsets", s.ipsets),
+		o("POST /ipsets", s.ipsets),
 		v("GET /ruleset", s.rulesetRedirect),
 		v("GET /ruleset/nft", s.nftView),
 		v("GET /ruleset/{table}", s.tableView),

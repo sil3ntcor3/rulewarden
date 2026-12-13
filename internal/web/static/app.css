@@ -101,7 +101,9 @@ main { padding: 1rem 1.5rem 3rem; min-width: 0; }
   button, .btn, select, input[type=checkbox] { min-height: 44px; }
 }
 @media (max-width: 767px) {
-  .layout { grid-template-columns: 1fr; }
+  .topbar { flex-wrap: wrap; gap: .5rem; }
+  .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  nav.side a { white-space: nowrap; }
   nav.side { display: flex; overflow-x: auto; padding: 0; }
   .edit-only { display: none; }
   .small-screen-note { display: block !important; }
@@ -219,3 +221,20 @@ details.row-detail summary { cursor: pointer; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: .5rem 0 1rem; }
 .facts dt { font-weight: 600; }
 .facts dd { margin: 0; }
+
+/* IP set membership can include long network lists and chain references. */
+.set-editor { max-width: 42rem; }
+.set-editor p { margin: .3rem 0 .6rem; }
+.set-table { overflow-x: auto; margin: 1rem 0; }
+.set-table td { vertical-align: top; }
+.set-table .actions { margin: 0; }
+.set-table details { max-height: 18rem; overflow: auto; }
+@media (max-width: 767px) {
+  .set-table thead { position: absolute; clip-path: inset(50%); }
+  .set-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem; border-top: 1px solid var(--border-strong); padding: .75rem 0; }
+  .set-table tbody :is(td, th) { border: 0; padding: 0; overflow-wrap: anywhere; }
+  .set-table tbody th { color: var(--text); font-size: 1rem; }
+  .set-table tbody td:nth-child(2) { text-align: right; font-size: .85rem; }
+  .set-table tbody td:nth-child(n+3) { grid-column: 1 / -1; }
+  .set-table tbody td:nth-child(4)::before { content: "Used by "; color: var(--text-muted); }
+}

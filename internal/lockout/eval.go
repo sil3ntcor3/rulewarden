@@ -186,7 +186,7 @@ func (e *evaluator) chain(b branch, table string, c *rules.Chain, depth int) []b
 	for i, r := range c.Rules {
 		var next []branch
 		for _, br := range cur {
-			res, why := matchRule(r, &br.pkt)
+			res, why := matchRule(r, &br.pkt, e.rs.IPSets)
 			if res == unk && e.branches+1 > maxBranches {
 				e.overflow = true
 				br.verdict, br.reason = Unknown, "too many unmodelled matches"
@@ -377,7 +377,7 @@ func targetOf(r *rules.Rule) (name string, isGoto bool, opts []rules.Option) {
 }
 
 // matchRule decides whether r matches p. For unk it also names the unmodelled part.
-func matchRule(r *rules.Rule, p *Packet) (tri, string) {
+func matchRule(r *rules.Rule, p *Packet, sets rules.IPSets) (tri, string) {
 	if !r.Modelled {
 		// Base fields may still rule the packet out.
 		res := baseMatch(r, p)
@@ -408,7 +408,7 @@ func matchRule(r *rules.Rule, p *Packet) (tri, string) {
 		why = "address or interface"
 	}
 	for _, m := range r.Matches {
-		mr, mw := matchModule(m, r, p)
+		mr, mw := matchModule(m, r, p, sets)
 		if mr == no {
 			return no, ""
 		}
@@ -668,7 +668,7 @@ func addrtypeMatch(local bool, spec string) tri {
 }
 
 // matchModule evaluates one -m group. Options not listed here make the group unknown.
-func matchModule(m rules.Match, r *rules.Rule, p *Packet) (tri, string) {
+func matchModule(m rules.Match, r *rules.Rule, p *Packet, sets rules.IPSets) (tri, string) {
 	label := "-m " + m.Module
 	res := yes
 	each := func(f func(o rules.Option) tri) {
@@ -677,6 +677,45 @@ func matchModule(m rules.Match, r *rules.Rule, p *Packet) (tri, string) {
 		}
 	}
 	switch m.Module {
+	case "set":
+		if len(m.Options) != 1 {
+			return unk, label
+		}
+		each(func(o rules.Option) tri {
+			if o.Name != "--match-set" || len(o.Args) != 2 {
+				return unk
+			}
+			name, dir := o.Args[0], o.Args[1]
+			label += " " + name
+			s, ok := sets[name]
+			if !ok || (dir != "src" && dir != "dst") {
+				return unk
+			}
+			members := s.Members
+			if s.Type == rules.SetList {
+				members = nil
+				for _, child := range s.Members {
+					if sets[child].Type != rules.AddressSet {
+						return unk
+					}
+					members = append(members, sets[child].Members...)
+				}
+			}
+			result := no
+			for _, v := range members {
+				t := addrIn(p.Src, v)
+				if dir == "dst" {
+					t = addrIn(p.Dst, v, p.DstNot...)
+				}
+				if t == yes {
+					return yes
+				}
+				if t == unk {
+					result = unk
+				}
+			}
+			return result
+		})
 	case "comment":
 		return yes, ""
 	case "tcp", "udp":

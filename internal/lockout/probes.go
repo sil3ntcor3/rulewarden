@@ -105,6 +105,8 @@ func dockerRelevant(touched []string) bool {
 	for _, k := range touched {
 		t, c, _ := strings.Cut(k, "/")
 		switch {
+		case t == "ipset":
+			return true
 		case t == "filter" && (c == "FORWARD" || strings.HasPrefix(c, "DOCKER")):
 			return true
 		case t == "nat" && (c == "PREROUTING" || c == "OUTPUT" || c == "POSTROUTING" || strings.HasPrefix(c, "DOCKER")):

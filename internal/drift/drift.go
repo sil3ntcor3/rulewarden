@@ -61,11 +61,15 @@ func (it Item) Text() string {
 	if it.Diff.OldPolicy != it.Diff.NewPolicy && it.Diff.OldPolicy != "" && it.Diff.NewPolicy != "" {
 		b.WriteString(" policy " + it.Diff.OldPolicy + " → " + it.Diff.NewPolicy)
 	}
+	kind := "chain"
+	if it.Table == "ipset" {
+		kind = "IP set"
+	}
 	switch it.Diff.Status {
 	case diff.ChainAdded:
-		b.WriteString(" (chain created)")
+		b.WriteString(" (" + kind + " created)")
 	case diff.ChainRemoved:
-		b.WriteString(" (chain deleted)")
+		b.WriteString(" (" + kind + " deleted)")
 	}
 	b.WriteString("\n")
 	for _, l := range it.Diff.Lines {
@@ -114,6 +118,9 @@ func Actionable(items []Item) []Item {
 func Compare(confirmed, live *rules.Ruleset) []Item {
 	confirmed = hooks.Expected(confirmed, live)
 	var out []Item
+	for _, d := range diff.IPSets(confirmed, live) {
+		out = append(out, Item{Table: d.Table, Chain: d.Chain, Class: ClassManaged, Diff: d})
+	}
 	for _, k := range chainKeys(confirmed, live) {
 		c, l := lookup(confirmed, k), lookup(live, k)
 		out = append(out, compareChain(k.table, k.chain, c, l)...)

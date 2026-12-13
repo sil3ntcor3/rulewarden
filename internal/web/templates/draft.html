@@ -3,10 +3,10 @@
 <h1>Draft and apply</h1>
 {{if .RevertOf}}<p class="notice">This draft restores <a href="/history/{{.RevertOf}}">v{{.RevertOf}}</a>.</p>{{end}}
 {{if .Error}}<div class="errors" role="alert"><p><strong>{{.Error}}</strong></p>{{if .ErrDetails}}<ul>{{range .ErrDetails}}<li class="mono">{{.}}</li>{{end}}</ul>{{end}}</div>{{end}}
-{{if not .Draft.ChangeSet.Changes}}
-<p>Your draft is empty. Edit any chain under <a href="/ruleset/filter/INPUT">Ruleset</a>; changes collect here until you apply them.</p>
+{{if not .Draft.ChangeSet.Count}}
+<p>Your draft is empty. Edit a chain under <a href="/ruleset/filter/INPUT">Ruleset</a> or manage <a href="/ipsets">IP sets</a>. Changes collect here until you apply them.</p>
 {{else}}
-<p>{{len .Draft.ChangeSet.Changes}} changed chain(s) · last edited {{ago .Draft.UpdatedAt}}.</p>
+<p>{{len .Draft.ChangeSet.Changes}} changed chain(s){{if .Draft.ChangeSet.IPSets}} · <a href="/ipsets">{{len .Draft.ChangeSet.IPSets}} changed IP set(s)</a>{{end}} · last edited {{ago .Draft.UpdatedAt}}.</p>
 {{if .Pending}}<div class="notice warn">⏱ Another apply is pending. Wait for it to be confirmed or rolled back.</div>{{end}}
 {{with .Leftover}}
 <div class="caution-box" role="alert">
@@ -24,15 +24,15 @@
 {{if .Drift}}
 <div class="caution-box" role="alert">
   <h2>⚠ Unresolved drift</h2>
-  <p>These chains were changed outside rulewarden and differ from the last confirmed version: {{join .Drift ", "}}. Applying this draft would record those changes as part of the new version without anyone reviewing them. <a href="/drift">Adopt or discard the drift</a> first.</p>
+  <p>These items were changed outside rulewarden and differ from the last confirmed version: {{join .Drift ", "}}. Applying this draft would record those changes as part of the new version without anyone reviewing them. <a href="/drift">Adopt or discard the drift</a> first.</p>
 </div>
 {{end}}
 {{if .Conflicts}}
 <div class="caution-box" role="alert">
   <h2>⚠ Draft is out of date</h2>
-  <p>These chains changed on the host since you edited them: {{join .Conflicts ", "}}.</p>
+  <p>These items changed on the host since you edited them: {{join .Conflicts ", "}}.</p>
   <div class="actions">
-    <form method="post" action="/draft/rebase" data-confirm="Rebase? Your version of each conflicting chain will replace the live one, including the changes made meanwhile."><button type="submit">Rebase draft (keep my version)</button></form>
+    <form method="post" action="/draft/rebase" data-confirm="Rebase? Your version of each conflicting item will replace the live one, including the changes made meanwhile."><button type="submit">Rebase draft (keep my version)</button></form>
     <form method="post" action="/draft/discard" data-confirm="Discard the whole draft?"><button type="submit" class="danger">Discard draft</button></form>
   </div>
 </div>

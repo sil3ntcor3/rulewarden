@@ -102,14 +102,17 @@ type Status struct {
 
 // PendingInfo describes the apply awaiting confirmation.
 type PendingInfo struct {
-	ApplyID  string    `json:"apply_id"`
-	Actor    string    `json:"actor"`
-	Started  time.Time `json:"started"`
-	Deadline time.Time `json:"deadline"`
+	RollbackOnly bool      `json:"rollback_only,omitempty"`
+	ApplyID      string    `json:"apply_id"`
+	Actor        string    `json:"actor"`
+	Started      time.Time `json:"started"`
+	Deadline     time.Time `json:"deadline"`
 }
 
 // Snapshot is the live state.
 type Snapshot struct {
+	IPSetError      string               `json:"ipset_error,omitempty"`
+	ForeignSets     []string             `json:"foreign_sets,omitempty"`
 	Taken           time.Time            `json:"taken"`
 	SaveText        string               `json:"save_text"`
 	NativeTables    []owners.NativeTable `json:"native_tables,omitempty"`

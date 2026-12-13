@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,7 +67,7 @@ type leftoverView struct {
 }
 
 func (dr draftReview) CanApply() bool {
-	return len(dr.Draft.ChangeSet.Changes) > 0 && len(dr.Issues) == 0 && len(dr.Conflicts) == 0 &&
+	return dr.Draft.ChangeSet.Count() > 0 && len(dr.Issues) == 0 && len(dr.Conflicts) == 0 &&
 		len(dr.LockedAcks) == 0 && !dr.ForeignDeny && !dr.Pending && len(dr.Drift) == 0 &&
 		len(dr.ToolConflicts) == 0
 }
@@ -81,7 +82,7 @@ func (s *Server) review(r *http.Request, ls *liveState, d store.Draft) draftRevi
 	if err := s.Store.GetSetting(r.Context(), revertKey(d.UserID), &rev); err == nil {
 		dr.RevertOf = rev
 	}
-	if len(d.ChangeSet.Changes) == 0 {
+	if d.ChangeSet.Count() == 0 {
 		return dr
 	}
 	dr.Leftover = s.leftover(r.Context(), d)
@@ -98,6 +99,12 @@ func (s *Server) review(r *http.Request, ls *liveState, d store.Draft) draftRevi
 		return dr
 	}
 	dr.Chains = diff.Rulesets(ls.RS, drs)
+	if err := executor.CheckIPSetApply(ls.RS, d.ChangeSet); err != nil {
+		dr.Issues = append(dr.Issues, rules.Issue{Path: "ipset", Msg: err.Error()})
+	}
+	if len(drs.IPSets) > 0 && ls.Snapshot.IPSetError != "" {
+		dr.Issues = append(dr.Issues, rules.Issue{Path: "ipset", Msg: ls.Snapshot.IPSetError})
+	}
 	if dft, err := s.computeDrift(r.Context(), ls); err != nil {
 		s.Log.Warn("drift check before apply", "err", err)
 	} else {
@@ -158,6 +165,13 @@ func (s *Server) leftover(ctx context.Context, d store.Draft) *leftoverView {
 	for _, old := range v.ChangeSet.Changes {
 		if i := findChange(&d.ChangeSet, old.Table, old.Chain); i >= 0 && same(old, d.ChangeSet.Changes[i]) {
 			lv.Chains = append(lv.Chains, old.Table+"/"+old.Chain)
+		}
+	}
+	for _, old := range v.ChangeSet.IPSets {
+		for _, ch := range d.ChangeSet.IPSets {
+			if old.Name == ch.Name && (old.Desired == nil && ch.Desired == nil || old.Desired != nil && ch.Desired != nil && old.Desired.Type == ch.Desired.Type && slices.Equal(old.Desired.Members, ch.Desired.Members)) {
+				lv.Chains = append(lv.Chains, "ipset/"+ch.Name)
+			}
 		}
 	}
 	if len(lv.Chains) == 0 {
@@ -375,19 +389,20 @@ func (s *Server) draftApply(w http.ResponseWriter, r *http.Request) {
 // ---- pending apply ----
 
 type pendingView struct {
-	ApplyID    string
-	Actor      string
-	Deadline   time.Time
-	Remaining  int
-	VersionID  int64
-	CanConfirm bool
+	RollbackOnly bool
+	ApplyID      string
+	Actor        string
+	Deadline     time.Time
+	Remaining    int
+	VersionID    int64
+	CanConfirm   bool
 }
 
 func (s *Server) pendingFromStatus(ctx context.Context, st *executor.Status) *pendingView {
 	if st == nil || st.Pending == nil {
 		return nil
 	}
-	p := &pendingView{ApplyID: st.Pending.ApplyID, Actor: st.Pending.Actor, Deadline: st.Pending.Deadline}
+	p := &pendingView{RollbackOnly: st.Pending.RollbackOnly, ApplyID: st.Pending.ApplyID, Actor: st.Pending.Actor, Deadline: st.Pending.Deadline}
 	p.Remaining = int(time.Until(p.Deadline).Round(time.Second) / time.Second)
 	if p.Remaining < 0 {
 		p.Remaining = 0
@@ -414,7 +429,7 @@ func (s *Server) applyView(r *http.Request) (applyPageView, error) {
 	v.Pending = s.pendingFromStatus(r.Context(), st)
 	if v.Pending != nil {
 		sc := sess(r)
-		if a, err := s.Store.GetApply(r.Context(), v.Pending.ApplyID); err == nil {
+		if a, err := s.Store.GetApply(r.Context(), v.Pending.ApplyID); err == nil && !v.Pending.RollbackOnly {
 			v.Pending.CanConfirm = sc.Role.AtLeast(auth.RoleAdmin) || (a.RequestedBy == sc.User.ID && sc.Role.AtLeast(auth.RoleOperator))
 		}
 		return v, nil
@@ -503,6 +518,10 @@ func (s *Server) applyRollback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.finishFromOutcome(r.Context(), *o, requestEvent(r, "", "", nil))
+	if o.Result == "failed" {
+		redirectFlash(w, r, "/apply", "Rollback failed. Check the executor log and retry any pending rollback.")
+		return
+	}
 	redirectFlash(w, r, "/apply", "Rolled back. Your draft is unchanged, so you can fix it and try again.")
 }
 
@@ -572,6 +591,11 @@ func (s *Server) Reconcile(ctx context.Context) {
 // PruneDraft drops changes that are already live.
 func PruneDraft(live *rules.Ruleset, cs rules.ChangeSet) rules.ChangeSet {
 	out := rules.ChangeSet{Family: cs.Family}
+	for _, ch := range cs.IPSets {
+		if !setMatches(live.IPSets, ch) {
+			out.IPSets = append(out.IPSets, ch)
+		}
+	}
 	for _, ch := range cs.Changes {
 		l := live.Lookup(ch.Table, ch.Chain)
 		want := DraftChain(live, &rules.ChangeSet{Changes: []rules.ChainChange{ch}}, ch.Table, ch.Chain)
@@ -719,12 +743,12 @@ func (s *Server) prepareRevert(w http.ResponseWriter, r *http.Request, ls *liveS
 		s.internal(w, r, err)
 		return
 	}
-	if len(d.ChangeSet.Changes) > 0 && r.PostFormValue("replace") != "1" {
+	if d.ChangeSet.Count() > 0 && r.PostFormValue("replace") != "1" {
 		redirectFlash(w, r, back, "You already have a draft. Discard it first, or confirm replacing it.")
 		return
 	}
 	cs := persist.RestoreChangeSet(ls.RS, target)
-	if len(cs.Changes) == 0 {
+	if cs.Count() == 0 {
 		redirectFlash(w, r, back, "The live ruleset already matches v"+strconv.FormatInt(v.ID, 10)+" (ignoring tool-owned rules).")
 		return
 	}

@@ -80,10 +80,18 @@ func errf(code, format string, a ...any) *Error {
 
 // snapshot returns the live ruleset (classified) and its canonical text.
 func (e *Engine) snapshot(ctx context.Context) (*rules.Ruleset, string, error) {
-	text, err := e.run.Save(ctx, false)
+	return e.applySnapshot(ctx, false)
+}
+
+func (e *Engine) applySnapshot(ctx context.Context, requireSets bool) (*rules.Ruleset, string, error) {
+	s, err := e.readSnapshot(ctx, false)
 	if err != nil {
-		return nil, "", errf(CodeInternal, "iptables-save failed: %v", err)
+		return nil, "", err
 	}
+	if requireSets && s.IPSetError != "" {
+		return nil, "", errf(CodeInternal, "%s", s.IPSetError)
+	}
+	text := s.SaveText
 	rs, err := rules.ParseLive(text)
 	if err != nil {
 		return nil, "", errf(CodeInternal, "cannot parse live ruleset: %v", err)
@@ -109,7 +117,6 @@ func (e *Engine) Recover(ctx context.Context) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	defer e.restoreIfMissing(ctx)
 	e.pending = p
 	e.cfg.Log.Warn("pending apply found at start-up; rolling back", "apply_id", p.ApplyID, "actor", p.Actor)
 	if p.AfterText == "" {
@@ -121,6 +128,9 @@ func (e *Engine) Recover(ctx context.Context) error {
 		}
 	}
 	e.rollbackLocked(ctx, "executor-restart")
+	if e.pending == nil {
+		e.restoreIfMissing(ctx)
+	}
 	return nil
 }
 
@@ -144,18 +154,35 @@ func (e *Engine) Status(ctx context.Context) *Status {
 	}
 	e.persistStatus(st)
 	if e.pending != nil {
-		st.Pending = &PendingInfo{ApplyID: e.pending.ApplyID, Actor: e.pending.Actor, Started: e.pending.Started, Deadline: e.pending.Deadline}
+		st.Pending = &PendingInfo{RollbackOnly: e.pending.rollbackOnly, ApplyID: e.pending.ApplyID, Actor: e.pending.Actor, Started: e.pending.Started, Deadline: e.pending.Deadline}
 	}
 	return st
 }
 
-// Snapshot returns the live ruleset text plus native nft tables (read-only).
-func (e *Engine) Snapshot(ctx context.Context, counters bool) (*Snapshot, error) {
+// Caller holds mu or is running startup recovery.
+func (e *Engine) readSnapshot(ctx context.Context, counters bool) (*Snapshot, error) {
 	text, err := e.run.Save(ctx, counters)
 	if err != nil {
 		return nil, errf(CodeInternal, "iptables-save failed: %v", err)
 	}
 	s := &Snapshot{Taken: e.cfg.Now().UTC(), SaveText: text}
+	if err := e.withSets(ctx, s); err != nil {
+		return nil, errf(CodeInternal, "cannot read managed IP sets: %v", err)
+	}
+	return s, nil
+}
+
+// Snapshot returns the live ruleset text plus native nft tables (read-only).
+func (e *Engine) Snapshot(ctx context.Context, counters bool) (*Snapshot, error) {
+	e.mu.Lock()
+	s, err := e.readSnapshot(ctx, counters)
+	e.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if s.IPSetError == "" {
+		s.IPSetError = e.setRequirements()
+	}
 	if e.cfg.Backend == BackendNFT {
 		if out, err := e.run.NftListTables(ctx); err == nil {
 			s.NativeTables = owners.ParseNftTables(out)
@@ -197,12 +224,12 @@ func (e *Engine) Apply(ctx context.Context, applyID, actor string, cs rules.Chan
 	if cs.Family != "" && cs.Family != rules.FamilyIPv4 {
 		return nil, errf(CodeBadRequest, "unsupported family %q", cs.Family)
 	}
-	if len(cs.Changes) == 0 {
+	if cs.Count() == 0 {
 		return nil, errf(CodeBadRequest, "change set is empty")
 	}
 
 	// 1-2. Snapshot S0 (taken immediately before apply: this is also the freshness check base).
-	base, baseText, err := e.snapshot(ctx)
+	base, baseText, err := e.applySnapshot(ctx, len(cs.IPSets) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -220,11 +247,22 @@ func (e *Engine) Apply(ctx context.Context, applyID, actor string, cs rules.Chan
 		}
 		msg := "change set is invalid"
 		if code == CodeConflict {
-			msg = "chains changed since the draft was based; rebase the draft"
+			msg = "chains or IP sets changed since the draft was based; rebase the draft"
 		}
 		return nil, &Error{Code: code, Message: msg, Details: details}
 	}
 	e.classifier().Classify(desired)
+	if err := CheckIPSetApply(base, cs); err != nil {
+		return nil, errf(CodeValidation, "%v", err)
+	}
+	if len(desired.IPSets) > 0 {
+		if missing := e.setRequirements(); missing != "" {
+			return nil, errf(CodeValidation, "%s", missing)
+		}
+		if _, err := rules.Parse(rules.Render(desired)); err != nil {
+			return nil, errf(CodeValidation, "snapshot too large: %v", err)
+		}
+	}
 
 	// Protection policy: the executor re-derives owners from its own snapshot.
 	if req := RequiredAcks(base, desired, cs); len(req) > 0 {
@@ -249,10 +287,12 @@ func (e *Engine) Apply(ctx context.Context, applyID, actor string, cs rules.Chan
 	if err != nil {
 		return nil, errf(CodeValidation, "cannot render rollback: %v", err)
 	}
-	if err := e.run.Restore(ctx, p1, true); err != nil {
-		return nil, &Error{Code: CodeValidation, Message: "iptables-restore --test rejected the change", Details: []string{err.Error()}}
+	if len(cs.IPSets) == 0 {
+		if err := e.restoreRules(ctx, p1, true); err != nil {
+			return nil, &Error{Code: CodeValidation, Message: "iptables-restore --test rejected the change", Details: []string{err.Error()}}
+		}
 	}
-	if err := e.run.Restore(ctx, r0, true); err != nil {
+	if err := e.restoreRules(ctx, r0, true); err != nil {
 		return nil, &Error{Code: CodeInternal, Message: "the rollback payload failed --test; refusing to apply", Details: []string{err.Error()}}
 	}
 
@@ -262,13 +302,27 @@ func (e *Engine) Apply(ctx context.Context, applyID, actor string, cs rules.Chan
 		ApplyID: applyID, Actor: actor, Started: now, Deadline: now.Add(timer),
 		ChangeSet: cs, BaseText: baseText, Phase1: p1, Phase2: p2, Rollback: r0, Rollback2: r0b,
 	}
+	setPayload := planSets(p, desired.IPSets)
 	if err := e.journal.Write(p); err != nil {
 		return nil, errf(CodeInternal, "cannot write journal: %v", err)
 	}
 	e.pending = p
 
-	// 7. Atomic apply.
-	if err := e.run.Restore(ctx, p1, false); err != nil {
+	// 7. New sets must exist before iptables-restore --test can resolve them.
+	if setPayload != "" {
+		if err := e.run.RestoreSets(ctx, setPayload); err != nil {
+			return nil, e.abortSets(ctx, p, errf(CodeKernelRejected, "ipset rejected the change: %v", err))
+		}
+	}
+	if len(cs.IPSets) > 0 {
+		if err := e.restoreRules(ctx, p1, true); err != nil {
+			return nil, e.abortSets(ctx, p, errf(CodeValidation, "iptables-restore --test rejected the change: %v", err))
+		}
+	}
+	if err := e.restoreRules(ctx, p1, false); err != nil {
+		if len(cs.IPSets) > 0 {
+			return nil, e.abortSets(ctx, p, errf(CodeKernelRejected, "iptables-restore rejected the change: %v", err))
+		}
 		e.pending = nil
 		if jerr := e.journal.Delete(); jerr != nil {
 			e.cfg.Log.Error("cannot delete journal after failed apply", "err", jerr)
@@ -278,15 +332,23 @@ func (e *Engine) Apply(ctx context.Context, applyID, actor string, cs rules.Chan
 	}
 
 	// 8. Read back and verify the touched chains.
-	after, afterText, err := e.snapshot(ctx)
+	after, afterText, err := e.applySnapshot(ctx, len(cs.IPSets) > 0)
 	if err == nil {
 		err = verifyTouched(desired, after, cs)
 	}
 	if err != nil {
 		p.AfterText = afterText
 		e.cfg.Log.Error("post-apply verification failed; rolling back", "apply_id", applyID, "err", err)
-		e.rollbackLocked(ctx, "verify-failed")
+		if o := e.rollbackLocked(context.WithoutCancel(ctx), "verify-failed"); o.Result == "failed" {
+			return nil, errf(CodeVerifyFailed, "post-apply verification and rollback failed: %s", o.Reason)
+		}
 		return nil, &Error{Code: CodeVerifyFailed, Message: "live state did not match the change after apply; rolled back", Details: []string{err.Error()}}
+	}
+	if len(cs.IPSets) > 0 {
+		// The old sets stay available for rollback until confirm. The version
+		// snapshot only includes the sets that will survive confirmation.
+		after.IPSets = desired.IPSets
+		afterText = rules.Render(after)
 	}
 	p.AfterText = afterText
 	if err := e.journal.Write(p); err != nil {
@@ -321,6 +383,11 @@ func (e *Engine) armTimer(p *Pending) {
 
 // verifyTouched checks each touched chain's canonical text in the live state.
 func verifyTouched(desired, live *rules.Ruleset, cs rules.ChangeSet) error {
+	for _, ch := range cs.IPSets {
+		if ch.Desired != nil && desired.IPSets.Hash(ch.Name) != live.IPSets.Hash(ch.Name) {
+			return fmt.Errorf("IP set %s differs from the requested membership", ch.Name)
+		}
+	}
 	for _, ch := range cs.Changes {
 		want := desired.Lookup(ch.Table, ch.Chain)
 		got := live.Lookup(ch.Table, ch.Chain)
@@ -347,10 +414,13 @@ func (e *Engine) Confirm(ctx context.Context, applyID, actor string) (*Outcome, 
 	if e.pending == nil || e.pending.ApplyID != applyID {
 		return nil, errf(CodeNotPending, "no pending apply with id %q", applyID)
 	}
+	p := e.pending
+	if p.rollbackOnly {
+		return nil, errf(CodeValidation, "rollback is incomplete. Retry rollback before applying further changes")
+	}
 	if e.timer != nil {
 		e.timer.Stop()
 	}
-	p := e.pending
 	if p.Phase2 != "" {
 		if err := e.run.Restore(ctx, p.Phase2, false); err != nil {
 			// Only leaves an empty, unreferenced chain behind; behaviour is unchanged.
@@ -358,9 +428,21 @@ func (e *Engine) Confirm(ctx context.Context, applyID, actor string) (*Outcome, 
 		}
 	}
 	o := Outcome{ApplyID: applyID, Actor: actor, Result: "confirmed", At: e.cfg.Now().UTC()}
-	if live, text, err := e.snapshot(ctx); err == nil {
+	if live, text, err := e.applySnapshot(ctx, len(p.ChangeSet.IPSets) > 0); err == nil {
+		// Deletions wait until the journal is cleared. Exclude those sets
+		// from the confirmed snapshot while rollback is still possible.
+		for _, ch := range p.ChangeSet.IPSets {
+			if ch.Desired == nil {
+				delete(live.IPSets, ch.Name)
+			}
+		}
+		if len(p.ChangeSet.IPSets) > 0 {
+			text = rules.Render(live)
+		}
 		// Only confirmed state is ever persisted (ADR-0004).
-		o.Persisted, o.Notes, err = e.writeConfirmedLocked(live, text)
+		var notes []string
+		o.Persisted, notes, err = e.writeConfirmedLocked(live, text)
+		o.Notes = append(o.Notes, notes...)
 		if err != nil {
 			e.cfg.Log.Error("confirmed, but not persisted", "apply_id", applyID, "err", err)
 			o.Notes = append(o.Notes, err.Error())
@@ -370,6 +452,10 @@ func (e *Engine) Confirm(ctx context.Context, applyID, actor string) (*Outcome, 
 	}
 	if err := e.journal.Delete(); err != nil {
 		e.cfg.Log.Error("cannot delete journal", "err", err)
+		o.Notes = append(o.Notes, "could not clear pending journal: "+err.Error())
+	} else if err := e.finishSets(context.WithoutCancel(ctx), p, true); err != nil {
+		e.cfg.Log.Warn("IP set cleanup failed", "err", err)
+		o.Notes = append(o.Notes, err.Error())
 	}
 	e.pending = nil
 	e.record(o)
@@ -414,8 +500,8 @@ func (e *Engine) rollbackLocked(ctx context.Context, reason string) Outcome {
 	o.Conflicts = conflicts
 	applied := false
 	if err == nil {
-		if err = e.run.Restore(ctx, payload, true); err == nil {
-			err = e.run.Restore(ctx, payload, false)
+		if err = e.restoreRules(ctx, payload, true); err == nil {
+			err = e.restoreRules(ctx, payload, false)
 			if err != nil { // one retry
 				err = e.run.Restore(ctx, payload, false)
 			}
@@ -430,7 +516,7 @@ func (e *Engine) rollbackLocked(ctx context.Context, reason string) Outcome {
 	if !applied {
 		e.cfg.Log.Error("merged rollback failed; using plain rollback", "apply_id", p.ApplyID, "err", err)
 		o.Fallback = "plain"
-		if err = e.run.Restore(ctx, p.Rollback, false); err == nil {
+		if err = e.restoreRules(ctx, p.Rollback, false); err == nil {
 			applied = true
 			if p.Rollback2 != "" {
 				if perr := e.run.Restore(ctx, p.Rollback2, false); perr != nil {
@@ -451,6 +537,15 @@ func (e *Engine) rollbackLocked(ctx context.Context, reason string) Outcome {
 			o.Result = "failed"
 			o.Reason += "; CRITICAL: " + merr.Error()
 		}
+	}
+	if err := e.finishSets(context.WithoutCancel(ctx), p, false); err != nil {
+		o.Result = "failed"
+		o.Reason += "; CRITICAL: ipset rollback failed: " + err.Error()
+		p.rollbackOnly = true
+		e.cfg.Log.Error("keeping journal for IP set rollback retry", "err", err)
+		o.At = e.cfg.Now().UTC()
+		e.record(o)
+		return o
 	}
 	if err := e.journal.Delete(); err != nil {
 		e.cfg.Log.Error("cannot delete journal", "err", err)
@@ -510,6 +605,9 @@ func (e *Engine) mergedRollback(ctx context.Context, p *Pending) (string, string
 		rb.Changes = append(rb.Changes, rules.ChainChange{Table: ch.Table, Chain: ch.Chain, Op: rules.OpReplace, BaseHash: rules.ChainHash(ch.Table, cur), Desired: want})
 	}
 	if len(rb.Changes) == 0 {
+		if len(p.ChangeSet.IPSets) > 0 {
+			return "", "", conflicts, nil
+		}
 		return "", "", conflicts, errors.New("nothing to roll back")
 	}
 	p1, p2, err := rules.BuildRestore(live, rb)

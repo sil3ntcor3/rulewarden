@@ -19,7 +19,7 @@ import (
 // merge a rollback uses. A rulewarden hook that was first in its chain in target is put
 // first again, so a tool that re-inserted its jumps above it does not keep it there.
 func RestoreChangeSet(live, target *rules.Ruleset) rules.ChangeSet {
-	cs := rules.ChangeSet{Family: rules.FamilyIPv4}
+	cs := rules.ChangeSet{Family: rules.FamilyIPv4, IPSets: live.IPSets.ChangesTo(target.IPSets)}
 	target = hoistMissing(live, target)
 	var deletes []rules.ChainChange
 	for _, k := range unionKeys(live, target) {

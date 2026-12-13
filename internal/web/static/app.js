@@ -107,6 +107,11 @@
       form.querySelectorAll("[data-mode]").forEach(function (el) {
         el.classList.toggle("hidden", el.getAttribute("data-mode") !== mode);
       });
+      form.querySelectorAll("select[data-address]").forEach(function (sel) {
+        var field = document.getElementById(sel.getAttribute("data-address"));
+        field.disabled = !!sel.value;
+        field.classList.toggle("hidden", field.disabled);
+      });
       var target = form.querySelector("select[name=target]");
       var tv = target ? target.value : "";
       form.querySelectorAll("[data-target]").forEach(function (el) {
@@ -114,7 +119,7 @@
         el.classList.toggle("hidden", wanted.indexOf(tv) === -1);
       });
     }
-    form.addEventListener("change", sync);
+    form.addEventListener("change", sync, true);
     sync();
   }
 
