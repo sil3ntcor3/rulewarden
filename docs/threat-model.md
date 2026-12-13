@@ -143,7 +143,7 @@ Each ticked box links the check that keeps it true. A box stays open until its c
 - [x] Every route has a role test: `TestEveryRouteHasExpectedAccess` and
       `TestRolesDeniedBelowMinimum` (`internal/web/routes_test.go`).
 - [x] No secrets appear in image layers (`trivy image --scanners secret`): the "Trivy secrets
-      (…)" steps in the CI `images` job (both images, every push and pull request) and in
+      (…)" steps in the CI `images` job (both dev images on pushes to `main`) and in
       `.github/workflows/images.yml` (both images on both architectures; `release.yml` runs it
       before any push, and CI runs it on pull requests). Both first passed on `main` on
       2026-12-11, the per-platform scans then still in `release.yml`.
