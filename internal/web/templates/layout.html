@@ -16,40 +16,40 @@
 <a class="skip" href="#main">Skip to content</a>
 {{if .Pending}}
 <div class="banner banner-pending" role="status">
-  <strong>⏱ Apply pending</strong>
+  <strong><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Apply pending</strong>
   <span>by {{.Pending.Actor}}{{if .Pending.VersionID}} (v{{.Pending.VersionID}}){{end}}. Rolls back automatically in <span class="countdown-inline" data-deadline="{{.Pending.Deadline.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.Pending.Remaining}} s</span> unless confirmed.</span>
   <a href="/apply">Review and confirm</a>
 </div>
 {{end}}
 {{if and .Drift .Authed}}
 <div class="banner banner-warn" role="status">
-  <strong>⚠ Rules changed outside rulewarden</strong>
+  <strong><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4.3 2.6 18A1.5 1.5 0 0 0 3.9 20.2h16.2A1.5 1.5 0 0 0 21.4 18L13.7 4.3a1.5 1.5 0 0 0-2.6 0z"/><path d="M12 9v4M12 17h.01"/></svg> Rules changed outside rulewarden</strong>
   <span>{{.Drift.Count}} change(s) since {{ago .Drift.Since}} differ from the last confirmed version.</span>
   <a href="/drift">Review drift</a>
 </div>
 {{end}}
 {{if and .Persist .Authed}}
 <div class="banner {{if .Persist.Error}}banner-error{{else}}banner-warn{{end}}" role="{{if .Persist.Error}}alert{{else}}status{{end}}">
-  <strong>{{if .Persist.Error}}⛔{{else}}⚠{{end}} Boot file</strong>
+  <strong>{{if .Persist.Error}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86Z"/><path d="M12 8v4M12 16h.01"/></svg>{{else}}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4.3 2.6 18A1.5 1.5 0 0 0 3.9 20.2h16.2A1.5 1.5 0 0 0 21.4 18L13.7 4.3a1.5 1.5 0 0 0-2.6 0z"/><path d="M12 9v4M12 17h.01"/></svg>{{end}} Boot file</strong>
   <span>{{.Persist.Text}}</span>
   {{if .Can "admin"}}<a href="/admin/settings#persistence">{{if .Persist.Rewrite}}Fix it{{else}}How to fix{{end}}</a>{{end}}
 </div>
 {{end}}
 {{if .Authed}}{{range .Conflicts}}{{if .Acked}}
 <div class="banner banner-warn" role="status">
-  <strong>⚠ {{.Tool}}</strong>
+  <strong><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4.3 2.6 18A1.5 1.5 0 0 0 3.9 20.2h16.2A1.5 1.5 0 0 0 21.4 18L13.7 4.3a1.5 1.5 0 0 0-2.6 0z"/><path d="M12 9v4M12 17h.01"/></svg> {{.Tool}}</strong>
   <span>{{.Tool}} is active alongside rulewarden; acknowledged by {{.By}} on {{ts .At}}</span>
   <a href="/coexistence">Coexistence</a>
 </div>
 {{else}}
 <div class="banner banner-error" role="alert">
-  <strong>⛔ {{.Tool}}</strong>
+  <strong><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86Z"/><path d="M12 8v4M12 16h.01"/></svg> {{.Tool}}</strong>
   <span>{{ticks .Text}}</span>
   <a href="/coexistence">Coexistence</a>
 </div>
 {{end}}{{end}}{{end}}
-{{if .ExecErr}}<div class="banner banner-error" role="alert">⛔ {{.ExecErr}} See the operations runbook.</div>{{end}}
-{{if and .Exec .Exec.ReadOnly}}<div class="banner banner-warn" role="alert">⚠ Read-only mode: {{.Exec.ReadOnlyReason}}</div>{{end}}
+{{if .ExecErr}}<div class="banner banner-error" role="alert"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86Z"/><path d="M12 8v4M12 16h.01"/></svg> <span>{{.ExecErr}} See the operations runbook.</span></div>{{end}}
+{{if and .Exec .Exec.ReadOnly}}<div class="banner banner-warn" role="alert"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4.3 2.6 18A1.5 1.5 0 0 0 3.9 20.2h16.2A1.5 1.5 0 0 0 21.4 18L13.7 4.3a1.5 1.5 0 0 0-2.6 0z"/><path d="M12 9v4M12 17h.01"/></svg> <span>Read-only mode: {{.Exec.ReadOnlyReason}}</span></div>{{end}}
 {{if .Authed}}
 <header class="topbar">
   <a class="brand" href="/">rulewarden</a>
@@ -57,7 +57,7 @@
   {{if .Exec}}<span class="badge" title="iptables backend">{{if eq .Exec.Backend "nft"}}nf_tables{{else}}{{.Exec.Backend}}{{end}}</span>{{end}}
   <span class="spacer"></span>
   {{if .Can "operator"}}<a class="btn" href="/draft">Draft</a>{{end}}
-  <button type="button" class="btn" id="theme-toggle" aria-label="Toggle light or dark theme">◐</button>
+  <button type="button" class="btn" id="theme-toggle" aria-label="Toggle light or dark theme"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></svg></button>
   <a href="/account">{{.S.User.Username}}</a> <span class="badge">{{.S.Role}}</span>
   <form method="post" action="/logout"><button type="submit" class="btn-link">Sign out</button></form>
 </header>
