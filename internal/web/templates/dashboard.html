@@ -1,44 +1,75 @@
 {{define "content"}}
 <h1>Dashboard</h1>
 {{with .Data}}
-<div class="cards">
-  <section class="card">
-    <h2>Status</h2>
-    {{if $.Pending}}<p>⏱ An apply is pending. <a href="/apply">Review it</a>.</p>
-    {{else if .Versions}}{{with index .Versions 0}}<p>Latest version <a href="/history/{{.ID}}">v{{.ID}}</a> ({{.Kind}}, {{statusLabel .Status}}) {{ago .CreatedAt}}.</p>{{end}}
-    {{else}}<p>No versions recorded yet.</p>{{end}}
+<section class="band{{if $.Pending}} is-pending{{else if not $.Exec}} is-down{{else if $.Drift}} is-drift{{end}}" aria-label="Firewall status">
+  <span class="glyph" aria-hidden="true">
+    {{if $.Pending}}<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+    {{else if not $.Exec}}<svg class="ico" viewBox="0 0 24 24"><path d="M12 2v6"/><path d="M5.5 9a7 7 0 1 0 13 0"/><path d="M4 4l16 16"/></svg>
+    {{else if $.Drift}}<svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg>
+    {{else}}<svg class="ico" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4-3 7-7 9-4-2-7-5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>{{end}}
+  </span>
+  <div class="band-body">
+    {{if $.Pending}}
+      <h2 class="band-head">Apply pending</h2>
+      <p>{{if $.Pending.VersionID}}v{{$.Pending.VersionID}} {{end}}applied by {{$.Pending.Actor}} — rolls back automatically unless confirmed. <a href="/apply">Review and confirm</a>.</p>
+    {{else if not $.Exec}}
+      <h2 class="band-head">Can&rsquo;t read the live ruleset</h2>
+      <p class="muted">The executor isn&rsquo;t answering. The figures below come from rulewarden&rsquo;s record, not read live; nothing on the host has changed.</p>
+    {{else if $.Drift}}
+      <h2 class="band-head">Rules changed outside rulewarden</h2>
+      {{if .Versions}}{{with index .Versions 0}}<p>Latest version <a href="/history/{{.ID}}">v{{.ID}}</a> ({{.Kind}}, {{statusLabel .Status}}) {{ago .CreatedAt}}.</p>{{end}}{{end}}
+    {{else if .Versions}}
+      {{with index .Versions 0}}<h2 class="band-head">{{if eq (print .Status) "confirmed"}}Secured{{else}}Firewall active{{end}}</h2>
+      <p>Latest version <a href="/history/{{.ID}}">v{{.ID}}</a> ({{.Kind}}, {{statusLabel .Status}}) {{ago .CreatedAt}}.</p>{{end}}
+    {{else}}
+      <h2 class="band-head">No versions recorded yet</h2>
+      <p class="muted">Your current rules are shown as they are. Nothing has been applied through rulewarden yet.</p>
+    {{end}}
     {{if $.Exec}}<p class="muted">Backend {{$.Exec.Backend}} · {{$.Exec.IptablesVersion}} · {{.RuleCount}} rules live.</p>
     <p class="muted">Persistence: {{if ne $.Exec.PersistMode "netfilter-persistent"}}off (<code>RULEWARDEN_PERSIST=none</code>); confirmed rules are lost at reboot{{else if not $.Exec.PersistDetected}}netfilter-persistent is not installed; confirmed rules are lost at reboot{{else}}boot file {{$.Exec.PersistFile}}{{end}}.{{if $.Can "admin"}} <a href="/admin/settings#persistence">Details</a>{{end}}</p>{{end}}
     {{if .DraftCount}}<p><a href="/draft">Your draft has {{.DraftCount}} changed chain(s).</a></p>{{end}}
-    {{if $.Can "operator"}}<p><a class="btn" href="/wizards">Start a wizard</a></p>{{end}}
-  </section>
+    {{if $.Can "operator"}}<p class="band-actions"><a class="btn btn-primary" href="/wizards">Start a wizard</a></p>{{end}}
+  </div>
+  <aside class="guard">
+    <div class="k">Rollback guard</div>
+    {{if $.Pending}}
+    <div class="v"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Armed · <span class="countdown-inline" data-deadline="{{$.Pending.Deadline.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{$.Pending.Remaining}} s</span></div>
+    <small>Restores the previous confirmed version if no one confirms. Held by the backend, even if you close this page.</small>
+    {{else}}
+    <div class="v"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> Not armed</div>
+    <small>Every apply auto-rolls back unless you confirm you&rsquo;re still connected. Default 60&nbsp;s, held by the backend.</small>
+    {{end}}
+  </aside>
+</section>
+
+<div class="cards">
   <section class="card">
-    <h2>Exposure (filter INPUT)</h2>
+    <h2><svg class="ico" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4-3 7-7 9-4-2-7-5-7-9V6z"/></svg> Exposure (filter INPUT)</h2>
     <p>Policy: <span class="pill {{verdictClass .Policy}}">{{.Policy}}</span></p>
-    {{if .Open}}<ul>{{range .Open}}<li class="mono">{{.}}</li>{{end}}</ul>{{else}}<p class="muted">No port-specific ACCEPT rules found.</p>{{end}}
-    {{if .AllIfaces}}<p class="notice warn">⚠ The UI listens on all interfaces ({{$.Cfg.Listen}}). Set <code>RULEWARDEN_LISTEN</code> to a LAN or VPN address to limit who can reach it.</p>{{end}}
+    {{if .Open}}<ul class="exposed">{{range .Open}}<li class="mono">{{.}}</li>{{end}}</ul>{{else}}<p class="muted">No port-specific ACCEPT rules found.</p>{{end}}
+    {{if .AllIfaces}}<p class="notice warn"><svg class="ico" viewBox="0 0 24 24"><path d="M10.3 4.3 2.6 18A1.5 1.5 0 0 0 3.9 20.2h16.2A1.5 1.5 0 0 0 21.4 18L13.7 4.3a1.5 1.5 0 0 0-2.6 0z"/><path d="M12 9v4M12 17h.01"/></svg> <span>The UI listens on all interfaces ({{$.Cfg.Listen}}). Set <code>RULEWARDEN_LISTEN</code> to a LAN or VPN address to limit who can reach it.</span></p>{{end}}
   </section>
   <section class="card">
-    <h2>Coexistence</h2>
-    {{if .Tools}}<p>Tool-owned rules: {{range .Tools}}<span class="badge owner-tool">{{.}}</span> {{end}}</p>{{else}}<p>No other firewall tools detected.</p>{{end}}
-    {{if .Native}}<p class="notice warn">⚠ Native nftables tables: {{join .Native ", "}}. They filter independently: a drop there overrides an accept here. <a href="/ruleset/nft">View</a></p>{{end}}
+    <h2><svg class="ico" viewBox="0 0 24 24"><circle cx="7" cy="7" r="3"/><circle cx="17" cy="17" r="3"/><path d="M9.3 9.3 14.7 14.7"/></svg> Coexistence</h2>
+    {{if .Tools}}<p>Tool-owned rules: {{range .Tools}}<span class="badge owner-tool lockpill"><svg class="ico" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>{{.}}</span> {{end}}</p>{{else}}<p>No other firewall tools detected.</p>{{end}}
+    {{if .Native}}<p class="notice warn"><svg class="ico" viewBox="0 0 24 24"><path d="M10.3 4.3 2.6 18A1.5 1.5 0 0 0 3.9 20.2h16.2A1.5 1.5 0 0 0 21.4 18L13.7 4.3a1.5 1.5 0 0 0-2.6 0z"/><path d="M12 9v4M12 17h.01"/></svg> <span>Native nftables tables: {{join .Native ", "}}. They filter independently: a drop there overrides an accept here. <a href="/ruleset/nft">View</a></span></p>{{end}}
     {{if not .NativeAt.IsZero}}<p class="muted">Native nftables tables changed {{ago .NativeAt}}. <a href="/drift#native">See Drift</a></p>{{end}}
     <p><a href="/coexistence">Details</a></p>
   </section>
   <section class="card">
-    <h2>Recent history</h2>
-    {{if .Versions}}<ul>{{range .Versions}}<li><a href="/history/{{.ID}}">v{{.ID}}</a> {{.Kind}} · {{statusLabel .Status}} · {{if .AuthorName}}{{.AuthorName}}{{else}}system{{end}} · {{ago .CreatedAt}}{{with .Comment}} · {{.}}{{end}}</li>{{end}}</ul>{{else}}<p class="muted">Nothing yet.</p>{{end}}
+    <h2><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg> Recent history</h2>
+    {{if .Versions}}<ul class="feed">{{range .Versions}}<li><a href="/history/{{.ID}}">v{{.ID}}</a> {{.Kind}} · {{statusLabel .Status}} · {{if .AuthorName}}{{.AuthorName}}{{else}}system{{end}} · {{ago .CreatedAt}}{{with .Comment}} · {{.}}{{end}}</li>{{end}}</ul>{{else}}<p class="muted">Nothing yet.</p>{{end}}
   </section>
   {{if .Events}}
   <section class="card">
-    <h2>Recent sign-in events</h2>
-    <ul>{{range .Events}}<li>{{.Type}} · {{.ActorName}} · {{.ActorIP}} · {{ago .TS}}</li>{{end}}</ul>
+    <h2><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5 20a7 7 0 0 1 14 0"/></svg> Recent sign-in events</h2>
+    <ul class="feed">{{range .Events}}<li>{{.Type}} · {{.ActorName}} · {{.ActorIP}} · {{ago .TS}}</li>{{end}}</ul>
     <p><a href="/audit">Audit log</a></p>
   </section>
   {{end}}
 </div>
 {{if not .Versions}}
-<div class="notice">Your current rules are shown as they are. You can edit them directly, or add new rules to rulewarden's own <code>RW-*</code> chains (recommended: one hook rule switches them all off). Docker's and other tools' rules are locked until an admin unlocks them.</div>
+<div class="notice"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4-3 7-7 9-4-2-7-5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg> <span>Your current rules are shown as they are. You can edit them directly, or add new rules to rulewarden&rsquo;s own <code>RW-*</code> chains (recommended: one hook rule switches them all off). Docker&rsquo;s and other tools&rsquo; rules are locked until an admin unlocks them.</span></div>
 {{end}}
 {{end}}
 {{end}}

@@ -1,63 +1,70 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-13T06:10:00Z",
+  "generatedAt": "2026-12-13T08:00:00Z",
   "title": "Design System: rulewarden",
   "extensions": {
     "colorMeta": {
-      "warden-blue": {
+      "guard-green": {
         "role": "primary",
-        "displayName": "Warden Blue",
-        "canonical": "#1f5fbf",
-        "dark": "#7aa7f0",
-        "tonalRamp": ["#0b1b36", "#12284f", "#193a73", "#1f5fbf", "#4b82d6", "#7aa7f0", "#aecbf7", "#dde8fb"]
+        "displayName": "Guard Green",
+        "canonical": "#15795f",
+        "dark": "#4cc79b",
+        "tonalRamp": ["#04170f", "#082b1f", "#0b4a39", "#15795f", "#2f9f7e", "#4cc79b", "#9ae0c7", "#d8f3e9"]
       },
       "ink": {
         "role": "neutral",
         "displayName": "Ink",
-        "canonical": "#1a1d21",
-        "dark": "#e6e8eb",
-        "tonalRamp": ["#111418", "#1a1d21", "#353b45", "#4f5662", "#a3aab5", "#d0d5dd", "#f5f6f8", "#ffffff"]
+        "canonical": "#16201b",
+        "dark": "#e6ece8",
+        "tonalRamp": ["#0d1310", "#16201b", "#2b342d", "#51605a", "#98a69d", "#d2dad4", "#f6f8f7", "#ffffff"]
       },
       "accept-green": {
         "role": "status-ok",
         "displayName": "Accept Green",
-        "canonical": "#17703a",
-        "dark": "#5cc98a",
-        "tonalRamp": ["#04160b", "#0a2e18", "#114d28", "#17703a", "#2f9256", "#5cc98a", "#9ee0bb", "#d8f3e4"]
+        "canonical": "#167a48",
+        "dark": "#4cc79b",
+        "tonalRamp": ["#041a0e", "#0a3320", "#0f5433", "#167a48", "#2a9d63", "#4cc79b", "#9ee0bf", "#def2e7"]
       },
       "caution-amber": {
         "role": "status-warn",
         "displayName": "Caution Amber",
         "canonical": "#8a5a00",
-        "dark": "#e3b341",
-        "tonalRamp": ["#241700", "#3d2800", "#5f3e00", "#8a5a00", "#b98400", "#e3b341", "#f1d386", "#faecc7"]
+        "dark": "#e0b24a",
+        "tonalRamp": ["#241700", "#3d2800", "#5f3e00", "#8a5a00", "#b98400", "#e0b24a", "#f0d285", "#f7ecce"]
       },
       "danger-red": {
         "role": "status-danger",
         "displayName": "Danger Red",
         "canonical": "#b42318",
-        "dark": "#f97066",
-        "tonalRamp": ["#2b0806", "#4d0f09", "#7a160d", "#b42318", "#d94b3f", "#f97066", "#fba79f", "#fdd9d5"]
+        "dark": "#f07a6d",
+        "tonalRamp": ["#2b0806", "#4d0f09", "#7a160d", "#b42318", "#d64a3e", "#f07a6d", "#f7aaa1", "#fbe4e0"]
       },
       "pending-violet": {
         "role": "status-pending",
         "displayName": "Pending Violet",
-        "canonical": "#6b3fa0",
-        "dark": "#b692f6",
-        "tonalRamp": ["#180a2e", "#281049", "#431f73", "#6b3fa0", "#9268c2", "#b692f6", "#d4bdfa", "#ece0fd"]
+        "canonical": "#5a46b0",
+        "dark": "#b29bf0",
+        "tonalRamp": ["#160f33", "#231852", "#3a2b7f", "#5a46b0", "#8370cf", "#b29bf0", "#d2c4f7", "#ebe7fa"]
+      },
+      "tool-amber": {
+        "role": "status-tool",
+        "displayName": "Tool Amber",
+        "canonical": "#8a5a00",
+        "dark": "#d7a94a",
+        "tonalRamp": ["#241700", "#3d2800", "#5f3e00", "#8a5a00", "#b58400", "#d7a94a", "#eccb86", "#f6ecd6"]
       }
     },
     "typographyMeta": {
-      "title": { "displayName": "Title", "purpose": "The h1 page/screen heading." },
-      "heading": { "displayName": "Heading", "purpose": "Section headings (h2)." },
-      "subheading": { "displayName": "Subheading", "purpose": "Card and sub-section headings (h3); 0.8rem uppercase muted variant labels chain-list groups." },
-      "body": { "displayName": "Body", "purpose": "Prose, help text, and form values at the 15px root size." },
-      "label": { "displayName": "Label", "purpose": "Table column headers and form labels; Ink Muted, 600 weight." },
-      "mono": { "displayName": "Mono", "purpose": "Every iptables rule line, address, port, diff, and counter; the system's source of truth." }
+      "title": { "displayName": "Title", "purpose": "The h1 page heading; -0.01em tracking." },
+      "heading": { "displayName": "Heading", "purpose": "Section headings (h2) and the status band headline." },
+      "subheading": { "displayName": "Subheading", "purpose": "Card headings (h3); a 0.8rem uppercase muted variant labels chain-list and section groups." },
+      "body": { "displayName": "Body", "purpose": "Prose, help text, feed items, and form values at the 15px root size." },
+      "label": { "displayName": "Label", "purpose": "Table column headers and form labels; the guard-chip key drops to 0.7rem uppercase with 0.06em tracking." },
+      "mono": { "displayName": "Mono", "purpose": "Every iptables rule line, address, port, diff, pill, and counter; the source of truth." }
     },
     "shadows": [
-      { "name": "status-edge-bar", "value": "inset 4px 0 var(--status)", "purpose": "The only box-shadow in the system: a leading-edge status bar on rule rows (coloured by draft state). Structural, not elevation." },
-      { "name": "none", "value": "none", "purpose": "No ambient or drop shadows exist; elevation is expressed with borders, two tonal surfaces, and edge bars." }
+      { "name": "rule-row-status-bar", "value": "inset 4px 0 var(--status)", "purpose": "The only box-shadow in the system: a leading inset status bar on dense rule rows (added/ok, modified/warn, moved/accent, removed/danger). Structural edge, not elevation; confined to table rows." },
+      { "name": "none", "value": "none", "purpose": "No ambient or drop shadows exist. Depth comes from one tonal step (Page Mist / Surface Haze / Panel White) and full 1px hairline borders." }
     ],
     "motion": [
       { "name": "sortable-ghost", "value": "opacity: 0.4", "purpose": "The dragged rule's placeholder while reordering (SortableJS). No duration/easing tokens are defined; the system is otherwise static." }
@@ -65,48 +72,52 @@
     "breakpoints": [
       { "name": "laptop", "value": "1280px" },
       { "name": "tablet", "value": "768px" }
-    ]
+    ],
+    "coverage": {
+      "adopted": ["internal/web/templates/dashboard.html"],
+      "pending": ["Shared chrome: the layout banner icon glyphs and the topbar theme-toggle control still use emoji; porting them to authored .ico SVG is an open pass. The world is adopted on the dashboard first."]
+    }
   },
   "components": [
     {
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "The single main action per view (Apply, Save to draft, Confirm).",
-      "html": "<button class=\"ds-btn-primary\">Apply 3 changes</button>",
-      "css": ".ds-btn-primary{font:inherit;cursor:pointer;display:inline-block;border-radius:6px;padding:.4rem .9rem;border:1px solid #1f5fbf;background:#1f5fbf;color:#fff}.ds-btn-primary:hover{filter:brightness(.93)}.ds-btn-primary:active{filter:brightness(.86)}.ds-btn-primary:focus-visible{outline:3px solid #1f5fbf;outline-offset:2px}.ds-btn-primary:disabled{opacity:.55;cursor:not-allowed;filter:none}"
+      "description": "The single main action per view (Start a wizard, Apply, Confirm); Guard Green fill.",
+      "html": "<button class=\"ds-btn-primary\">Start a wizard</button>",
+      "css": ".ds-btn-primary{font:inherit;cursor:pointer;display:inline-block;border-radius:8px;padding:.4rem .9rem;border:1px solid #15795f;background:#15795f;color:#fff}.ds-btn-primary:hover{filter:brightness(.94)}.ds-btn-primary:active{filter:brightness(.88)}.ds-btn-primary:focus-visible{outline:3px solid #15795f;outline-offset:2px}.ds-btn-primary:disabled{opacity:.55;cursor:not-allowed;filter:none}"
     },
     {
       "name": "Default Button",
       "kind": "button",
       "refersTo": "button-default",
-      "description": "Secondary actions; Surface Mist fill with a Hairline border.",
+      "description": "Secondary actions; Surface Haze fill with a firmer Hairline Strong border.",
       "html": "<button class=\"ds-btn\">Show counters</button>",
-      "css": ".ds-btn{font:inherit;cursor:pointer;display:inline-block;border-radius:6px;padding:.4rem .9rem;border:1px solid #d0d5dd;background:#f5f6f8;color:#1a1d21}.ds-btn:hover{filter:brightness(.97)}.ds-btn:active{filter:brightness(.93)}.ds-btn:focus-visible{outline:3px solid #1f5fbf;outline-offset:2px}.ds-btn:disabled{opacity:.55;cursor:not-allowed}"
+      "css": ".ds-btn{font:inherit;cursor:pointer;display:inline-block;border-radius:8px;padding:.4rem .9rem;border:1px solid #d2dad4;background:#f6f8f7;color:#16201b}.ds-btn:hover{filter:brightness(.98)}.ds-btn:active{filter:brightness(.95)}.ds-btn:focus-visible{outline:3px solid #15795f;outline-offset:2px}.ds-btn:disabled{opacity:.55;cursor:not-allowed}"
     },
     {
       "name": "Danger Button",
       "kind": "button",
       "refersTo": "button-danger",
-      "description": "Destructive actions (Delete, Roll back, Discard); placed apart and never auto-focused.",
+      "description": "Destructive actions (Roll back, Delete, Discard); placed apart and never auto-focused.",
       "html": "<button class=\"ds-btn-danger\">Roll back now</button>",
-      "css": ".ds-btn-danger{font:inherit;cursor:pointer;display:inline-block;border-radius:6px;padding:.4rem .9rem;border:1px solid #b42318;background:#b42318;color:#fff}.ds-btn-danger:hover{filter:brightness(.93)}.ds-btn-danger:active{filter:brightness(.86)}.ds-btn-danger:focus-visible{outline:3px solid #1f5fbf;outline-offset:2px}"
+      "css": ".ds-btn-danger{font:inherit;cursor:pointer;display:inline-block;border-radius:8px;padding:.4rem .9rem;border:1px solid #b42318;background:#b42318;color:#fff}.ds-btn-danger:hover{filter:brightness(.94)}.ds-btn-danger:active{filter:brightness(.88)}.ds-btn-danger:focus-visible{outline:3px solid #15795f;outline-offset:2px}"
     },
     {
       "name": "Verdict Pill",
       "kind": "chip",
       "refersTo": "verdict-pill",
-      "description": "A rule's target/verdict, in Mono, bordered in its own colour and prefixed with a glyph.",
-      "html": "<span class=\"ds-verdict ds-verdict-accept\">✓ ACCEPT</span> <span class=\"ds-verdict ds-verdict-drop\">⛔ DROP</span> <span class=\"ds-verdict ds-verdict-unknown\">? UNKNOWN</span>",
-      "css": ".ds-verdict{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;display:inline-block;padding:0 .45rem;border-radius:4px;border:1px solid currentColor}.ds-verdict-accept{color:#17703a}.ds-verdict-drop{color:#b42318}.ds-verdict-unknown{color:#8a5a00}"
+      "description": "A rule's target/verdict in Mono, bordered in its own colour; paired with a word.",
+      "html": "<span class=\"ds-verdict ds-verdict-accept\">ACCEPT</span> <span class=\"ds-verdict ds-verdict-drop\">DROP</span> <span class=\"ds-verdict ds-verdict-unknown\">UNKNOWN</span>",
+      "css": ".ds-verdict{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;display:inline-block;padding:0 .45rem;border-radius:4px;border:1px solid currentColor}.ds-verdict-accept{color:#167a48}.ds-verdict-drop{color:#b42318}.ds-verdict-unknown{color:#8a5a00}"
     },
     {
-      "name": "Owner Badge",
+      "name": "Owner / Lock Pill",
       "kind": "chip",
       "refersTo": "badge",
-      "description": "Fully-round chip naming a rule's owner; only the text colour changes, the border stays Hairline.",
-      "html": "<span class=\"ds-badge ds-owner-rw\">rulewarden</span> <span class=\"ds-badge ds-owner-tool\">Docker</span> <span class=\"ds-badge ds-owner-unowned\">unowned</span>",
-      "css": ".ds-badge{display:inline-block;padding:.05rem .5rem;border-radius:999px;border:1px solid #d0d5dd;font-size:.8rem;white-space:nowrap;color:#1a1d21}.ds-owner-rw{color:#1f5fbf}.ds-owner-tool{color:#8a5a00}.ds-owner-unowned{color:#4f5662}"
+      "description": "Fully-round chip naming a rule's owner; only the text colour changes. The lock pill carries an authored padlock in Tool Amber.",
+      "html": "<span class=\"ds-badge ds-owner-rw\">rulewarden</span> <span class=\"ds-badge ds-owner-tool ds-lockpill\"><svg class=\"ds-ico\" viewBox=\"0 0 24 24\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"1.5\"/><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"/></svg>Docker</span> <span class=\"ds-badge ds-owner-unowned\">unowned</span>",
+      "css": ".ds-badge{display:inline-flex;align-items:center;gap:.3rem;padding:.05rem .5rem;border-radius:999px;border:1px solid #e2e7e3;font-size:.8rem;white-space:nowrap;color:#16201b;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}.ds-ico{width:.85em;height:.85em;flex:none;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}.ds-owner-rw{color:#15795f}.ds-owner-tool{color:#8a5a00}.ds-owner-unowned{color:#51605a}.ds-lockpill .ds-ico{color:#8a5a00}"
     },
     {
       "name": "State Tag",
@@ -114,75 +125,103 @@
       "refersTo": "tag",
       "description": "Tiny squared label for draft state and rule facts; the runtime-only variant is amber.",
       "html": "<span class=\"ds-tag\">+ added</span> <span class=\"ds-tag ds-tag-runtime\">runtime only</span> <span class=\"ds-tag\">raw</span>",
-      "css": ".ds-tag{font-size:.75rem;padding:0 .35rem;border-radius:3px;background:#f5f6f8;border:1px solid #d0d5dd;color:#1a1d21;display:inline-block}.ds-tag-runtime{border-color:#8a5a00;color:#8a5a00}"
+      "css": ".ds-tag{font-size:.75rem;padding:0 .35rem;border-radius:3px;background:#f6f8f7;border:1px solid #e2e7e3;color:#16201b;display:inline-block;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}.ds-tag-runtime{border-color:#8a5a00;color:#8a5a00}"
     },
     {
       "name": "Notice",
       "kind": "card",
       "refersTo": "notice",
-      "description": "Inline explanatory block with a 6px left bar recoloured by variant.",
-      "html": "<div class=\"ds-notice ds-notice-warn\">🔓 Docker's rules are unlocked. Changes here are <strong>runtime only</strong>: Docker may overwrite them and they are not restored at boot.</div>",
-      "css": ".ds-notice{border:1px solid #d0d5dd;border-left:6px solid #1f5fbf;padding:.5rem 1rem;border-radius:6px;background:#f5f6f8;color:#1a1d21}.ds-notice-warn{border-left-color:#8a5a00}.ds-notice-danger{border-left-color:#b42318}.ds-notice-ok{border-left-color:#17703a}"
+      "description": "Inline explanatory block with a full 1px border + wash recoloured by variant and a leading authored icon.",
+      "html": "<div class=\"ds-notice ds-notice-warn\"><svg class=\"ds-ico ds-ico-lg\" viewBox=\"0 0 24 24\"><path d=\"M10.3 4.3 2.6 18A1.5 1.5 0 0 0 3.9 20.2h16.2A1.5 1.5 0 0 0 21.4 18L13.7 4.3a1.5 1.5 0 0 0-2.6 0z\"/><path d=\"M12 9v4M12 17h.01\"/></svg><span>The UI listens on all interfaces. Set <code>RULEWARDEN_LISTEN</code> to a LAN or VPN address to limit who can reach it.</span></div>",
+      "css": ".ds-notice{border:1px solid #15795f;padding:.55rem .9rem;border-radius:8px;background:#e3f1eb;color:#16201b;display:flex;gap:.55rem;align-items:flex-start;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}.ds-ico{stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}.ds-ico-lg{width:1.15em;height:1.15em;flex:none;margin-top:.1rem;color:#15795f}.ds-notice-warn{border-color:#8a5a00;background:#f7ecce}.ds-notice-warn .ds-ico-lg{color:#8a5a00}.ds-notice-danger{border-color:#b42318;background:#fbe4e0}.ds-notice-ok{border-color:#167a48;background:#def2e7}"
     },
     {
       "name": "Card",
       "kind": "card",
       "refersTo": "card",
-      "description": "Page White panel for dashboard status and coexistence summaries.",
-      "html": "<div class=\"ds-card\"><h3 class=\"ds-card-h\">Coexistence</h3><p class=\"ds-card-p\">Docker ✓ · ufw inactive · 1 native nft table</p></div>",
-      "css": ".ds-card{border:1px solid #d0d5dd;border-radius:6px;padding:1rem;background:#fff;color:#1a1d21;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}.ds-card-h{margin:0 0 .4rem;font-size:1.05rem;font-weight:700}.ds-card-p{margin:0;color:#4f5662}"
+      "description": "Panel White panel for dashboard status, coexistence, and feed summaries; heading leads with a muted authored icon.",
+      "html": "<div class=\"ds-card\"><h3 class=\"ds-card-h\"><svg class=\"ds-ico ds-ico-lg\" viewBox=\"0 0 24 24\"><circle cx=\"7\" cy=\"7\" r=\"3\"/><circle cx=\"17\" cy=\"17\" r=\"3\"/><path d=\"M9.3 9.3 14.7 14.7\"/></svg>Coexistence</h3><p class=\"ds-card-p\">Docker owns 1 chain · no other firewall tools detected.</p></div>",
+      "css": ".ds-card{border:1px solid #e2e7e3;border-radius:14px;padding:1rem 1.1rem;background:#fff;color:#16201b;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}.ds-ico{stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}.ds-ico-lg{width:1.15em;height:1.15em}.ds-card-h{margin:0 0 .4rem;font-size:1.05rem;font-weight:700;display:flex;align-items:center;gap:.45rem}.ds-card-h .ds-ico-lg{color:#51605a}.ds-card-p{margin:0;color:#51605a}"
+    },
+    {
+      "name": "Status Band",
+      "kind": "custom",
+      "refersTo": "status-band",
+      "description": "Signature: the dashboard headline. Three-track grid (glyph plate / body / guard chip). Border and glyph plate recolour together by state (secured/pending/drift/down).",
+      "html": "<section class=\"ds-band\"><span class=\"ds-glyph\"><svg class=\"ds-ico ds-ico-glyph\" viewBox=\"0 0 24 24\"><path d=\"M12 3l7 3v5c0 4-3 7-7 9-4-2-7-5-7-9V6z\"/><path d=\"M9 12l2 2 4-4\"/></svg></span><div class=\"ds-band-body\"><h2 class=\"ds-band-head\">Secured</h2><p class=\"ds-band-meta\">Latest version v42 (apply, confirmed) 6 min ago. Backend nf_tables · 128 rules live.</p></div></section>",
+      "css": ".ds-band{display:grid;grid-template-columns:auto 1fr auto;gap:1.1rem;align-items:center;border:1px solid #e2e7e3;border-radius:14px;background:#fff;padding:1.1rem 1.25rem;color:#16201b;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}.ds-glyph{width:3rem;height:3rem;border-radius:12px;display:grid;place-items:center;background:#e3f1eb;color:#15795f}.ds-ico{stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round}.ds-ico-glyph{width:1.6rem;height:1.6rem;stroke-width:1.7}.ds-band-head{font-size:1.2rem;font-weight:700;margin:0 0 .15rem;letter-spacing:-.01em}.ds-band-meta{margin:.15rem 0;color:#51605a}"
+    },
+    {
+      "name": "Rollback-Guard Chip",
+      "kind": "custom",
+      "refersTo": "rollback-guard",
+      "description": "Signature: the always-on proof a change is reversible. Uppercase key, icon + value (clock when armed, padlock when not), muted explanation.",
+      "html": "<aside class=\"ds-guard\"><div class=\"ds-guard-k\">Rollback guard</div><div class=\"ds-guard-v\"><svg class=\"ds-ico ds-ico-lg\" viewBox=\"0 0 24 24\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"9\" rx=\"1.5\"/><path d=\"M8 11V8a4 4 0 0 1 8 0v3\"/></svg> Not armed</div><small>Every apply auto-rolls back unless you confirm you&rsquo;re still connected. Default 60&nbsp;s, held by the backend.</small></aside>",
+      "css": ".ds-guard{border:1px solid #e2e7e3;background:#f6f8f7;border-radius:8px;padding:.6rem .8rem;max-width:16rem;color:#16201b;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}.ds-ico{stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}.ds-ico-lg{width:1.15em;height:1.15em}.ds-guard-k{font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:#51605a}.ds-guard-v{font-weight:650;display:flex;align-items:center;gap:.4rem;margin-top:.15rem}.ds-guard-v .ds-ico-lg{color:#15795f}.ds-guard small{display:block;color:#51605a;font-size:.8rem;margin-top:.35rem;line-height:1.35}"
+    },
+    {
+      "name": "Banner",
+      "kind": "custom",
+      "refersTo": "notice",
+      "description": "Global chrome strip with a full 1px border + tint by severity (pending/drift/error), replacing the prior one-sided left bar.",
+      "html": "<div class=\"ds-banner ds-banner-pending\"><strong>Apply pending</strong><span>v43 applied by alice — rolls back automatically unless confirmed. <a href=\"#\">Review and confirm</a>.</span></div>",
+      "css": ".ds-banner{padding:.6rem 1rem;display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;border:1px solid #e2e7e3;background:#f6f8f7;color:#16201b;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}.ds-banner strong{display:inline-flex;align-items:center;gap:.4rem}.ds-banner-pending{background:#ebe7fa;border-color:#5a46b0}.ds-banner-pending strong{color:#5a46b0}.ds-banner-drift{background:#f7ecce;border-color:#8a5a00}.ds-banner-drift strong{color:#8a5a00}.ds-banner-error{background:#fbe4e0;border-color:#b42318}.ds-banner-error strong{color:#b42318}"
     },
     {
       "name": "Rule Row",
       "kind": "custom",
       "refersTo": "verdict-pill",
-      "description": "The signature component: one row of a chain in evaluation order, showing draft state via an edge bar + wash + tag, with an owner badge. Tool-owned locked rows use the Locked BG and a lock glyph.",
-      "html": "<table class=\"ds-rules\"><tbody><tr class=\"ds-rule ds-rule-added\"><td class=\"ds-handle\">⠿</td><td class=\"ds-num\">3</td><td class=\"ds-mono\">tcp</td><td class=\"ds-mono\">any</td><td class=\"ds-mono\">dport 443</td><td><span class=\"ds-verdict ds-verdict-accept\">✓ ACCEPT</span></td><td>https</td><td><span class=\"ds-badge ds-owner-rw\">rulewarden</span> <span class=\"ds-tag\">+ added</span></td></tr><tr class=\"ds-rule ds-rule-locked\"><td>🔒</td><td class=\"ds-num\">4</td><td class=\"ds-mono\">all</td><td class=\"ds-mono\">any</td><td class=\"ds-mono\">-j DOCKER</td><td></td><td></td><td><span class=\"ds-badge ds-owner-tool\">Docker</span></td></tr></tbody></table>",
-      "css": ".ds-rules{border-collapse:collapse;width:100%;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif;color:#1a1d21}.ds-rule{height:40px}.ds-rule td{border-bottom:1px solid #d0d5dd;padding:.3rem .5rem;text-align:left;vertical-align:middle}.ds-rule-added{box-shadow:inset 4px 0 #17703a;background:#e6f4ea}.ds-rule-locked{background:#eef0f3}.ds-handle{cursor:grab;color:#4f5662;font-size:1.1rem}.ds-num{text-align:right;font-variant-numeric:tabular-nums}.ds-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9rem}.ds-verdict{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;display:inline-block;padding:0 .45rem;border-radius:4px;border:1px solid currentColor}.ds-verdict-accept{color:#17703a}.ds-badge{display:inline-block;padding:.05rem .5rem;border-radius:999px;border:1px solid #d0d5dd;font-size:.8rem;white-space:nowrap}.ds-owner-rw{color:#1f5fbf}.ds-owner-tool{color:#8a5a00}.ds-tag{font-size:.75rem;padding:0 .35rem;border-radius:3px;background:#f5f6f8;border:1px solid #d0d5dd;color:#1a1d21;display:inline-block}"
+      "description": "Signature: one chain row in evaluation order; draft state via an inset 4px leading bar + wash + tag, with an owner badge. Locked tool rows take the Locked BG and a padlock in place of the handle.",
+      "html": "<table class=\"ds-rules\"><tbody><tr class=\"ds-rule ds-rule-added\"><td class=\"ds-handle\">⠿</td><td class=\"ds-num\">3</td><td class=\"ds-mono\">tcp</td><td class=\"ds-mono\">any</td><td class=\"ds-mono\">dport 443</td><td><span class=\"ds-verdict ds-verdict-accept\">ACCEPT</span></td><td><span class=\"ds-badge ds-owner-rw\">rulewarden</span> <span class=\"ds-tag\">+ added</span></td></tr><tr class=\"ds-rule ds-rule-locked\"><td>🔒</td><td class=\"ds-num\">4</td><td class=\"ds-mono\">all</td><td class=\"ds-mono\">any</td><td class=\"ds-mono\">-j DOCKER</td><td></td><td><span class=\"ds-badge ds-owner-tool\">Docker</span></td></tr></tbody></table>",
+      "css": ".ds-rules{border-collapse:collapse;width:100%;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif;color:#16201b}.ds-rule{height:40px}.ds-rule td{border-bottom:1px solid #e2e7e3;padding:.3rem .5rem;text-align:left;vertical-align:middle}.ds-rule-added{box-shadow:inset 4px 0 #167a48;background:#e3f3e9}.ds-rule-locked{background:#eef1ef}.ds-handle{cursor:grab;color:#51605a;font-size:1.1rem}.ds-num{text-align:right;font-variant-numeric:tabular-nums}.ds-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9rem}.ds-verdict{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;display:inline-block;padding:0 .45rem;border-radius:4px;border:1px solid currentColor}.ds-verdict-accept{color:#167a48}.ds-badge{display:inline-block;padding:.05rem .5rem;border-radius:999px;border:1px solid #e2e7e3;font-size:.8rem;white-space:nowrap}.ds-owner-rw{color:#15795f}.ds-owner-tool{color:#8a5a00}.ds-tag{font-size:.75rem;padding:0 .35rem;border-radius:3px;background:#f6f8f7;border:1px solid #e2e7e3;color:#16201b;display:inline-block}"
     },
     {
       "name": "Diff Block",
       "kind": "custom",
       "refersTo": "notice",
-      "description": "Monospace line-level diff; added/removed lines on their washes, each led by a glyph.",
+      "description": "Monospace line-level diff; added/removed/modified lines on their washes, each led by a glyph.",
       "html": "<div class=\"ds-diff\"><div class=\"ds-diff-add\">+ -A RW-INPUT -p tcp -m tcp --dport 443 -j ACCEPT</div><div class=\"ds-diff-del\">– -A RW-INPUT -p tcp -m tcp --dport 8080 -j ACCEPT</div><div class=\"ds-diff-ctx\">  -A RW-INPUT -j RETURN</div></div>",
-      "css": ".ds-diff{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9rem;border:1px solid #d0d5dd;border-radius:6px;overflow-x:auto;color:#1a1d21}.ds-diff>div{padding:.1rem .5rem;white-space:pre-wrap;word-break:break-all}.ds-diff-add{background:#e6f4ea}.ds-diff-del{background:#fdecea}.ds-diff-ctx{color:#4f5662}"
+      "css": ".ds-diff{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9rem;border:1px solid #e2e7e3;border-radius:8px;overflow-x:auto;color:#16201b}.ds-diff>div{padding:.1rem .5rem;white-space:pre-wrap;word-break:break-all}.ds-diff-add{background:#e3f3e9}.ds-diff-del{background:#fbe6e2}.ds-diff-ctx{color:#51605a}"
     }
   ],
   "narrative": {
-    "northStar": "The Operator's Console",
-    "overview": "rulewarden looks like what it is: a control panel for a high-stakes job, built to be read under pressure. There is no marketing surface here, no hero, no chrome for its own sake — only the host's real firewall, shown plainly enough that an operator can trust it in five seconds. The screen is mostly quiet greyscale; the moment something matters — a verdict, a risk, a pending rollback — colour, a glyph, and words arrive together to say so. Monospace carries the truth: every rule shows its exact iptables line, so the UI never asks you to take its summary on faith. The character is flat and hairline-defined. Depth is never faked with shadow. Structure comes from three honest devices: a two-step tonal layer (a white page against a faint mist surface), 1-pixel borders, and semantic bars at the leading edge of a row or banner. The type is the operating system's own font; nothing is downloaded, so the panel renders the same offline, behind a strict CSP, on any host. It is dense and tabular on purpose, and it scales down to a phone for the one thing you might need to do from your pocket: confirm or roll back an apply. This records the system as built; per PRODUCT.md the visual identity is open to a future redesign, so treat it as a faithful baseline and honest anti-reference, not a ceiling.",
+    "northStar": "The Clean Safety Panel",
+    "overview": "rulewarden is a calm, modern control surface with a visible safety conscience. Its one idea is safety made legible: the firewall's true state and the backend's rollback guarantee are always on screen, so an operator can answer 'is my firewall in the state I think it is?' in about five seconds and trust that any change is reversible. It refuses the two category ruts the direction names — the dark 'hacker terminal,' and the undifferentiated SaaS admin that shows status with no safety conscience at all. The character is quiet, light-first, and fully bordered. Surfaces are clean neutrals in both light and dark, lifted only by a one-step tonal change and a full 1px hairline — not by shadow. A single calm green is the brand accent and the signal for confirmed / safe and the one primary action per view; the other hues (ok, caution, danger, pending, tool) appear only inside small pills, plates, and state surfaces, each paired with an authored icon and words. Corners are gently soft (8px on controls, 14px on cards and the status band). Icons are authored inline SVG drawn at a single 1.8 stroke weight — no emoji, no icon package, no img. Type is the operating system's own stack with ui-monospace for every rule line, address, port, diff, and counter; nothing is downloaded, so the panel renders the same offline, behind a strict CSP, on any host. This records the system as built. The world is adopted on the dashboard first; the shared chrome's banner icon glyphs and the topbar theme-toggle still carry emoji and are a pending port.",
     "keyCharacteristics": [
-      "Flat: zero elevation shadows; depth from borders, two tonal surfaces, and edge bars.",
-      "Greyscale by default; five status hues that appear only to mean something.",
-      "System fonts only; monospace for every rule, address, port, and diff.",
-      "Dense, tabular, keyboard-first; comfortable/compact density is a user toggle.",
-      "Risk is always colour + glyph + words — never one of the three alone.",
-      "Native light and dark, switched by prefers-color-scheme with a manual override."
+      "Light-first and fully bordered: depth from one tonal step and full 1px hairlines, never shadow.",
+      "One calm green accent for safe / confirmed and the single primary action per view.",
+      "Status hues (ok, caution, danger, pending, tool) appear only inside pills, plates, and state surfaces.",
+      "Signature language: the Secured status band, the backend rollback-guard chip, and per-owner lock pills.",
+      "Authored inline-SVG icons at one 1.8 stroke weight — no emoji, no icon packs, no external assets.",
+      "System sans for UI, ui-monospace (tabular) for every rule, address, port, diff, and counter.",
+      "Risk is always colour + icon + words; native light and dark; WCAG 2.1 AA."
     ],
     "rules": [
-      { "name": "The Never-Colour-Alone Rule", "body": "No state is ever signalled by colour by itself. A verdict, a risk, a diff, an owner — each pairs its hue with a glyph and a word. Audit test: desaturate the screen; every status must still be unambiguous.", "section": "colors" },
-      { "name": "The Colour-Means-Something Rule", "body": "Hue is spent only on status and the single brand accent. Structure, chrome, and layout stay greyscale, so a healthy firewall is an almost entirely neutral screen and the eye goes straight to anything coloured.", "section": "colors" },
+      { "name": "The Never-Colour-Alone Rule", "body": "No state is signalled by colour by itself. Every verdict, risk, diff, and owner pairs its hue with an authored icon and a word. Audit test: desaturate the screen; every status must still be unambiguous.", "section": "colors" },
+      { "name": "The One-Green Rule", "body": "One green carries safe. Guard Green and Accept Green are close by design and unify to one calm hue in dark mode (#4cc79b); reach for no other brand colour. Caution, danger, and pending are spent only on their states, never on chrome.", "section": "colors" },
       { "name": "The Canonical-Line Rule", "body": "Every rule exposes its exact iptables-save line in Mono. Summary columns are a convenience, never a replacement for the truth.", "section": "typography" },
-      { "name": "The Edge-Bar Rule", "body": "State lives at an element's leading edge — a coloured bar — not in its elevation. If you reach for a shadow to show importance, use an edge bar or a border instead.", "section": "elevation" }
+      { "name": "The Full-Plate Rule", "body": "State surfaces — banners, notices, the status band, and the current nav item — carry a full 1px border plus a tint fill, never a one-sided left bar. The inset leading status bar survives only on dense rule rows. If you reach for a drop shadow to show importance, use a full bordered tint plate instead.", "section": "elevation" }
     ],
     "dos": [
-      "Do signal every state with colour + glyph + words (the Never-Colour-Alone Rule).",
-      "Do keep structure and chrome greyscale; spend hue only on status and the single Warden Blue accent.",
+      "Do signal every state with colour + authored icon + words (the Never-Colour-Alone Rule).",
+      "Do keep structure and chrome neutral; spend hue only on status and the single Guard Green accent (the One-Green Rule).",
+      "Do frame state surfaces — banners, notices, the band, nav — with a full 1px border and tint, not a one-sided bar (the Full-Plate Rule).",
+      "Do keep the inset 4px status bar for dense rule rows only; build all other depth from borders and the one tonal step.",
       "Do show the exact canonical iptables line in Mono for every rule.",
-      "Do build depth from Hairline borders, the two-tone surface, and leading-edge bars — and keep the system flat.",
-      "Do mark the current nav item and active tab with a Warden Blue edge plus weight, not a filled background.",
-      "Do use only the system-font and ui-monospace stacks.",
-      "Do give every interactive element the 3px Warden Blue focus outline at 2px offset, and >=44px targets below 1280px.",
-      "Do place destructive actions apart, style them in Danger Red, and never give them initial focus."
+      "Do draw icons as authored inline SVG on a 24x24 viewBox at the single 1.8 stroke weight.",
+      "Do use only the system-font and ui-monospace stacks; keep cards and the band at 14px, controls at 8px.",
+      "Do give every interactive element the 3px Guard Green focus outline at 2px offset, and >=44px targets below 1280px.",
+      "Do keep the Secured band and rollback-guard chip in view, and place destructive actions apart in Danger Red, never auto-focused."
     ],
     "donts": [
       "Don't add ambient or drop shadows, gradients, or glows for elevation.",
+      "Don't reintroduce one-sided left-bar banners, notices, or nav markers.",
       "Don't convey a verdict, risk, owner, or diff with colour alone.",
-      "Don't introduce web fonts, icon packages, img/SVG icon sets, inline styles, or any external/CDN asset.",
+      "Don't use emoji or an icon package for glyphs; the shared-chrome emoji that remain are a pending defect to port to .ico, not a pattern to copy.",
+      "Don't introduce web fonts, img/CDN assets, inline styles, or any off-origin load (strict CSP).",
       "Don't hide the canonical rule line behind summary columns only.",
       "Don't make a destructive action the default or primary button, or auto-focus it.",
-      "Don't reach for a second accent hue; Warden Blue is the only brand colour."
+      "Don't reach for a second brand hue; Guard Green is the only accent."
     ]
   }
 }
