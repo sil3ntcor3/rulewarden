@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-13T06:10:00Z",
+  "title": "Design System: rulewarden",
+  "extensions": {
+    "colorMeta": {
+      "warden-blue": {
+        "role": "primary",
+        "displayName": "Warden Blue",
+        "canonical": "#1f5fbf",
+        "dark": "#7aa7f0",
+        "tonalRamp": ["#0b1b36", "#12284f", "#193a73", "#1f5fbf", "#4b82d6", "#7aa7f0", "#aecbf7", "#dde8fb"]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1a1d21",
+        "dark": "#e6e8eb",
+        "tonalRamp": ["#111418", "#1a1d21", "#353b45", "#4f5662", "#a3aab5", "#d0d5dd", "#f5f6f8", "#ffffff"]
+      },
+      "accept-green": {
+        "role": "status-ok",
+        "displayName": "Accept Green",
+        "canonical": "#17703a",
+        "dark": "#5cc98a",
+        "tonalRamp": ["#04160b", "#0a2e18", "#114d28", "#17703a", "#2f9256", "#5cc98a", "#9ee0bb", "#d8f3e4"]
+      },
+      "caution-amber": {
+        "role": "status-warn",
+        "displayName": "Caution Amber",
+        "canonical": "#8a5a00",
+        "dark": "#e3b341",
+        "tonalRamp": ["#241700", "#3d2800", "#5f3e00", "#8a5a00", "#b98400", "#e3b341", "#f1d386", "#faecc7"]
+      },
+      "danger-red": {
+        "role": "status-danger",
+        "displayName": "Danger Red",
+        "canonical": "#b42318",
+        "dark": "#f97066",
+        "tonalRamp": ["#2b0806", "#4d0f09", "#7a160d", "#b42318", "#d94b3f", "#f97066", "#fba79f", "#fdd9d5"]
+      },
+      "pending-violet": {
+        "role": "status-pending",
+        "displayName": "Pending Violet",
+        "canonical": "#6b3fa0",
+        "dark": "#b692f6",
+        "tonalRamp": ["#180a2e", "#281049", "#431f73", "#6b3fa0", "#9268c2", "#b692f6", "#d4bdfa", "#ece0fd"]
+      }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Title", "purpose": "The h1 page/screen heading." },
+      "heading": { "displayName": "Heading", "purpose": "Section headings (h2)." },
+      "subheading": { "displayName": "Subheading", "purpose": "Card and sub-section headings (h3); 0.8rem uppercase muted variant labels chain-list groups." },
+      "body": { "displayName": "Body", "purpose": "Prose, help text, and form values at the 15px root size." },
+      "label": { "displayName": "Label", "purpose": "Table column headers and form labels; Ink Muted, 600 weight." },
+      "mono": { "displayName": "Mono", "purpose": "Every iptables rule line, address, port, diff, and counter; the system's source of truth." }
+    },
+    "shadows": [
+      { "name": "status-edge-bar", "value": "inset 4px 0 var(--status)", "purpose": "The only box-shadow in the system: a leading-edge status bar on rule rows (coloured by draft state). Structural, not elevation." },
+      { "name": "none", "value": "none", "purpose": "No ambient or drop shadows exist; elevation is expressed with borders, two tonal surfaces, and edge bars." }
+    ],
+    "motion": [
+      { "name": "sortable-ghost", "value": "opacity: 0.4", "purpose": "The dragged rule's placeholder while reordering (SortableJS). No duration/easing tokens are defined; the system is otherwise static." }
+    ],
+    "breakpoints": [
+      { "name": "laptop", "value": "1280px" },
+      { "name": "tablet", "value": "768px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The single main action per view (Apply, Save to draft, Confirm).",
+      "html": "<button class=\"ds-btn-primary\">Apply 3 changes</button>",
+      "css": ".ds-btn-primary{font:inherit;cursor:pointer;display:inline-block;border-radius:6px;padding:.4rem .9rem;border:1px solid #1f5fbf;background:#1f5fbf;color:#fff}.ds-btn-primary:hover{filter:brightness(.93)}.ds-btn-primary:active{filter:brightness(.86)}.ds-btn-primary:focus-visible{outline:3px solid #1f5fbf;outline-offset:2px}.ds-btn-primary:disabled{opacity:.55;cursor:not-allowed;filter:none}"
+    },
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "Secondary actions; Surface Mist fill with a Hairline border.",
+      "html": "<button class=\"ds-btn\">Show counters</button>",
+      "css": ".ds-btn{font:inherit;cursor:pointer;display:inline-block;border-radius:6px;padding:.4rem .9rem;border:1px solid #d0d5dd;background:#f5f6f8;color:#1a1d21}.ds-btn:hover{filter:brightness(.97)}.ds-btn:active{filter:brightness(.93)}.ds-btn:focus-visible{outline:3px solid #1f5fbf;outline-offset:2px}.ds-btn:disabled{opacity:.55;cursor:not-allowed}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive actions (Delete, Roll back, Discard); placed apart and never auto-focused.",
+      "html": "<button class=\"ds-btn-danger\">Roll back now</button>",
+      "css": ".ds-btn-danger{font:inherit;cursor:pointer;display:inline-block;border-radius:6px;padding:.4rem .9rem;border:1px solid #b42318;background:#b42318;color:#fff}.ds-btn-danger:hover{filter:brightness(.93)}.ds-btn-danger:active{filter:brightness(.86)}.ds-btn-danger:focus-visible{outline:3px solid #1f5fbf;outline-offset:2px}"
+    },
+    {
+      "name": "Verdict Pill",
+      "kind": "chip",
+      "refersTo": "verdict-pill",
+      "description": "A rule's target/verdict, in Mono, bordered in its own colour and prefixed with a glyph.",
+      "html": "<span class=\"ds-verdict ds-verdict-accept\">✓ ACCEPT</span> <span class=\"ds-verdict ds-verdict-drop\">⛔ DROP</span> <span class=\"ds-verdict ds-verdict-unknown\">? UNKNOWN</span>",
+      "css": ".ds-verdict{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;display:inline-block;padding:0 .45rem;border-radius:4px;border:1px solid currentColor}.ds-verdict-accept{color:#17703a}.ds-verdict-drop{color:#b42318}.ds-verdict-unknown{color:#8a5a00}"
+    },
+    {
+      "name": "Owner Badge",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Fully-round chip naming a rule's owner; only the text colour changes, the border stays Hairline.",
+      "html": "<span class=\"ds-badge ds-owner-rw\">rulewarden</span> <span class=\"ds-badge ds-owner-tool\">Docker</span> <span class=\"ds-badge ds-owner-unowned\">unowned</span>",
+      "css": ".ds-badge{display:inline-block;padding:.05rem .5rem;border-radius:999px;border:1px solid #d0d5dd;font-size:.8rem;white-space:nowrap;color:#1a1d21}.ds-owner-rw{color:#1f5fbf}.ds-owner-tool{color:#8a5a00}.ds-owner-unowned{color:#4f5662}"
+    },
+    {
+      "name": "State Tag",
+      "kind": "chip",
+      "refersTo": "tag",
+      "description": "Tiny squared label for draft state and rule facts; the runtime-only variant is amber.",
+      "html": "<span class=\"ds-tag\">+ added</span> <span class=\"ds-tag ds-tag-runtime\">runtime only</span> <span class=\"ds-tag\">raw</span>",
+      "css": ".ds-tag{font-size:.75rem;padding:0 .35rem;border-radius:3px;background:#f5f6f8;border:1px solid #d0d5dd;color:#1a1d21;display:inline-block}.ds-tag-runtime{border-color:#8a5a00;color:#8a5a00}"
+    },
+    {
+      "name": "Notice",
+      "kind": "card",
+      "refersTo": "notice",
+      "description": "Inline explanatory block with a 6px left bar recoloured by variant.",
+      "html": "<div class=\"ds-notice ds-notice-warn\">🔓 Docker's rules are unlocked. Changes here are <strong>runtime only</strong>: Docker may overwrite them and they are not restored at boot.</div>",
+      "css": ".ds-notice{border:1px solid #d0d5dd;border-left:6px solid #1f5fbf;padding:.5rem 1rem;border-radius:6px;background:#f5f6f8;color:#1a1d21}.ds-notice-warn{border-left-color:#8a5a00}.ds-notice-danger{border-left-color:#b42318}.ds-notice-ok{border-left-color:#17703a}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Page White panel for dashboard status and coexistence summaries.",
+      "html": "<div class=\"ds-card\"><h3 class=\"ds-card-h\">Coexistence</h3><p class=\"ds-card-p\">Docker ✓ · ufw inactive · 1 native nft table</p></div>",
+      "css": ".ds-card{border:1px solid #d0d5dd;border-radius:6px;padding:1rem;background:#fff;color:#1a1d21;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif}.ds-card-h{margin:0 0 .4rem;font-size:1.05rem;font-weight:700}.ds-card-p{margin:0;color:#4f5662}"
+    },
+    {
+      "name": "Rule Row",
+      "kind": "custom",
+      "refersTo": "verdict-pill",
+      "description": "The signature component: one row of a chain in evaluation order, showing draft state via an edge bar + wash + tag, with an owner badge. Tool-owned locked rows use the Locked BG and a lock glyph.",
+      "html": "<table class=\"ds-rules\"><tbody><tr class=\"ds-rule ds-rule-added\"><td class=\"ds-handle\">⠿</td><td class=\"ds-num\">3</td><td class=\"ds-mono\">tcp</td><td class=\"ds-mono\">any</td><td class=\"ds-mono\">dport 443</td><td><span class=\"ds-verdict ds-verdict-accept\">✓ ACCEPT</span></td><td>https</td><td><span class=\"ds-badge ds-owner-rw\">rulewarden</span> <span class=\"ds-tag\">+ added</span></td></tr><tr class=\"ds-rule ds-rule-locked\"><td>🔒</td><td class=\"ds-num\">4</td><td class=\"ds-mono\">all</td><td class=\"ds-mono\">any</td><td class=\"ds-mono\">-j DOCKER</td><td></td><td></td><td><span class=\"ds-badge ds-owner-tool\">Docker</span></td></tr></tbody></table>",
+      "css": ".ds-rules{border-collapse:collapse;width:100%;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif;color:#1a1d21}.ds-rule{height:40px}.ds-rule td{border-bottom:1px solid #d0d5dd;padding:.3rem .5rem;text-align:left;vertical-align:middle}.ds-rule-added{box-shadow:inset 4px 0 #17703a;background:#e6f4ea}.ds-rule-locked{background:#eef0f3}.ds-handle{cursor:grab;color:#4f5662;font-size:1.1rem}.ds-num{text-align:right;font-variant-numeric:tabular-nums}.ds-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9rem}.ds-verdict{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem;display:inline-block;padding:0 .45rem;border-radius:4px;border:1px solid currentColor}.ds-verdict-accept{color:#17703a}.ds-badge{display:inline-block;padding:.05rem .5rem;border-radius:999px;border:1px solid #d0d5dd;font-size:.8rem;white-space:nowrap}.ds-owner-rw{color:#1f5fbf}.ds-owner-tool{color:#8a5a00}.ds-tag{font-size:.75rem;padding:0 .35rem;border-radius:3px;background:#f5f6f8;border:1px solid #d0d5dd;color:#1a1d21;display:inline-block}"
+    },
+    {
+      "name": "Diff Block",
+      "kind": "custom",
+      "refersTo": "notice",
+      "description": "Monospace line-level diff; added/removed lines on their washes, each led by a glyph.",
+      "html": "<div class=\"ds-diff\"><div class=\"ds-diff-add\">+ -A RW-INPUT -p tcp -m tcp --dport 443 -j ACCEPT</div><div class=\"ds-diff-del\">– -A RW-INPUT -p tcp -m tcp --dport 8080 -j ACCEPT</div><div class=\"ds-diff-ctx\">  -A RW-INPUT -j RETURN</div></div>",
+      "css": ".ds-diff{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9rem;border:1px solid #d0d5dd;border-radius:6px;overflow-x:auto;color:#1a1d21}.ds-diff>div{padding:.1rem .5rem;white-space:pre-wrap;word-break:break-all}.ds-diff-add{background:#e6f4ea}.ds-diff-del{background:#fdecea}.ds-diff-ctx{color:#4f5662}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Operator's Console",
+    "overview": "rulewarden looks like what it is: a control panel for a high-stakes job, built to be read under pressure. There is no marketing surface here, no hero, no chrome for its own sake — only the host's real firewall, shown plainly enough that an operator can trust it in five seconds. The screen is mostly quiet greyscale; the moment something matters — a verdict, a risk, a pending rollback — colour, a glyph, and words arrive together to say so. Monospace carries the truth: every rule shows its exact iptables line, so the UI never asks you to take its summary on faith. The character is flat and hairline-defined. Depth is never faked with shadow. Structure comes from three honest devices: a two-step tonal layer (a white page against a faint mist surface), 1-pixel borders, and semantic bars at the leading edge of a row or banner. The type is the operating system's own font; nothing is downloaded, so the panel renders the same offline, behind a strict CSP, on any host. It is dense and tabular on purpose, and it scales down to a phone for the one thing you might need to do from your pocket: confirm or roll back an apply. This records the system as built; per PRODUCT.md the visual identity is open to a future redesign, so treat it as a faithful baseline and honest anti-reference, not a ceiling.",
+    "keyCharacteristics": [
+      "Flat: zero elevation shadows; depth from borders, two tonal surfaces, and edge bars.",
+      "Greyscale by default; five status hues that appear only to mean something.",
+      "System fonts only; monospace for every rule, address, port, and diff.",
+      "Dense, tabular, keyboard-first; comfortable/compact density is a user toggle.",
+      "Risk is always colour + glyph + words — never one of the three alone.",
+      "Native light and dark, switched by prefers-color-scheme with a manual override."
+    ],
+    "rules": [
+      { "name": "The Never-Colour-Alone Rule", "body": "No state is ever signalled by colour by itself. A verdict, a risk, a diff, an owner — each pairs its hue with a glyph and a word. Audit test: desaturate the screen; every status must still be unambiguous.", "section": "colors" },
+      { "name": "The Colour-Means-Something Rule", "body": "Hue is spent only on status and the single brand accent. Structure, chrome, and layout stay greyscale, so a healthy firewall is an almost entirely neutral screen and the eye goes straight to anything coloured.", "section": "colors" },
+      { "name": "The Canonical-Line Rule", "body": "Every rule exposes its exact iptables-save line in Mono. Summary columns are a convenience, never a replacement for the truth.", "section": "typography" },
+      { "name": "The Edge-Bar Rule", "body": "State lives at an element's leading edge — a coloured bar — not in its elevation. If you reach for a shadow to show importance, use an edge bar or a border instead.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do signal every state with colour + glyph + words (the Never-Colour-Alone Rule).",
+      "Do keep structure and chrome greyscale; spend hue only on status and the single Warden Blue accent.",
+      "Do show the exact canonical iptables line in Mono for every rule.",
+      "Do build depth from Hairline borders, the two-tone surface, and leading-edge bars — and keep the system flat.",
+      "Do mark the current nav item and active tab with a Warden Blue edge plus weight, not a filled background.",
+      "Do use only the system-font and ui-monospace stacks.",
+      "Do give every interactive element the 3px Warden Blue focus outline at 2px offset, and >=44px targets below 1280px.",
+      "Do place destructive actions apart, style them in Danger Red, and never give them initial focus."
+    ],
+    "donts": [
+      "Don't add ambient or drop shadows, gradients, or glows for elevation.",
+      "Don't convey a verdict, risk, owner, or diff with colour alone.",
+      "Don't introduce web fonts, icon packages, img/SVG icon sets, inline styles, or any external/CDN asset.",
+      "Don't hide the canonical rule line behind summary columns only.",
+      "Don't make a destructive action the default or primary button, or auto-focus it.",
+      "Don't reach for a second accent hue; Warden Blue is the only brand colour."
+    ]
+  }
+}
