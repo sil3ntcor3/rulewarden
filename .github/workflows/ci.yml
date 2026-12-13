@@ -228,6 +228,10 @@ jobs:
           sed -i "s|^RULEWARDEN_SECRET_KEY=.*|RULEWARDEN_SECRET_KEY=$(openssl rand -base64 32)|" .env
           sed -i "s|^RULEWARDEN_LISTEN=.*|RULEWARDEN_LISTEN=127.0.0.1:9473|" .env
           sed -i "s|^RULEWARDEN_VERSION=.*|RULEWARDEN_VERSION=edge|" .env
+      # The first bridge container can create Docker's empty raw table. Run
+      # the version probe before the baseline so cleanup compares like for like.
+      - name: Record the development image version
+        run: docker run --rm --pull never sil3ntcor3/rulewarden:dev version > "$RUNNER_TEMP/dev-version"
       - name: Save the baseline ruleset
         id: baseline
         run: |
@@ -260,7 +264,7 @@ jobs:
           docker compose up -d --wait
           sh scripts/e2e-inspect.sh
           running="$(docker compose exec -T web rulewarden version)"
-          built="$(docker run --rm sil3ntcor3/rulewarden:dev version)"
+          built="$(cat "$RUNNER_TEMP/dev-version")"
           echo "running: $running"
           echo "built:   $built"
           [ -n "$built" ] && [ "$running" = "$built" ] || { echo "the stack is not running the branch image" >&2; exit 1; }
