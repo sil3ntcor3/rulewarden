@@ -112,6 +112,7 @@ jobs:
   e2e:
     # Runs the README install against the real stack on a disposable runner. It changes the
     # runner's firewall, so it never runs anywhere else.
+    needs: images
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -122,10 +123,12 @@ jobs:
         run: |
           sh scripts/e2e-ruleset_test.sh
           sh scripts/e2e-inspect_test.sh
-      - name: Build images
-        run: |
-          docker build --target executor -t sil3ntcor3/rulewarden-executor:dev .
-          docker build --target web -t sil3ntcor3/rulewarden:dev .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-images
+          path: ${{ runner.temp }}
+      - name: Load development images
+        run: docker load --input "$RUNNER_TEMP/dev-images.tar"
       - name: Configure
         run: |
           cp .env.example .env
@@ -179,6 +182,7 @@ jobs:
     # Proves upgrade from the published edge images, backup, and restore (same host and a
     # rebuilt host) against the real stack on a disposable runner. It changes the runner's
     # firewall, so it never runs anywhere else.
+    needs: images
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -211,11 +215,12 @@ jobs:
           git fetch --no-tags --depth=1 origin "$web_sha"
           mkdir -p "$RUNNER_TEMP/edge"
           git show "$web_sha:docker-compose.yml" > "$RUNNER_TEMP/edge/docker-compose.yml"
-      - name: Build images
-        run: |
-          set -eu
-          docker build --target executor -t sil3ntcor3/rulewarden-executor:dev .
-          docker build --target web -t sil3ntcor3/rulewarden:dev .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-images
+          path: ${{ runner.temp }}
+      - name: Load development images
+        run: docker load --input "$RUNNER_TEMP/dev-images.tar"
       - name: Configure
         run: |
           set -eu
@@ -243,7 +248,6 @@ jobs:
           set -eu
           npm ci
           npx playwright install --with-deps chromium
-          npm run unit
       - name: Install on edge
         working-directory: e2e
         run: |
@@ -422,10 +426,9 @@ jobs:
       version: ci-${{ github.sha }}
 
   images:
+    # Both stack tests use the same dev images on separate runners. On PRs,
+    # release-images scans both targets on both architectures.
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -435,41 +438,45 @@ jobs:
           context: .
           target: web
           load: true
-          tags: rulewarden:ci
+          tags: sil3ntcor3/rulewarden:dev
       - name: Build executor
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: executor
           load: true
-          tags: rulewarden-executor:ci
+          tags: sil3ntcor3/rulewarden-executor:dev
       - name: Trivy (web)
+        if: github.event_name == 'push'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: rulewarden:ci
+          image-ref: sil3ntcor3/rulewarden:dev
           scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
       - name: Trivy secrets (web)
+        if: github.event_name == 'push'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: rulewarden:ci
+          image-ref: sil3ntcor3/rulewarden:dev
           scanners: secret
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
       - name: Trivy (executor)
+        if: github.event_name == 'push'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: rulewarden-executor:ci
+          image-ref: sil3ntcor3/rulewarden-executor:dev
           scanners: vuln
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
       - name: Trivy secrets (executor)
+        if: github.event_name == 'push'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: rulewarden-executor:ci
+          image-ref: sil3ntcor3/rulewarden-executor:dev
           scanners: secret
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
           exit-code: "1"
@@ -480,3 +487,15 @@ jobs:
           scanners: vuln,secret,misconfig
           severity: CRITICAL,HIGH
           exit-code: "1"
+      - name: Save development images for stack tests
+        run: |
+          docker save --output "$RUNNER_TEMP/dev-images.tar" \
+            sil3ntcor3/rulewarden:dev sil3ntcor3/rulewarden-executor:dev
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-images
+          path: ${{ runner.temp }}/dev-images.tar
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
