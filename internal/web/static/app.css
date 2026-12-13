@@ -69,6 +69,10 @@ h3 { font-size: 1.05rem; margin: 1rem 0 .4rem; }
 .banner-drift strong, .banner-warn strong { color: var(--warn); }
 .banner-error { background: var(--danger-weak); border-color: var(--danger); }
 .banner-error strong { color: var(--danger); }
+/* Icons sitting directly in a banner (no strong label) take the banner's severity colour */
+.banner-pending > .ico { color: var(--pending); }
+.banner-drift > .ico, .banner-warn > .ico { color: var(--warn); }
+.banner-error > .ico { color: var(--danger); }
 
 /* Layout */
 .topbar { display: flex; align-items: center; gap: 1rem; padding: .5rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface); }
@@ -76,6 +80,7 @@ h3 { font-size: 1.05rem; margin: 1rem 0 .4rem; }
 .topbar .spacer { flex: 1; }
 .badge { display: inline-flex; align-items: center; gap: .3rem; padding: .05rem .5rem; border-radius: 999px; border: 1px solid var(--border); font-size: .8rem; white-space: nowrap; }
 .badge .ico { width: .85em; height: .85em; vertical-align: 0; }
+#theme-toggle { display: inline-flex; align-items: center; justify-content: center; line-height: 0; }
 .layout { display: grid; grid-template-columns: 13rem 1fr; min-height: calc(100vh - 3rem); }
 nav.side { border-right: 1px solid var(--border); padding: .75rem 0; background: var(--surface); }
 nav.side a { display: block; padding: .45rem 1rem; text-decoration: none; color: var(--text); border-radius: 0; }
