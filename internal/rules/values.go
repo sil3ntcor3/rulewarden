@@ -379,15 +379,19 @@ func isAlnum(c byte) bool {
 
 // ---- protocols ----
 
-// protoByName is the -p allowlist of names.
-var protoByName = map[string]int{
-	"all": 0, "icmp": 1, "tcp": 6, "udp": 17, "gre": 47, "esp": 50, "ah": 51, "sctp": 132, "udplite": 136,
-}
-
 // protoSaveName mirrors xtables_chain_protos: numbers iptables-save prints by name.
 var protoSaveName = map[int]string{
 	1: "icmp", 6: "tcp", 17: "udp", 50: "esp", 51: "ah", 58: "icmpv6", 132: "sctp", 135: "ipv6-mh", 136: "udplite",
 }
+
+// Accept every name canonProto emits, plus aliases saved as a number or omitted.
+var protoByName = func() map[string]int {
+	names := map[string]int{"all": 0, "gre": 47}
+	for number, name := range protoSaveName {
+		names[name] = number
+	}
+	return names
+}()
 
 const (
 	protoICMP    = 1
@@ -405,7 +409,7 @@ func parseProto(s string) (int, error) {
 	if n, ok := decSmall(s, 255); ok {
 		return n, nil
 	}
-	return 0, fmt.Errorf("unknown protocol %q; use tcp, udp, udplite, icmp, esp, ah, sctp, gre, all or a number 0-255", s)
+	return 0, fmt.Errorf("unknown protocol %q; use tcp, udp, udplite, icmp, icmpv6, ipv6-mh, esp, ah, sctp, gre, all or a number 0-255", s)
 }
 
 func checkProto(s string) error {
