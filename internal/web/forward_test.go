@@ -42,12 +42,10 @@ type frame struct {
 	ID     int64 // audit event id from MSG (0 for non-audit messages)
 }
 
-// collector is an in-process TCP syslog listener on a fixed port that can be stopped and
-// restarted. With stall set it accepts connections and never reads.
+// collector is a TCP syslog listener that can restart on the same port.
 type collector struct {
-	t     *testing.T
-	addr  string
-	stall bool
+	t    *testing.T
+	addr string
 
 	mu     sync.Mutex
 	ln     net.Listener
@@ -56,9 +54,9 @@ type collector struct {
 	wg     sync.WaitGroup
 }
 
-func newCollector(t *testing.T, stall bool) *collector {
+func newCollector(t *testing.T) *collector {
 	t.Helper()
-	c := &collector{t: t, addr: "127.0.0.1:0", stall: stall}
+	c := &collector{t: t, addr: "127.0.0.1:0"}
 	c.start()
 	c.addr = c.ln.Addr().String()
 	t.Cleanup(c.stop)
@@ -90,9 +88,6 @@ func (c *collector) start() {
 			c.mu.Lock()
 			c.conns = append(c.conns, conn)
 			c.mu.Unlock()
-			if c.stall {
-				continue
-			}
 			c.wg.Add(1)
 			go func() {
 				defer c.wg.Done()
@@ -260,7 +255,7 @@ func TestForwardCatchUp(t *testing.T) {
 	h.setup()
 	fastForwarder(h.srv.fwd)
 	runForwarder(t, h.srv.fwd)
-	col := newCollector(t, false)
+	col := newCollector(t)
 
 	h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200)
 	enable := h.newestID()
@@ -308,7 +303,7 @@ func TestForwardOutage(t *testing.T) {
 	h.setup()
 	fastForwarder(h.srv.fwd)
 	runForwarder(t, h.srv.fwd)
-	col := newCollector(t, false)
+	col := newCollector(t)
 	h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200)
 	enable := h.newestID()
 	col.waitIDs(enable)
@@ -334,7 +329,7 @@ func TestForwardRestart(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
 	fastForwarder(h.srv.fwd)
-	col := newCollector(t, false)
+	col := newCollector(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -379,7 +374,7 @@ func TestForwardSwitch(t *testing.T) {
 	h.setup()
 	fastForwarder(h.srv.fwd)
 	runForwarder(t, h.srv.fwd)
-	colA, colB := newCollector(t, false), newCollector(t, false)
+	colA, colB := newCollector(t), newCollector(t)
 
 	h.post("/admin/settings/syslog", syslogForm(true, colA.port()), 200)
 	e1 := h.newestID()
@@ -440,7 +435,7 @@ func TestForwardSwitchProductionLimit(t *testing.T) {
 		t.Fatalf("switch limit %v", f.switchLimit)
 	}
 	runForwarder(t, f)
-	colA, colB := newCollector(t, false), newCollector(t, false)
+	colA, colB := newCollector(t), newCollector(t)
 	h.post("/admin/settings/syslog", syslogForm(true, colA.port()), 200)
 	colA.waitIDs(h.newestID())
 	colA.stop()
@@ -478,9 +473,10 @@ func (c *blockingConn) Close() error {
 	return nil
 }
 
-func TestForwardSwitchAbortsBlockedWrite(t *testing.T) {
-	h := newHarness(t)
-	h.setup()
+// stallForwarder waits until the sender is blocked in its first write.
+// Further dials use the real transport so a destination switch can recover.
+func (h *harness) stallForwarder() *blockingConn {
+	h.t.Helper()
 	f := h.srv.fwd
 	fastForwarder(f)
 	bc := &blockingConn{closed: make(chan struct{}), writes: make(chan struct{}, 1)}
@@ -491,14 +487,22 @@ func TestForwardSwitchAbortsBlockedWrite(t *testing.T) {
 		}
 		return syslog.Dial(ctx, c)
 	}
-	runForwarder(t, f)
+	runForwarder(h.t, f)
 	h.post("/admin/settings/syslog", syslogForm(true, "514"), 200)
 	select {
 	case <-bc.writes:
 	case <-time.After(5 * time.Second):
-		t.Fatal("sender never wrote")
+		h.t.Fatal("sender never wrote")
 	}
-	col := newCollector(t, false)
+	return bc
+}
+
+func TestForwardSwitchAbortsBlockedWrite(t *testing.T) {
+	h := newHarness(t)
+	h.setup()
+	h.stallForwarder()
+	f := h.srv.fwd
+	col := newCollector(t)
 	start := time.Now()
 	body := html.UnescapeString(h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200))
 	if el := time.Since(start); el > f.switchLimit+3*time.Second {
@@ -513,23 +517,28 @@ func TestForwardSwitchAbortsBlockedWrite(t *testing.T) {
 func TestSenderStalledServer(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
-	fastForwarder(h.srv.fwd)
-	runForwarder(t, h.srv.fwd)
-	col := newCollector(t, true)
-	h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200)
-	// 20 MiB of events: far more than the loopback socket buffers hold, so the sender's
-	// writes block on the collector that never reads.
-	blob := strings.Repeat("x", 1<<20)
-	for i := range 20 {
+	bc := h.stallForwarder()
+	// Time the audited requests alone. TestWriteDeadline in internal/syslog
+	// covers the real TCP write to a collector that never reads.
+	h.c.Timeout = time.Second
+	before := h.srv.fwd.status()
+	const actions = 20
+	for i := range actions {
 		start := time.Now()
-		h.appendEvent(audit.Event{Type: audit.AuthLogin, Target: "alice", Details: map[string]any{"blob": blob}})
 		h.driftAction(i)
 		if el := time.Since(start); el >= time.Second {
-			t.Fatalf("actions %d took %v", i, el)
+			t.Fatalf("action %d took %v", i, el)
 		}
 	}
-	if st := h.srv.fwd.status(); st.Cursor >= st.Newest {
-		t.Fatalf("the sender never stalled (cursor %d, newest %d)", st.Cursor, st.Newest)
+	select {
+	case <-bc.closed:
+		t.Fatal("the blocked write ended before the actions completed")
+	default:
+	}
+	after := h.srv.fwd.status()
+	if after.Cursor != before.Cursor || after.Newest != before.Newest+actions {
+		t.Fatalf("expected %d new events with delivery stalled, cursor %d -> %d, newest %d -> %d",
+			actions, before.Cursor, after.Cursor, before.Newest, after.Newest)
 	}
 }
 
@@ -554,7 +563,7 @@ func TestForwardRetriesAfterWriteDeadline(t *testing.T) {
 		return syslog.Dial(ctx, c)
 	}
 	runForwarder(t, f)
-	col := newCollector(t, false)
+	col := newCollector(t)
 	h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200)
 	enable := h.newestID()
 	eventually(t, func() bool { return strings.Contains(f.status().LastErr, "i/o timeout") },
@@ -632,7 +641,7 @@ func TestForwardSwitchStalledTLS(t *testing.T) {
 	for range 20 {
 		h.appendEvent(audit.Event{Type: audit.AuthLogin, Target: "alice", Details: map[string]any{"blob": blob}})
 	}
-	col := newCollector(t, false)
+	col := newCollector(t)
 	start := time.Now()
 	body := html.UnescapeString(h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200))
 	if el := time.Since(start); el > f.switchLimit+3*time.Second {
@@ -793,7 +802,7 @@ func TestSyslogSettingsValidation(t *testing.T) {
 func TestSyslogTestButton(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
-	col := newCollector(t, false)
+	col := newCollector(t)
 	before, events := h.storedCursor(), h.newestID()
 	body := html.UnescapeString(h.post("/admin/settings/syslog/test", syslogForm(false, col.port()), 200))
 	if !strings.Contains(body, "Test message sent to tcp://127.0.0.1:"+col.port()) {
@@ -888,7 +897,7 @@ func TestForwardSkipsUnencodable(t *testing.T) {
 	var mu sync.Mutex
 	var logs strings.Builder
 	f.log = slog.New(slog.NewTextHandler(lockedWriter{&mu, &logs}, nil))
-	col := newCollector(t, false)
+	col := newCollector(t)
 	h.post("/admin/settings/syslog", syslogForm(true, col.port()), 200)
 	enable := h.newestID()
 	bad := h.driftAction(1)
@@ -922,7 +931,7 @@ func TestSwitchStoresConfig(t *testing.T) {
 	f := h.srv.fwd
 	fastForwarder(f)
 	ctx := context.Background()
-	col := newCollector(t, false)
+	col := newCollector(t)
 	port, _ := strconv.Atoi(col.port())
 	next := syslog.Config{Enabled: true, Transport: "tcp", Host: "127.0.0.1", Port: port}
 	rec, err := h.srv.Audit.Append(ctx, audit.Event{Type: audit.SettingsChanged, Target: "syslog"})
