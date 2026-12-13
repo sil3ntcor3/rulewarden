@@ -27,8 +27,8 @@
   --page: #0d1310; --bg: #141b17; --surface: #19211c; --border: #2b342d; --border-strong: #3a453d;
   --text: #e6ece8; --text-muted: #98a69d;
   --accent: #4cc79b; --accent-weak: #16352a; --accent-ink: #bdecd9;
-  --ok: #4cc79b; --ok-weak: #123528; --warn: #e0b24a; --warn-weak: #332810;
-  --danger: #f07a6d; --danger-weak: #3a1913; --pending: #b29bf0; --pending-weak: #221b3c;
+  --ok: #4cc79b; --ok-weak: #123528; --ok-ink: #4cc79b; --warn: #e0b24a; --warn-weak: #332810;
+  --danger: #f07a6d; --danger-weak: #3a1913; --pending: #b29bf0; --pending-weak: #221b3c; --pending-ink: #c4b3f5;
   --tool: #d7a94a; --tool-weak: #2f2512;
   --readonly-bg: #1c241e; --diff-add-bg: #133527; --diff-del-bg: #3a1913;
   color-scheme: dark;
