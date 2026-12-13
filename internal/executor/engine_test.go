@@ -41,6 +41,14 @@ type fakeRunner struct {
 	onApply       func(f *fakeRunner, payload string) // called (locked) after each real restore
 }
 
+func (f *fakeRunner) SetMatchReady() bool                      { return true }
+func (f *fakeRunner) SetNames(context.Context) (string, error) { return "", nil }
+func (f *fakeRunner) SaveSet(context.Context, string) (string, error) {
+	return "", errors.New("unexpected set read")
+}
+func (f *fakeRunner) RestoreSets(context.Context, string) error {
+	return errors.New("unexpected set write")
+}
 func (f *fakeRunner) Save(context.Context, bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

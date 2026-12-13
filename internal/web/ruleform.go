@@ -11,29 +11,30 @@ import (
 // ruleForm is the rule editor (spec §3.4). Fields are validated strictly before a rule
 // specification is composed, then the spec is parsed and schema-validated like any other rule.
 type ruleForm struct {
-	Mode       string // "form" or "raw"
-	Raw        string
-	Position   int // 1-based; 0 appends
-	Index      int // 1-based index of the rule being edited; 0 for a new rule
-	Proto      string
-	Src, Dst   string
-	SrcNot     bool
-	DstNot     bool
-	In, Out    string
-	InNot      bool
-	OutNot     bool
-	DPort      string
-	SPort      string
-	DPortNot   bool
-	States     []string
-	Comment    string
-	Target     string // ACCEPT DROP REJECT LOG RETURN JUMP MASQUERADE DNAT SNAT REDIRECT
-	JumpTo     string
-	RejectWith string
-	LogPrefix  string
-	ToDest     string
-	ToSource   string
-	ToPorts    string
+	Mode           string // "form" or "raw"
+	Raw            string
+	Position       int // 1-based; 0 appends
+	Index          int // 1-based index of the rule being edited; 0 for a new rule
+	Proto          string
+	Src, Dst       string
+	SrcSet, DstSet string
+	SrcNot         bool
+	DstNot         bool
+	In, Out        string
+	InNot          bool
+	OutNot         bool
+	DPort          string
+	SPort          string
+	DPortNot       bool
+	States         []string
+	Comment        string
+	Target         string // ACCEPT DROP REJECT LOG RETURN JUMP MASQUERADE DNAT SNAT REDIRECT
+	JumpTo         string
+	RejectWith     string
+	LogPrefix      string
+	ToDest         string
+	ToSource       string
+	ToPorts        string
 }
 
 type fieldErr struct{ Field, Msg string }
@@ -54,7 +55,7 @@ var (
 	validStates = []string{"NEW", "ESTABLISHED", "RELATED", "INVALID"}
 	rejectWith  = []string{"icmp-port-unreachable", "icmp-host-unreachable", "icmp-net-unreachable", "icmp-proto-unreachable", "icmp-net-prohibited", "icmp-host-prohibited", "icmp-admin-prohibited", "tcp-reset"}
 	formTargets = []string{"ACCEPT", "DROP", "REJECT", "LOG", "RETURN", "JUMP", "MASQUERADE", "SNAT", "DNAT", "REDIRECT"}
-	formModules = map[string]bool{"tcp": true, "udp": true, "multiport": true, "conntrack": true, "comment": true, "iprange": true}
+	formModules = map[string]bool{"tcp": true, "udp": true, "multiport": true, "conntrack": true, "comment": true, "iprange": true, "set": true}
 )
 
 func parseRuleForm(r *http.Request) ruleForm {
@@ -63,6 +64,7 @@ func parseRuleForm(r *http.Request) ruleForm {
 		Position: formInt(r, "position", 0), Index: formInt(r, "index", 0),
 		Proto: r.PostFormValue("proto"),
 		Src:   strings.TrimSpace(r.PostFormValue("src")), Dst: strings.TrimSpace(r.PostFormValue("dst")),
+		SrcSet: r.PostFormValue("src_set"), DstSet: r.PostFormValue("dst_set"),
 		SrcNot: r.PostFormValue("src_not") != "", DstNot: r.PostFormValue("dst_not") != "",
 		In: strings.TrimSpace(r.PostFormValue("in")), Out: strings.TrimSpace(r.PostFormValue("out")),
 		InNot: r.PostFormValue("in_not") != "", OutNot: r.PostFormValue("out_not") != "",
@@ -138,6 +140,19 @@ func (f ruleForm) spec() (string, []fieldErr) {
 	}
 	if len(ranges) > 0 {
 		p = append(p, "-m iprange "+strings.Join(ranges, " "))
+	}
+	for _, x := range []struct {
+		dir, name, addr string
+		not             bool
+	}{{"src", f.SrcSet, f.Src, f.SrcNot}, {"dst", f.DstSet, f.Dst, f.DstNot}} {
+		if x.name == "" {
+			continue
+		}
+		if !rules.ManagedSet(x.name) || x.addr != "" {
+			errs = append(errs, fieldErr{x.dir, "Choose either an IP set or a single address or range"})
+			continue
+		}
+		p = append(p, "-m set "+neg(x.not)+"--match-set "+x.name+" "+x.dir)
 	}
 	if f.DPort != "" || f.SPort != "" {
 		if proto != "tcp" && proto != "udp" && proto != "sctp" {
@@ -307,6 +322,18 @@ func formFromRule(r *rules.Rule) ruleForm {
 		for _, o := range m.Options {
 			a := arg1(o)
 			switch m.Module + o.Name {
+			case "set--match-set":
+				if len(o.Args) != 2 {
+					return f
+				}
+				switch o.Args[1] {
+				case "src":
+					g.SrcSet, g.SrcNot = a, o.Negated
+				case "dst":
+					g.DstSet, g.DstNot = a, o.Negated
+				default:
+					return f
+				}
 			case "tcp--dport", "udp--dport", "multiport--dports":
 				g.DPort, g.DPortNot = a, o.Negated
 			case "tcp--sport", "udp--sport", "multiport--sports":
@@ -408,6 +435,17 @@ func summarize(r *rules.Rule) ruleSummary {
 			continue
 		}
 		for _, o := range mm.Options {
+			if mm.Module == "set" && o.Name == "--match-set" && len(o.Args) == 2 && rules.ManagedSet(o.Args[0]) {
+				label := neg(o.Negated) + "set " + strings.TrimPrefix(o.Args[0], rules.IPSetPrefix)
+				if o.Args[1] == "src" && s.Src == "any" {
+					s.Src = label
+					continue
+				}
+				if o.Args[1] == "dst" && s.Dst == "any" {
+					s.Dst = label
+					continue
+				}
+			}
 			n := strings.TrimPrefix(o.Name, "--")
 			if o.Negated {
 				n = "! " + n

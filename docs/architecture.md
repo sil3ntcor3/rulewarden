@@ -30,7 +30,7 @@ flowchart LR
             DB[("SQLite<br/>users · drafts · versions · audit")]
             Drift["Drift watcher"]
         end
-        subgraph Exec["container: rulewarden-executor<br/>root + CAP_NET_ADMIN only, read-only rootfs"]
+        subgraph Exec["container: rulewarden-executor<br/>root + CAP_NET_ADMIN, optional CAP_NET_RAW, read-only rootfs"]
             API["Socket server<br/>(JSON ops, peer-uid check)"]
             Val["Independent re-validation<br/>+ ownership enforcement"]
             Timer["Rollback timer<br/>+ pending-apply journal"]
@@ -76,6 +76,8 @@ flowchart LR
   is rolled back when the deadline passes, when the executor receives SIGTERM, and on
   executor start-up.
 - Detects the host's iptables backend at start-up and refuses to run on a mismatch.
+- Reads managed IPv4 sets and builds typed `ipset restore` batches. It journals staging
+  names before creating any sets and retains the old contents through confirmation.
 - Writes the persistence file after a confirm or a drift adopt, and restores the last
   confirmed state at start-up when rulewarden's chains are entirely missing (ADR-0004).
 - Has no web server, no database and no outbound network access.
@@ -169,6 +171,13 @@ ChainChange      { table, chain, op: create|replace|delete|set-policy,
   example DNAT only in `nat PREROUTING/OUTPUT` and in chains reachable only from them). It also
   checks references (every jump target exists, no loops, no deleting a chain that is still
   referenced) and the 28-character chain-name limit.
+
+Each ruleset also carries its managed `IPSets` map. A set change identifies the name,
+base hash and desired type and membership. An absent desired value requests deletion.
+The same draft, version and drift paths carry sets and chains. The set match schema
+allows a named source or destination, with optional negation. Lockout probes follow
+group references. [ADR-0006](adr/0006-ipset.md) describes the ordering of set changes,
+rule changes and rollback, including the restriction on editing in-use sets.
 
 ### 4.2 Persistent state (SQLite, owned by web)
 
@@ -474,7 +483,7 @@ only timer-free change is the executor's own start-up restore of already confirm
 
 ```text
 docker-compose.yml
-├── rulewarden-executor   network_mode: host, cap_drop: [ALL], cap_add: [NET_ADMIN] (+NET_RAW only for legacy),
+├── rulewarden-executor   network_mode: host, cap_drop: [ALL], cap_add: [NET_ADMIN] (+NET_RAW for legacy or ipset),
 │                         read_only: true, security_opt: [no-new-privileges:true], user: root,
 │                         env: RULEWARDEN_FOREIGN_EDITS=allow|deny (host-level gate for tool-owned chains),
 │                         volumes: executor-state, run-socket, /etc/iptables (rw), /run/xtables.lock,

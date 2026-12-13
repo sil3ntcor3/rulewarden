@@ -452,6 +452,9 @@ func validateRuleset(rs *Ruleset, mode func(table, chain string, i int, r *Rule)
 		return []Issue{{Path: "", Msg: "ruleset is missing"}}
 	}
 	var out []Issue
+	if err := rs.IPSets.Validate(); err != nil {
+		out = append(out, Issue{"ipset", err.Error()})
+	}
 	if rs.Family != "" && rs.Family != FamilyIPv4 {
 		out = append(out, Issue{Path: "family", Msg: fmt.Sprintf("family %q is not supported; only ipv4", rs.Family)})
 	}
@@ -469,12 +472,12 @@ func validateRuleset(rs *Ruleset, mode func(table, chain string, i int, r *Rule)
 			out = append(out, Issue{Path: t.Name, Msg: fmt.Sprintf("unknown table %q", t.Name)})
 			continue
 		}
-		out = append(out, validateTable(t, mode)...)
+		out = append(out, validateTable(t, mode, rs.IPSets)...)
 	}
 	return out
 }
 
-func validateTable(t *Table, mode func(table, chain string, i int, r *Rule) ruleMode) []Issue {
+func validateTable(t *Table, mode func(table, chain string, i int, r *Rule) ruleMode, sets IPSets) []Issue {
 	var out []Issue
 	chains := map[string]*Chain{}
 	for _, c := range t.Chains {
@@ -498,7 +501,7 @@ func validateTable(t *Table, mode func(table, chain string, i int, r *Rule) rule
 			}
 		}
 	}
-	g := buildGraph(t, chains)
+	g := buildGraph(t, chains, sets)
 	out = append(out, g.refIssues...)
 	out = append(out, g.loops()...)
 	// Hook restrictions for user chains, based on where they are reachable from.
@@ -575,7 +578,7 @@ type graph struct {
 	refIssues []Issue
 }
 
-func buildGraph(t *Table, chains map[string]*Chain) *graph {
+func buildGraph(t *Table, chains map[string]*Chain, sets IPSets) *graph {
 	g := &graph{table: t.Name, edges: map[string][]string{}}
 	for _, c := range t.Chains {
 		if c == nil || chains[c.Name] != c {
@@ -583,7 +586,14 @@ func buildGraph(t *Table, chains map[string]*Chain) *graph {
 		}
 		g.order = append(g.order, c.Name)
 		for i, r := range c.Rules {
-			name, ok := jumpTarget(effective(r))
+			eff := effective(r)
+			for _, name := range SetReferences(eff) {
+				if _, ok := sets[name]; ManagedSet(name) && !ok {
+					path := fmt.Sprintf("%s/%s/rules[%d]", t.Name, c.Name, i)
+					g.refIssues = append(g.refIssues, Issue{path, fmt.Sprintf("rule %d still references missing IP set %s", i+1, name)})
+				}
+			}
+			name, ok := jumpTarget(eff)
 			if !ok {
 				continue
 			}

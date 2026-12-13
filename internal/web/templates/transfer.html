@@ -3,7 +3,7 @@
 <h1>Import and export</h1>
 
 <h2>Export</h2>
-<p>Download a ruleset in <code>iptables-save</code> format. Counters are left out.</p>
+<p>Download a ruleset in <code>iptables-save</code> format. Managed IP sets travel as rulewarden comments. Import here to restore them. Counters are left out.</p>
 <ul class="facts">
   <li><a href="/transfer/export?what=live">Live ruleset, everything</a> <span class="muted">— including Docker's and other tools' rules, for the record.</span></li>
   <li><a href="/transfer/export?what=live&amp;part=persistable">Live ruleset, persistable part</a> <span class="muted">— rulewarden's and unowned rules and the policies, as in the boot file. Use this to move rules to another host.</span></li>
@@ -26,7 +26,7 @@
 <h3>Preview</h3>
 {{with .Ignored}}<p class="notice warn">Tables rulewarden doesn't manage are ignored: {{join . ", "}}.</p>{{end}}
 <table>
-  <thead><tr><th scope="col">Chain</th><th scope="col">Owner</th><th scope="col">Result</th><th scope="col">Rules</th><th scope="col">Notes</th></tr></thead>
+  <thead><tr><th scope="col">Chain or IP set</th><th scope="col">Owner</th><th scope="col">Result</th><th scope="col">Rules or members</th><th scope="col">Notes</th></tr></thead>
   <tbody>
   {{range .Items}}
   <tr>

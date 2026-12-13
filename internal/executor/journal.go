@@ -14,17 +14,19 @@ import (
 // Pending is the journal entry for an apply awaiting confirmation. It is written and fsynced
 // before the kernel is touched, so a crash at any point leaves enough information to roll back.
 type Pending struct {
-	ApplyID   string          `json:"apply_id"`
-	Actor     string          `json:"actor"`
-	Started   time.Time       `json:"started"`
-	Deadline  time.Time       `json:"deadline"`
-	ChangeSet rules.ChangeSet `json:"change_set"`
-	BaseText  string          `json:"base_text"`  // S0: full iptables-save (no counters) before apply
-	Phase1    string          `json:"phase1"`     // apply payload
-	Phase2    string          `json:"phase2"`     // chain deletions after confirm
-	Rollback  string          `json:"rollback"`   // pre-validated plain rollback payload (R0)
-	Rollback2 string          `json:"rollback2"`  // -X for chains the apply created (after R0)
-	AfterText string          `json:"after_text"` // B: observed state right after apply ("" until applied)
+	rollbackOnly bool              // a failed rollback can only be retried, never confirmed
+	SetStages    map[string]string `json:"set_stages,omitempty"`
+	ApplyID      string            `json:"apply_id"`
+	Actor        string            `json:"actor"`
+	Started      time.Time         `json:"started"`
+	Deadline     time.Time         `json:"deadline"`
+	ChangeSet    rules.ChangeSet   `json:"change_set"`
+	BaseText     string            `json:"base_text"`  // S0: full iptables-save (no counters) before apply
+	Phase1       string            `json:"phase1"`     // apply payload
+	Phase2       string            `json:"phase2"`     // chain deletions after confirm
+	Rollback     string            `json:"rollback"`   // pre-validated plain rollback payload (R0)
+	Rollback2    string            `json:"rollback2"`  // -X for chains the apply created (after R0)
+	AfterText    string            `json:"after_text"` // B: observed state right after apply ("" until applied)
 }
 
 // RepairRecord is the journal entry for a hook repair in progress. It is written before the

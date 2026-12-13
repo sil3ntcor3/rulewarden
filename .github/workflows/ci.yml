@@ -94,8 +94,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install iptables and nftables
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends iptables nftables
+      - name: Install iptables, nftables and ipset
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends iptables nftables ipset
       - name: Build test binaries
         run: |
           mkdir -p bin

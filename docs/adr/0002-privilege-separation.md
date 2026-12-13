@@ -6,7 +6,7 @@
 ## Context
 
 Changing the host's iptables rules from a container requires the host network namespace and
-`CAP_NET_ADMIN`. On the legacy backend it also requires `CAP_NET_RAW`. Whoever holds that
+`CAP_NET_ADMIN`. On the legacy backend or when using ipset matches it also requires `CAP_NET_RAW`. Whoever holds that
 capability controls the host's packet filtering and NAT, which is effectively root-equivalent on
 the network stack: they can intercept, redirect or blackhole traffic.
 
@@ -31,20 +31,20 @@ that whole attack surface next to `CAP_NET_ADMIN`.
 | | rulewarden-web | rulewarden-executor |
 |---|---|---|
 | User | uid 65532 (nonroot) | uid 0 *inside the container*, without user-namespace remap (not possible with the host network namespace) |
-| Capabilities | none (`cap_drop: [ALL]`) | `cap_drop: [ALL]`, `cap_add: [NET_ADMIN]`, plus `NET_RAW` only when the legacy backend is detected |
+| Capabilities | none (`cap_drop: [ALL]`) | `cap_drop: [ALL]`, `cap_add: [NET_ADMIN]`, plus `NET_RAW` with the legacy or ipset overlay |
 | Filesystem | read-only root, `tmpfs /tmp`, data volume | read-only root, state volume, `/etc/iptables` (rw, for persistence), `/run/xtables.lock`, `/etc/alternatives` (ro) |
 | Network | host (see below) | host (required) |
 | Other | `no-new-privileges`, default seccomp and AppArmor profiles, **never** `--privileged` | same |
 | Accepts | HTTPS from users | JSON ops from web's uid on a Unix socket only. No TCP listener. |
 
 Why the executor runs as uid 0: Docker only grants added capabilities to a non-root process if
-they are set as ambient or file capabilities, and iptables tools assume root. With every
-capability except `NET_ADMIN` dropped, root inside the container cannot read host files outside
+they are set as ambient or file capabilities, and iptables tools assume root. With the
+limited capabilities above, root inside the container cannot read host files outside
 its mounts, load kernel modules, use `mount` or `ptrace`, or escape through `CAP_SYS_ADMIN`.
 
 **Executor safeguards (defence in depth if web is compromised):**
 
-- Accepts only structured `ChangeSet` requests (per-chain create, replace, delete or set-policy).
+- Accepts only structured `ChangeSet` requests (chain changes and typed IP sets).
   It never accepts raw restore text, command lines or file paths.
 - Re-parses and re-validates every field with the shared allowlist schema. It renders the
   restore payload itself and passes it to `iptables-restore` on **stdin** using

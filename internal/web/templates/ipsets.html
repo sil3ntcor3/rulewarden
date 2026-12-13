@@ -1,0 +1,59 @@
+{{define "content"}}
+{{with .Data}}
+<h1>IP sets</h1>
+<p>Use a named host, network or group as the source or destination of a <a href="/ruleset/filter/INPUT">firewall rule</a>. Editing its members updates every rule that uses it.</p>
+{{if .Warning}}<p class="notice warn">{{.Warning}}{{if .Editable}} You can prepare a draft while this is being resolved.{{end}}</p>{{end}}
+{{if .Error}}<p class="errors" role="alert">{{.Error}}</p>{{end}}
+{{if .Editable}}
+{{if .Kind}}
+<form method="post" action="/ipsets" class="set-editor">
+  <fieldset>
+    <legend>{{if .Editing}}Edit {{.Name}}{{else if eq .Kind "list:set"}}New group{{else}}New address set{{end}}</legend>
+    <input type="hidden" name="kind" value="{{.Kind}}">
+    <input type="hidden" name="hash" value="{{.Hash}}">
+    <label for="set-name">Name</label>
+    <input id="set-name" name="name" required maxlength="25" value="{{.Name}}" placeholder="office" {{if .Editing}}readonly{{end}} aria-describedby="set-hint">
+    <p id="set-hint" class="muted">Rulewarden adds <code>RWSET-</code> to the name on the host.</p>
+    {{if eq .Kind "list:set"}}
+    <fieldset><legend>Address sets</legend>
+      {{range .Addresses}}<label class="inline"><input type="checkbox" name="member" value="{{.}}" {{if contains $.Data.Selected .}}checked{{end}}> {{trimPrefix . "RWSET-"}}</label>
+      {{else}}<p><a href="/ipsets?new=address">Create an address set</a> to add members to this group.</p>{{end}}
+    </fieldset>
+    {{else}}
+    <label for="set-entries">IPv4 addresses and networks</label>
+    <p id="entries-hint" class="muted">Enter a single host or paste a list separated by new lines or commas. An empty set matches no addresses.</p>
+    <textarea id="set-entries" name="entries" rows="7" aria-describedby="entries-hint" spellcheck="false" placeholder="192.0.2.10&#10;198.51.100.0/24">{{.Text}}</textarea>
+    {{end}}
+    <div class="actions"><button type="submit" name="action" value="save" class="primary">Save to draft</button><a class="btn" href="/ipsets">Cancel</a></div>
+  </fieldset>
+</form>
+{{else}}
+<div class="actions"><a class="btn btn-primary" href="/ipsets?new=address">New address set</a><a class="btn" href="/ipsets?new=group">New group</a><a href="/draft">Review draft</a></div>
+{{end}}
+{{end}}
+{{if .Rows}}
+<div class="set-table">
+<table>
+  <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Members</th><th scope="col">Used by</th>{{if .Editable}}<th scope="col">Actions</th>{{end}}</tr></thead>
+  <tbody>
+  {{range .Rows}}
+  <tr>
+    <th scope="row">{{.Name}} {{if .Change}}<span class="tag">{{.Change}} in draft</span>{{end}}</th>
+    <td>{{if eq .Set.Type "list:set"}}Group{{else}}Address set{{end}}<br><code class="muted">{{.Set.Type}}</code></td>
+    <td>{{if gt (len .Set.Members) 3}}<details><summary>{{len .Set.Members}} members</summary>{{range .Set.Members}}<code>{{trimPrefix . "RWSET-"}}</code><br>{{end}}</details>{{else}}{{range .Set.Members}}<code>{{trimPrefix . "RWSET-"}}</code><br>{{else}}<span class="muted">Empty</span>{{end}}{{end}}</td>
+    <td>{{if .Uses}}{{join .Uses ", "}}{{else}}<span class="muted">—</span>{{end}}</td>
+    {{if $.Data.Editable}}<td><form class="actions" method="post" action="/ipsets">
+      <input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="hash" value="{{.Hash}}">
+      {{if ne .Change "Deleted"}}<a class="btn" href="/ipsets?edit={{.Name}}" aria-label="Edit {{.Name}}">Edit</a>
+      {{if not .Uses}}<button type="submit" class="btn-link" name="action" value="delete" data-confirm="Delete {{.Name}} in your draft?" aria-label="Delete {{.Name}}">Delete</button>{{end}}{{end}}
+      {{if eq .Change "Edited" "Deleted"}}<button type="submit" name="action" value="undo" aria-label="Undo changes to {{.Name}}">Undo</button>{{end}}
+    </form></td>{{end}}
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else if not .Kind}}<p class="muted">No managed IP sets yet. Start with one host or a list of IPv4 networks. A group combines multiple address sets.</p>{{end}}
+{{with .Foreign}}<details><summary>Other IP sets · {{len .}} read-only</summary><p>These sets are managed outside rulewarden.</p><ul>{{range .}}<li><code>{{.}}</code></li>{{end}}</ul></details>{{end}}
+{{end}}
+{{end}}

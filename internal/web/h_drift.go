@@ -305,7 +305,7 @@ func (s *Server) driftView(w http.ResponseWriter, r *http.Request) {
 	}
 	if sc := sess(r); sc != nil {
 		if dr, err := s.loadDraft(r.Context(), sc.User.ID); err == nil {
-			p.HasDraft = len(dr.ChangeSet.Changes) > 0
+			p.HasDraft = dr.ChangeSet.Count() > 0
 		}
 	}
 	s.render(w, r, http.StatusOK, "drift", "Drift", p)

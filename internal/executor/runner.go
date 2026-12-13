@@ -22,6 +22,10 @@ const (
 // on stdin. Tests substitute a fake.
 type Runner interface {
 	Save(ctx context.Context, counters bool) (string, error)
+	SetMatchReady() bool
+	SetNames(ctx context.Context) (string, error)
+	SaveSet(ctx context.Context, name string) (string, error)
+	RestoreSets(ctx context.Context, payload string) error
 	Restore(ctx context.Context, payload string, test bool) error
 	Version(ctx context.Context) (string, error)
 	NftListTables(ctx context.Context) (string, error)
@@ -49,7 +53,7 @@ func (r ExecRunner) run(ctx context.Context, stdin string, name string, args ...
 	}
 	ctx, cancel := context.WithTimeout(ctx, to)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // name is one of the fixed iptables/nft binaries; argv is never shell-parsed
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // name is one of the fixed iptables/ipset/nft binaries; argv is never shell-parsed
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}

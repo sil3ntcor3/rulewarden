@@ -172,6 +172,7 @@ func Render(rs *Ruleset) string {
 		return ""
 	}
 	var b strings.Builder
+	b.WriteString(RenderIPSets(rs.IPSets))
 	for _, t := range rs.Tables {
 		b.WriteString("*" + renderArg(t.Name) + "\n")
 		for _, c := range t.Chains {

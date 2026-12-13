@@ -31,6 +31,7 @@ func Persistable(rs *rules.Ruleset) (*rules.Ruleset, []string) {
 	if rs == nil {
 		return out, nil
 	}
+	out.IPSets = rs.IPSets.Clone()
 	for _, t := range rs.Tables {
 		nt, n := persistTable(t)
 		notes = append(notes, n...)
@@ -197,7 +198,7 @@ func Check(text string) (FileState, time.Time) {
 	var confirmed time.Time
 	marked := false
 	rest := text
-	for strings.HasPrefix(rest, "#") {
+	for strings.HasPrefix(rest, "#") && !strings.HasPrefix(rest, "# rulewarden-ipset ") {
 		line, after, _ := strings.Cut(rest, "\n")
 		rest = after
 		switch {

@@ -76,6 +76,9 @@ func (e *Engine) writeBootFile(confirmed *rules.Ruleset, at time.Time) (bool, []
 	if !e.persistDetected() {
 		return false, nil, nil
 	}
+	if len(confirmed.IPSets) > 0 && !e.setBootReady() {
+		return false, nil, errors.New(needSetLoader)
+	}
 	text, notes := persist.File(confirmed, at)
 	for _, n := range notes {
 		e.cfg.Log.Warn("boot file: "+n, "file", e.cfg.PersistFile)
@@ -104,6 +107,11 @@ func (e *Engine) Persist(ctx context.Context, actor, expectHash string) (*Outcom
 	live, text, err := e.snapshot(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if len(live.IPSets) > 0 {
+		if missing := e.setRequirements(); missing != "" {
+			return nil, errf(CodeValidation, "%s", missing)
+		}
 	}
 	if expectHash == "" || persist.StateHash(live) != expectHash {
 		return nil, errf(CodeConflict, "the live ruleset changed since it was reviewed")
@@ -180,7 +188,7 @@ func (e *Engine) restoreIfMissing(ctx context.Context) {
 		e.cfg.Log.Error("start-up restore: cannot read the last confirmed state", "err", err)
 		return
 	}
-	if !persist.HasManaged(target) {
+	if target == nil || (!persist.HasManaged(target) && len(target.IPSets) == 0) {
 		return
 	}
 	live, _, err := e.snapshot(ctx)
@@ -188,7 +196,11 @@ func (e *Engine) restoreIfMissing(ctx context.Context) {
 		e.cfg.Log.Error("start-up restore: cannot read the live ruleset", "err", err)
 		return
 	}
-	if persist.HasManaged(live) {
+	if persist.HasManaged(live) || (!persist.HasManaged(target) && len(live.IPSets) > 0) {
+		return
+	}
+	// A partial inventory is drift, never permission to replace live sets.
+	if len(live.IPSets) > 0 && len(live.IPSets.ChangesTo(target.IPSets)) != 0 {
 		return
 	}
 	cs := persist.RestoreChangeSet(live, target)
@@ -207,7 +219,7 @@ func (e *Engine) restoreIfMissing(ctx context.Context) {
 // atomic and verified like an apply, but with no rollback timer. It refuses anything that
 // would need an owner acknowledgement. Caller holds mu (or runs before serving).
 func (e *Engine) applyNoTimer(ctx context.Context, base *rules.Ruleset, cs rules.ChangeSet) error {
-	if len(cs.Changes) == 0 {
+	if cs.Count() == 0 {
 		return nil
 	}
 	desired, issues := rules.ApplyChangeSet(base, cs)
@@ -222,10 +234,21 @@ func (e *Engine) applyNoTimer(ctx context.Context, base *rules.Ruleset, cs rules
 	if err != nil {
 		return err
 	}
-	if err := e.run.Restore(ctx, p1, true); err != nil {
+	if len(cs.IPSets) > 0 {
+		for _, ch := range cs.IPSets {
+			if ch.BaseHash != "" || ch.Desired == nil {
+				return errors.New("startup can only create missing sets")
+			}
+		}
+		p := &Pending{ChangeSet: cs, BaseText: rules.Render(base)}
+		if err := e.run.RestoreSets(ctx, planSets(p, desired.IPSets)); err != nil {
+			return errors.Join(err, e.finishSets(ctx, p, false))
+		}
+	}
+	if err := e.restoreRules(ctx, p1, true); err != nil {
 		return fmt.Errorf("iptables-restore --test: %w", err)
 	}
-	if err := e.run.Restore(ctx, p1, false); err != nil {
+	if err := e.restoreRules(ctx, p1, false); err != nil {
 		return fmt.Errorf("iptables-restore: %w", err)
 	}
 	if p2 != "" {

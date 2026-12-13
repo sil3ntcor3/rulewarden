@@ -175,6 +175,7 @@ func natPortsNeedProto(ctx *ruleCtx, what string, hasPorts bool) []string {
 
 // matchSpecs is the allowlist of match modules.
 var matchSpecs = buildSpecs(
+	&extSpec{name: "set", opts: []*optSpec{opt("--match-set", 2, true, nil, nil)}, check: checkSetMatch},
 	&extSpec{
 		name: "tcp",
 		opts: []*optSpec{

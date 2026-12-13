@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ func (s *Server) loadDraft(ctx context.Context, userID int64) (store.Draft, erro
 }
 
 func (s *Server) saveDraft(ctx context.Context, d store.Draft) error {
-	if len(d.ChangeSet.Changes) == 0 {
+	if d.ChangeSet.Count() == 0 {
 		err := s.Store.DeleteDraft(ctx, d.UserID)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
@@ -75,7 +76,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		v.Versions = page.Items
 	}
 	if d, err := s.loadDraft(r.Context(), sc.User.ID); err == nil {
-		v.DraftCount = len(d.ChangeSet.Changes)
+		v.DraftCount = d.ChangeSet.Count()
 	}
 	if sc.Role.AtLeast(auth.RoleAdmin) {
 		if p, err := s.Audit.List(r.Context(), auditFilter("auth", 5)); err == nil {
@@ -171,7 +172,7 @@ func (s *Server) chainView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := chainPage{Table: t, Chain: c, Tables: knownTables, Live: lc, Draft: dc, Counters: counters,
-		Native: len(ls.Snapshot.NativeTables), DraftN: len(d.ChangeSet.Changes)}
+		Native: len(ls.Snapshot.NativeTables), DraftN: d.ChangeSet.Count()}
 	// Chain list shows the draft view of the table so new chains appear.
 	p.Groups = groupChains(drs.Table(t), ls.Unlocked)
 	ref := dc
@@ -351,6 +352,7 @@ func (s *Server) chainDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 type editorPage struct {
+	IPSets       []string
 	Table, Chain string
 	Form         ruleForm
 	Errors       []fieldErr
@@ -365,7 +367,15 @@ type editorPage struct {
 }
 
 func (s *Server) editorPage(ls *liveState, d *store.Draft, t, c string, f ruleForm) editorPage {
-	ep := editorPage{Table: t, Chain: c, Form: f, RejectWith: rejectWith, States: validStates}
+	view, _ := s.classifyDraft(ls, d.ChangeSet)
+	ep := editorPage{Table: t, Chain: c, Form: f, RejectWith: rejectWith, States: validStates, IPSets: view.IPSets.Names()}
+	// Preserve a stale selection on validation errors. Falling back to a
+	// blank address on resubmit would silently broaden the match.
+	for _, name := range []string{f.SrcSet, f.DstSet} {
+		if name != "" && !slices.Contains(ep.IPSets, name) {
+			ep.IPSets = append(ep.IPSets, name)
+		}
+	}
 	dc := DraftChain(ls.RS, &d.ChangeSet, t, c)
 	if dc != nil {
 		ep.ChainLen, ep.Builtin = len(dc.Rules), dc.Builtin
@@ -455,6 +465,14 @@ func (s *Server) ruleSave(w http.ResponseWriter, r *http.Request) {
 	}
 	f := parseRuleForm(r)
 	rule, line, errs := f.buildRule(t, c)
+	if len(errs) == 0 && len(rules.SetReferences(rule)) > 0 {
+		view, _ := s.classifyDraft(ls, d.ChangeSet)
+		for _, name := range rules.SetReferences(rule) {
+			if _, ok := view.IPSets[name]; !ok {
+				errs = append(errs, fieldErr{"", "Choose an existing managed IP set. " + name + " is not available."})
+			}
+		}
+	}
 	if len(errs) == 0 {
 		var err error
 		if f.Index > 0 {

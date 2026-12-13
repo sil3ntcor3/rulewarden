@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
@@ -226,11 +227,22 @@ func DeleteChain(base *rules.Ruleset, cs *rules.ChangeSet, table, name string) e
 
 // TouchedKeys lists "table/chain" for every change.
 func TouchedKeys(cs rules.ChangeSet) []string {
-	out := make([]string, 0, len(cs.Changes))
+	out := make([]string, 0, cs.Count())
+	for _, ch := range cs.IPSets {
+		out = append(out, "ipset/"+ch.Name)
+	}
 	for _, ch := range cs.Changes {
 		out = append(out, ch.Table+"/"+ch.Chain)
 	}
 	return out
+}
+
+func setMatches(sets rules.IPSets, ch rules.IPSetChange) bool {
+	s, ok := sets[ch.Name]
+	if ch.Desired == nil {
+		return !ok
+	}
+	return ok && s.Type == ch.Desired.Type && slices.Equal(s.Members, ch.Desired.Members)
 }
 
 // RebaseDraft drops changes whose chain is now identical in live, and refreshes base hashes of
@@ -238,6 +250,16 @@ func TouchedKeys(cs rules.ChangeSet) []string {
 func RebaseDraft(live *rules.Ruleset, cs rules.ChangeSet) (rules.ChangeSet, []string) {
 	out := rules.ChangeSet{Family: cs.Family, OwnerAcks: cs.OwnerAcks}
 	var conflicts []string
+	for _, ch := range cs.IPSets {
+		if setMatches(live.IPSets, ch) {
+			continue
+		}
+		if hash := live.IPSets.Hash(ch.Name); ch.BaseHash != hash {
+			conflicts = append(conflicts, "ipset/"+ch.Name)
+			ch.BaseHash = hash
+		}
+		out.IPSets = append(out.IPSets, ch)
+	}
 	for _, ch := range cs.Changes {
 		l := live.Lookup(ch.Table, ch.Chain)
 		switch ch.Op {

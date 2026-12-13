@@ -39,6 +39,7 @@ const ManagedPrefix = "RW-"
 
 // Ruleset is a parsed iptables-save document.
 type Ruleset struct {
+	IPSets IPSets   `json:"ipsets,omitempty"`
 	Family Family   `json:"family"`
 	Tables []*Table `json:"tables"`
 }
@@ -170,6 +171,7 @@ type ChainChange struct {
 
 // ChangeSet is a draft: the list of chains it touches. Untouched chains are never written.
 type ChangeSet struct {
+	IPSets    []IPSetChange `json:"ipsets,omitempty"`
 	Family    Family        `json:"family"`
 	Changes   []ChainChange `json:"changes"`
 	OwnerAcks []string      `json:"owner_acks,omitempty"` // tool owners the user explicitly acknowledged

@@ -175,7 +175,11 @@ func describeOpen(r *rules.Rule) string {
 		}
 		s += " from " + neg + r.Source.Value
 	} else {
-		s += " from anywhere"
+		if src := summarize(r).Src; src != "any" {
+			s += " from " + src
+		} else {
+			s += " from anywhere"
+		}
 	}
 	if r.InIface != nil {
 		s += " on " + r.InIface.Value

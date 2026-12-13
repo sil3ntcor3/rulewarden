@@ -24,7 +24,7 @@ func ApplyChangeSet(base *Ruleset, cs ChangeSet) (*Ruleset, []Issue) {
 		return nil, []Issue{{Path: "", Msg: "base ruleset is missing"}}
 	}
 	out := base.Clone()
-	var issues []Issue
+	issues := out.IPSets.apply(cs.IPSets)
 	if cs.Family != "" && cs.Family != FamilyIPv4 {
 		issues = append(issues, Issue{Path: "family", Msg: fmt.Sprintf("family %q is not supported; only ipv4", cs.Family)})
 	}

@@ -1,0 +1,5 @@
+# Opt in on nft hosts using ipset. The iptables set match opens a raw socket.
+# The legacy override already grants this capability. Web remains unprivileged.
+services:
+  executor:
+    cap_add: [NET_ADMIN, NET_RAW]

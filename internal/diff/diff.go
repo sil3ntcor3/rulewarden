@@ -73,7 +73,7 @@ func (c Chain) Counts() (added, removed, modified, moved int) {
 // Rulesets diffs every chain of old and new and returns only the chains that changed, in
 // table order then chain order (old order first, then chains only in new).
 func Rulesets(old, new *rules.Ruleset) []Chain {
-	var out []Chain
+	out := IPSets(old, new)
 	tables := tableNames(old, new)
 	for _, tn := range tables {
 		ot, nt := tableOf(old, tn), tableOf(new, tn)
@@ -300,6 +300,56 @@ func chainNames(a, b *rules.Table) []string {
 				out = append(out, c.Name)
 			}
 		}
+	}
+	return out
+}
+
+// IPSets presents set membership changes alongside the rule diffs. Compare
+// unordered members in linear time, without allocating a rule LCS matrix.
+func IPSets(old, new *rules.Ruleset) []Chain {
+	var a, b rules.IPSets
+	if old != nil {
+		a = old.IPSets
+	}
+	if new != nil {
+		b = new.IPSets
+	}
+	var out []Chain
+	for _, ch := range a.ChangesTo(b) {
+		x, y := a[ch.Name], b[ch.Name]
+		d := Chain{Table: "ipset", Chain: ch.Name, Owner: rules.Owner{Kind: rules.OwnerRulewarden}, Status: ChainChanged}
+		if x.Type == "" {
+			d.Status = ChainAdded
+		}
+		if y.Type == "" {
+			d.Status = ChainRemoved
+		}
+		if x.Type != y.Type {
+			if x.Type != "" {
+				d.Lines = append(d.Lines, Line{Kind: Removed, Old: x.Type})
+			}
+			if y.Type != "" {
+				d.Lines = append(d.Lines, Line{Kind: Added, New: y.Type})
+			}
+		}
+		before, after := map[string]bool{}, map[string]bool{}
+		for _, v := range x.Members {
+			before[v] = true
+		}
+		for _, v := range y.Members {
+			after[v] = true
+		}
+		for _, v := range x.Members {
+			if !after[v] {
+				d.Lines = append(d.Lines, Line{Kind: Removed, Old: v})
+			}
+		}
+		for _, v := range y.Members {
+			if !before[v] {
+				d.Lines = append(d.Lines, Line{Kind: Added, New: v})
+			}
+		}
+		out = append(out, d)
 	}
 	return out
 }

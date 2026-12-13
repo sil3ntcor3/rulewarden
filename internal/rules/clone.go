@@ -7,7 +7,7 @@ func (rs *Ruleset) Clone() *Ruleset {
 	if rs == nil {
 		return nil
 	}
-	out := &Ruleset{Family: rs.Family, Tables: make([]*Table, len(rs.Tables))}
+	out := &Ruleset{IPSets: rs.IPSets.Clone(), Family: rs.Family, Tables: make([]*Table, len(rs.Tables))}
 	for i, t := range rs.Tables {
 		out.Tables[i] = t.Clone()
 	}

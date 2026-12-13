@@ -920,3 +920,60 @@ func TestRepairConcurrentDelete(t *testing.T) {
 		t.Error("repair.json left behind")
 	}
 }
+
+// TestIPSetIntegration runs only in the suite's throwaway network namespace.
+func TestIPSetIntegration(t *testing.T) {
+	requireRoot(t)
+	ctx := t.Context()
+	reset(t, unitBase)
+	e := newEngine(t, t.TempDir(), true)
+	e.cfg.PersistMode = PersistNone
+	if _, err := e.run.SetNames(ctx); err != nil {
+		t.Skipf("kernel lacks ipset support: %v", err)
+	}
+	sets := sampleSets()
+	cs := rules.ChangeSet{IPSets: rules.IPSets{}.ChangesTo(sets), Changes: []rules.ChainChange{
+		replace(t, live(t), "filter", "INPUT", "-m set --match-set RWSET-all src -m set ! --match-set RWSET-host dst -j DROP"),
+	}}
+	if !e.run.SetMatchReady() {
+		// A default nft-only deployment can list sets but must reject
+		// changes before staging any until the user opts into NET_RAW.
+		if _, err := e.Apply(ctx, "", "alice", cs, time.Minute); code(err) != CodeValidation || !strings.Contains(err.Error(), "NET_RAW") {
+			t.Fatalf("missing capability check: %v", err)
+		}
+		if names, err := e.run.SetNames(ctx); err != nil || strings.Contains(names, "RWSET-") || strings.Contains(names, "rwstage-") {
+			t.Fatal("created sets without NET_RAW", names, err)
+		}
+		t.Log("verified refusal without NET_RAW")
+		return
+	}
+	apply := func(ch rules.ChangeSet) *ApplyResult {
+		t.Helper()
+		res, err := e.Apply(ctx, "", "alice", ch, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	confirm := func(res *ApplyResult) {
+		t.Helper()
+		if _, err := e.Confirm(ctx, res.ApplyID, "alice"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confirm(apply(cs))
+	next := sets.Clone()
+	next["RWSET-host"] = rules.IPSet{Type: rules.AddressSet, Members: []string{"198.51.100.0/24"}}
+	edit := apply(rules.ChangeSet{IPSets: sets.ChangesTo(next)})
+	if o, err := e.Rollback(ctx, edit.ApplyID, "alice", "test"); err != nil || o.Result != "rolled_back" {
+		t.Fatal(o, err)
+	}
+	after, _, err := e.snapshot(ctx)
+	if err != nil || len(after.IPSets.ChangesTo(sets)) != 0 {
+		t.Fatal("swap rollback failed", err)
+	}
+	confirm(apply(rules.ChangeSet{IPSets: sets.ChangesTo(nil), Changes: []rules.ChainChange{replace(t, after, "filter", "INPUT")}}))
+	if names, err := e.run.SetNames(ctx); err != nil || strings.Contains(names, "RWSET-") || strings.Contains(names, "rwstage-") {
+		t.Fatal("set leaked", names, err)
+	}
+}

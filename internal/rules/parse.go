@@ -57,6 +57,9 @@ func Parse(text string) (*Ruleset, error) {
 	if p.table != nil {
 		return nil, perr(p.tableLine, "table %q is not terminated by COMMIT", p.table.Name)
 	}
+	if err := p.rs.IPSets.Validate(); err != nil {
+		return nil, perr(0, "%v", err)
+	}
 	return p.rs, nil
 }
 
@@ -74,6 +77,15 @@ func (p *docParser) line(n int, line string) error {
 		return perr(n, "control character %q is not allowed", line[i])
 	}
 	l := strings.Trim(line, " \t")
+	if strings.HasPrefix(l, setMarker) {
+		if p.rs.IPSets == nil {
+			p.rs.IPSets = IPSets{}
+		}
+		if err := p.rs.IPSets.parseLine(strings.TrimPrefix(l, setMarker)); err != nil {
+			return perr(n, "%v", err)
+		}
+		return nil
+	}
 	if l == "" || l[0] == '#' {
 		return nil
 	}
@@ -362,6 +374,16 @@ func (p *ruleParser) match() error {
 	p.opts = &p.r.Matches[len(p.r.Matches)-1].Options
 	p.spec = matchSpecs[t.text]
 	p.heuristic = p.spec == nil
+	// Leave foreign sets (including tuple matches) byte-for-byte opaque.
+	if t.text == "set" {
+		i := p.i
+		if i < len(p.toks) && isBang(p.toks[i]) {
+			i++
+		}
+		if i+1 < len(p.toks) && p.toks[i].text == "--match-set" && !ManagedSet(p.toks[i+1].text) {
+			p.heuristic = true
+		}
+	}
 	if p.heuristic {
 		p.r.Modelled = false
 	}

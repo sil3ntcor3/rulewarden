@@ -18,6 +18,8 @@ timer, so a bad rule can't permanently lock you out.
 
 - Browse the filter, nat, mangle and raw tables, including chains, policies, counters and rule order.
 - Create, edit, delete and reorder rules in a staged draft, and review a diff before applying.
+- Use named [IP sets](#ip-sets) for individual hosts, lists of IPv4 networks or groups of
+  address sets. Edit membership once to update every rule that uses the set.
 - Apply atomically with `iptables-restore`. A **backend-owned rollback timer** restores the
   previous rules if you don't confirm, even if your browser or network connection is gone.
 - Lockout protection for SSH, the UI's own port and your current source IP.
@@ -118,6 +120,59 @@ written, because Docker and ufw rebuild their own. Never run `netfilter-persiste
 package, the UI warns that changes will not survive a reboot, and the executor restores the
 last confirmed state when it starts and finds rulewarden's chains missing. Set
 `RULEWARDEN_PERSIST=none` to never write the boot file.
+
+### IP sets
+
+Build **both images from this checkout** for this unreleased feature. The executor image
+includes `ipset`. The Linux host needs kernel support for `ip_set`, `ip_set_hash_net`,
+`ip_set_list_set` and `xt_set`. Reserve `RWSET-` for rulewarden. It treats existing sets
+with matching names as its own. Keep other tools and external lists out of that namespace.
+Other set names appear read-only.
+
+On the nft backend, enable the [ipset Compose override](docker-compose.ipset.yml).
+The iptables set matcher opens a raw socket, so this grants `NET_RAW` to the executor
+only. The legacy override already grants it. On nft hosts, put the following line in
+`.env` so that future Compose commands, including recovery commands, use the same
+permissions. If you already use a custom override, keep its filename in this list too.
+
+```dotenv
+COMPOSE_FILE=docker-compose.yml:docker-compose.ipset.yml
+```
+
+Run `docker compose up -d` with the new images after setup. Keep the override enabled
+while any rules use set matches.
+
+If the host uses the `netfilter-persistent` boot file, install the host helper once from
+the checkout before using sets. The executor checks for it before accepting an apply
+that would persist set references.
+
+```bash
+sudo apt-get install -y ipset
+sudo install -m 0755 scripts/12-rulewarden-ipset /usr/share/netfilter-persistent/plugins.d/12-rulewarden-ipset
+```
+
+The helper reads the confirmed set definitions from comments in `rules.v4` and creates
+them before `15-ip4tables` restores the rules. Keep those comments when backing up or
+moving the file. A plain `iptables-save` export omits set definitions. Use rulewarden's
+export to keep them. Without boot persistence the executor can restore missing confirmed
+state on startup, leaving a gap before the container starts.
+
+1. Open **IP sets → New address set**. Name a host `laptop` and enter `192.0.2.10`, or
+   paste addresses and networks such as `198.51.100.0/24`, separated by commas or lines.
+   Save to draft.
+2. Optionally choose **New group** and select the address sets to combine. A group
+   matches any address in its member sets. An empty set matches nothing.
+3. Choose a set or group under **Source** or **Destination** in the rule editor.
+   Review the draft, apply, test access and confirm. New sets and their rules can be
+   applied together.
+4. Use **Used by** to check dependencies before editing or deleting a set. Remove
+   references before deleting. Apply changes to one already referenced set at a time,
+   separately from rule changes. This keeps the live membership switch atomic.
+
+Names are case-sensitive and up to 25 characters before the automatic `RWSET-` prefix.
+The limits are 128 sets and 8,192 total members, including group references. Only
+static IPv4 hosts and networks (`/1` through `/32`) and one level of groups are
+supported. See [ADR-0006](docs/adr/0006-ipset.md) for recovery and ownership details.
 
 ## Development
 
