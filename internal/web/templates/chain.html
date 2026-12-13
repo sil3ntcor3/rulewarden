@@ -24,7 +24,6 @@
     {{if .Locked}}<div class="notice warn">🔒 Owned by {{.Owner.Name}}: read-only until an admin unlocks {{.Owner.Name}}'s rules in Settings → Protection. <details><summary>Why?</summary>{{.Owner.Name}} manages these rules itself and rewrites them (for Docker: when containers or the daemon restart). Editing them can break {{.Owner.Name}}, and your edits would not survive its next update.</details></div>
     {{else if eq .Owner.Kind "tool"}}<div class="notice warn">🔓 {{.Owner.Name}}'s rules are unlocked. Changes here are <strong>runtime only</strong>: {{.Owner.Name}} may overwrite them and they are not restored at boot.</div>{{end}}
     {{if not ($.Can "operator")}}<p class="muted">Read-only (viewer).</p>{{end}}
-    <p class="small-screen-note notice">Use a larger screen for editing.</p>
     {{range .Issues}}<div class="errors" role="alert">{{.Path}}: {{.Msg}}</div>{{end}}
     <div class="actions">
       {{if .CanEdit}}<a class="btn primary edit-only" href="/ruleset/{{.Table}}/{{.Chain}}/rules/new">+ Add rule</a> <a class="btn edit-only" href="/templates?table={{.Table}}&amp;chain={{.Chain}}">Template</a>{{end}}
