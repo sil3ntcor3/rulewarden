@@ -7,11 +7,12 @@ firewall without SSH-ing in and typing `iptables` commands by hand. Every change
 a staged draft, a rule-level diff, validation, an atomic apply and an automatic rollback
 timer, so a bad rule can't permanently lock you out.
 
-> **Status: MVP, no release tagged yet.** Working end to end, but not yet production-hardened.
+> **Status: pre-release (0.9.x).** Working end to end, but not yet production-hardened.
 > Images are published to Docker Hub as `sil3ntcor3/rulewarden` and
-> `sil3ntcor3/rulewarden-executor`: `edge` follows `main`, and versioned tags appear once a
-> release is tagged (none has been). Try it only on a host you can reach from a console. See
-> [`docs/`](docs/) for the design and the [CHANGELOG](CHANGELOG.md) for progress.
+> `sil3ntcor3/rulewarden-executor`: each release as its version (the newest is
+> [0.9.1](https://github.com/sil3ntcor3/rulewarden/releases/tag/v0.9.1)) and as `latest`, and
+> `edge` follows `main`. Try it only on a host you can reach from a console. See
+> [`docs/`](docs/) for the design and the [CHANGELOG](CHANGELOG.md) for what each release holds.
 
 ## Features
 
@@ -59,14 +60,15 @@ You need Docker with Compose on an Ubuntu or Debian host.
 
 ### From Docker Hub
 
-No build step. `edge` is the latest commit on `main` that passed CI. No release has been
-tagged yet, so there is no `latest` image. Once a release is tagged, set `RULEWARDEN_VERSION` in
-`.env` to its version (for example `1.0.0`) instead of `edge`.
+No build step. Pin a release, both the compose files (the clone) and the images (`.env`), so an
+upgrade happens only when you change it. The example uses 0.9.1, the newest release. To run
+`edge` instead, the latest commit on `main` that passed CI, clone without `--branch` and set
+`RULEWARDEN_VERSION=edge`.
 
 ```bash
-git clone https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
+git clone --branch v0.9.1 https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
 cp .env.example .env        # then set RULEWARDEN_SECRET_KEY (openssl rand -base64 32) and RULEWARDEN_LISTEN
-sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=edge/' .env
+sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=0.9.1/' .env
 docker compose up -d
 docker compose logs web | grep setup_token
 ```
