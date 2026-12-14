@@ -2,7 +2,13 @@
 {{with .Data}}
 <h1>IP sets</h1>
 <p>Use a named host, network or group as the source or destination of a <a href="/ruleset/filter/INPUT">firewall rule</a>. Editing its members updates every rule that uses it.</p>
-{{if .Warning}}<p class="notice warn">{{.Warning}}{{if .Editable}} You can prepare a draft while this is being resolved.{{end}}</p>{{end}}
+{{if .SetupWarning}}
+<p class="notice warn">
+  {{.SetupWarning}}{{if .Editable}} You can prepare a draft while this is being resolved.{{end}}
+  <a href="https://github.com/sil3ntcor3/rulewarden/blob/main/README.md#ip-sets" target="_blank" rel="noopener noreferrer">IP set setup instructions (GitHub)</a>
+</p>
+{{end}}
+{{if .DraftConflict}}<p class="notice warn">Your draft is out of date. Rebase it on the <a href="/draft">Draft page</a> before editing sets.</p>{{end}}
 {{if .Error}}<p class="errors" role="alert">{{.Error}}</p>{{end}}
 {{if .Editable}}
 {{if .Kind}}

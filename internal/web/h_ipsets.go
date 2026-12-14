@@ -21,7 +21,8 @@ type setsPage struct {
 	Editable, Editing      bool
 	Name, Kind, Hash, Text string
 	Selected               []string
-	Error, Warning         string
+	Error, SetupWarning    string
+	DraftConflict          bool
 }
 
 func setUses(rs *rules.Ruleset) map[string][]string {
@@ -60,7 +61,7 @@ func (s *Server) ipsets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	operator := sc.Role.AtLeast(auth.RoleOperator)
-	p := setsPage{Foreign: ls.Snapshot.ForeignSets, Warning: ls.Snapshot.IPSetError}
+	p := setsPage{Foreign: ls.Snapshot.ForeignSets, SetupWarning: ls.Snapshot.IPSetError}
 	view := ls.RS
 	if operator && ls.Status.Pending == nil {
 		p.Editable = !ls.Status.ReadOnly
@@ -69,7 +70,7 @@ func (s *Server) ipsets(w http.ResponseWriter, r *http.Request) {
 		for _, is := range issues {
 			if strings.HasPrefix(is.Path, "conflict:ipset/") {
 				p.Editable = false
-				p.Warning = "Your draft is out of date. Rebase it on the Draft page before editing sets."
+				p.DraftConflict = true
 			}
 		}
 	}

@@ -237,6 +237,8 @@ Pin the same release version as the clone, so an upgrade happens only when you c
 For `edge`, which follows `main` including changes not yet released, set `edge` instead. From
 source, build the two images as in the README, set `RULEWARDEN_VERSION=dev`, and carry on below.
 Every later `docker compose` command reads `RULEWARDEN_VERSION` from `.env`, so keep it set.
+For IP sets, [choose a build with the feature and configure the host](../README.md#ip-sets)
+before starting the stack. The 0.9.1 example predates IP sets.
 
 ```bash
 docker compose up -d
@@ -307,7 +309,7 @@ an error.
   list sets. The legacy override includes it. When using netfilter-persistent, install
   `ipset` and the `12-rulewarden-ipset` plugin on the host, including on a replacement
   host during recovery. Follow the [IP set setup guide](../README.md#ip-sets).
-  Keep the overlay and plugin in place until all set references are removed.
+  Keep the overlay and plugin in place while any managed sets remain.
 - A bad value in `RULEWARDEN_FOREIGN_EDITS`, `RULEWARDEN_PERSIST`,
   `RULEWARDEN_EXTRA_TOOL_PREFIXES`, `RULEWARDEN_MIN_TIMER` or `RULEWARDEN_MAX_TIMER` stops
   the executor from serving, with a log line naming the variable. It still rolls back a
@@ -321,6 +323,61 @@ an error.
 
 Run the checks in §7. At least confirm that both containers are `healthy` and that
 `/healthz` answers `ok`.
+
+### 4.6 Verify IP set persistence
+
+Use these checks on a host that boots with `netfilter-persistent`. For
+`RULEWARDEN_PERSIST=none`, use just the [runtime checks](../README.md#3-apply-the-configuration-and-verify).
+
+**Check the host and the executor.** Run these commands from the deployment directory.
+
+```bash
+systemctl is-enabled netfilter-persistent
+sudo test -x /usr/sbin/ipset && echo "Host ipset is executable"
+sudo run-parts --test /usr/share/netfilter-persistent/plugins.d
+sudo cmp scripts/12-rulewarden-ipset /usr/share/netfilter-persistent/plugins.d/12-rulewarden-ipset
+docker compose exec -T executor test -x /host/usr/share/netfilter-persistent/plugins.d/12-rulewarden-ipset
+docker compose exec -T executor rulewarden-executor status
+```
+
+Expect `enabled`. [`run-parts --test`](https://manpages.debian.org/trixie/debianutils/run-parts.8.en.html)
+lists executable plugins without running them. Check that `12-rulewarden-ipset` comes before
+`15-ip4tables`. Both `cmp` and the container's `test` should exit successfully without output.
+Expect `persist_detected` to be true. If only the container check fails, check the
+`/usr/share/netfilter-persistent:/host/usr/share/netfilter-persistent:ro` mount in
+`docker-compose.yml` and recreate the executor after resolving any pending apply.
+
+**Check a confirmed set.** Use an existing address set and one of its members in place of
+`RWSET-laptop` and `192.0.2.10`. On a test host you can create `laptop` with just that
+address and no firewall rule. Review the draft for unrelated edits, apply, test access
+and confirm. A draft alone does not write the boot file.
+
+```bash
+sudo grep -F ' RWSET-laptop ' /etc/iptables/rules.v4
+sudo ipset test RWSET-laptop 192.0.2.10
+```
+
+Look for both `# rulewarden-ipset create` and `# rulewarden-ipset add` records, a successful
+membership test and an **intact** boot file in **Settings → Persistence**. If records are
+missing, check the executor log and review any manual edits to the file before using
+**Rewrite the boot file from the last confirmed state**. Never run
+`netfilter-persistent save` or `reload` to test this on a Docker host.
+
+**After the next planned reboot**, with console access available, check the current boot
+and repeat the membership test.
+
+```bash
+sudo journalctl -b -u netfilter-persistent --no-pager
+sudo ipset test RWSET-laptop 192.0.2.10
+docker compose logs --timestamps executor | grep -E 'start-up restore|restored the last confirmed state'
+docker compose exec -T executor rulewarden-executor status
+```
+
+Check that the boot service completed without errors, membership still matches,
+`persist_file` is `intact` and **Drift** shows no unexpected changes. The log filter should
+find no restore messages from this boot. If the executor recovered the last confirmed
+state, investigate the boot service even if the set is present.
+If you created a temporary set, remove it through **IP sets**, review, apply and confirm.
 
 ## 5. Upgrade
 
@@ -359,7 +416,8 @@ one.
    git checkout vX.Y.Z -- docker-compose.yml docker-compose.legacy.yml
    ```
 
-   For IP sets, also refresh `docker-compose.ipset.yml` and the installed boot helper.
+   For IP sets, follow [§5.2](#52-enable-ip-sets-on-an-existing-installation) to refresh
+   the override and the installed boot helper before starting the new images.
    For `edge`, run `git pull` instead. Check `git diff` for changes you need to repeat in your
    `docker-compose.override.yml`. Then:
 
@@ -404,6 +462,37 @@ If step 2 had to be a volume copy (the install had no `backup` command), roll ba
 the stack, putting the copied `rulewarden_web-data` and `rulewarden_executor-state` volumes
 back, setting the old `RULEWARDEN_VERSION` and compose files as above, and running
 `docker compose up -d`. There is no restore command in that case.
+
+### 5.2 Enable IP sets on an existing installation
+
+1. From your current Compose directory, run `docker compose exec executor rulewarden-executor status`.
+   Note `backend`, `persist_mode` and `persist_detected`. Resolve any pending apply and
+   [back up the installation](#6-backup-and-restore). Keep your existing `.env`, secret key,
+   project name, volumes and custom overrides.
+2. **If the IP sets page is already available** and both images match, keep your current
+   version. Check for `docker-compose.ipset.yml` and `scripts/12-rulewarden-ipset` in that
+   version's checkout. Copy any missing files from the same revision, preserving their paths.
+3. **If upgrading from an older build**, select a [version with IP sets](../README.md#ip-sets).
+   Before refreshing files, check `git status --short` and preserve local edits to the
+   files below. For a tagged release, replace `vX.Y.Z` with the selected tag. For `edge`,
+   use `origin/main` in place of `vX.Y.Z` after verifying the build has been published.
+
+   ```bash
+   git fetch --tags origin main
+   git checkout vX.Y.Z -- docker-compose.yml docker-compose.legacy.yml \
+     docker-compose.ipset.yml scripts/12-rulewarden-ipset
+   ```
+
+   Set `RULEWARDEN_VERSION` in your existing `.env` to the release number without `v`
+   or to `edge`, then run `docker compose pull web executor`. For source builds, check
+   out the full revision, run both [build commands](../README.md#from-source) and keep
+   `RULEWARDEN_VERSION=dev` in your existing `.env`.
+4. [Configure set matching](../README.md#1-enable-set-matching) for your backend and
+   [install or update the boot plugin](../README.md#2-install-the-boot-plugin) on hosts
+   using `netfilter-persistent`. Updating the checkout leaves the installed copy unchanged.
+5. [Apply the configuration and check the executor](../README.md#3-apply-the-configuration-and-verify).
+   Open **IP sets** to check for [remaining warnings](../README.md#troubleshoot-ip-set-warnings).
+   On hosts with boot persistence, [verify the plugin and saved sets](#46-verify-ip-set-persistence).
 
 ## 6. Backup and restore
 

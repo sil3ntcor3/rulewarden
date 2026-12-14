@@ -64,8 +64,8 @@ You need Docker with Compose on an Ubuntu or Debian host.
 
 No build step. Pin a release, both the compose files (the clone) and the images (`.env`), so an
 upgrade happens only when you change it. The example uses 0.9.1, the newest release. To run
-`edge` instead, the latest commit on `main` that passed CI, clone without `--branch` and set
-`RULEWARDEN_VERSION=edge`.
+`edge` instead, omit `--branch v0.9.1` and replace `0.9.1` with `edge` in the `sed` command.
+The 0.9.1 example predates [IP sets](#ip-sets).
 
 ```bash
 git clone --branch v0.9.1 https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
@@ -123,39 +123,88 @@ last confirmed state when it starts and finds rulewarden's chains missing. Set
 
 ### IP sets
 
-Build **both images from this checkout** for this unreleased feature. The executor image
-includes `ipset`. The Linux host needs kernel support for `ip_set`, `ip_set_hash_net`,
-`ip_set_list_set` and `xt_set`. Reserve `RWSET-` for rulewarden. It treats existing sets
-with matching names as its own. Keep other tools and external lists out of that namespace.
-Other set names appear read-only.
+**Already see the IP sets page?** You can keep your current images and follow steps 1–3
+below. Operators can save a draft while resolving [setup warnings](#troubleshoot-ip-set-warnings).
+If you're upgrading from an older build or missing files, follow the
+[existing installation steps](docs/operations-runbook.md#52-enable-ip-sets-on-an-existing-installation).
 
-On the nft backend, enable the [ipset Compose override](docker-compose.ipset.yml).
-The iptables set matcher opens a raw socket, so this grants `NET_RAW` to the executor
-only. The legacy override already grants it. On nft hosts, put the following line in
-`.env` so that future Compose commands, including recovery commands, use the same
-permissions. If you already use a custom override, keep its filename in this list too.
+For a new install, use [Docker Hub's `edge` images](#from-docker-hub), a
+[tagged release](CHANGELOG.md) that lists IP sets, or a [source build](#from-source).
+Match both images, the Compose files and the boot helper to the same version.
+The executor includes `ipset`. The host kernel must support
+`ip_set`, `ip_set_hash_net`, `ip_set_list_set` and `xt_set`.
+
+Run these commands on the **Linux host**, from the directory containing `.env` and
+`docker-compose.yml`. On a running installation, check the backend and persistence
+settings first with `docker compose exec executor rulewarden-executor status`.
+
+#### 1. Enable set matching
+
+On **nft**, the iptables set matcher opens a raw socket. Add the
+[ipset override](docker-compose.ipset.yml) to `.env` to give only the executor
+`NET_RAW`. Use this line if you have no other overrides.
 
 ```dotenv
 COMPOSE_FILE=docker-compose.yml:docker-compose.ipset.yml
 ```
 
-Run `docker compose up -d` with the new images after setup. Keep the override enabled
-while any rules use set matches.
+If you use other [Compose files](https://docs.docker.com/compose/how-tos/environment-variables/envvars/#compose_file),
+keep them in the same list, including any previously automatic `docker-compose.override.yml`.
+Include the ipset file in commands that pass explicit `-f` flags too. On **legacy**,
+use the [legacy override](docs/operations-runbook.md#44-host-settings-in-env), which
+already grants `NET_RAW`. Keep the appropriate override enabled while you have managed sets.
 
-If the host uses the `netfilter-persistent` boot file, install the host helper once from
-the checkout before using sets. The executor checks for it before accepting an apply
-that would persist set references.
+#### 2. Install the boot plugin
+
+This step is required when the host loads rules through `netfilter-persistent` on either
+backend. If `persist_mode` is `none`, skip it. If you want boot persistence and
+`persist_detected` is false, first follow [Persistence across reboots](#persistence-across-reboots),
+including the check for conflicts with ufw. Then install the host package and helper.
 
 ```bash
 sudo apt-get install -y ipset
 sudo install -m 0755 scripts/12-rulewarden-ipset /usr/share/netfilter-persistent/plugins.d/12-rulewarden-ipset
 ```
 
-The helper reads the confirmed set definitions from comments in `rules.v4` and creates
-them before `15-ip4tables` restores the rules. Keep those comments when backing up or
-moving the file. A plain `iptables-save` export omits set definitions. Use rulewarden's
-export to keep them. Without boot persistence the executor can restore missing confirmed
-state on startup, leaving a gap before the container starts.
+The [boot plugin](scripts/12-rulewarden-ipset) creates the sets from comments in
+`/etc/iptables/rules.v4` before `15-ip4tables` restores rules that reference them.
+Use rulewarden's export to preserve these comments. A plain `iptables-save` omits them.
+Without boot persistence, the executor can restore missing confirmed state on startup,
+leaving a gap before the container starts.
+
+#### 3. Apply the configuration and verify
+
+Confirm or roll back any pending apply first. [Compose up](https://docs.docker.com/reference/cli/docker/compose/up/)
+recreates the executor when its permissions change. A [restart](https://docs.docker.com/reference/cli/docker/compose/restart/)
+alone keeps the old configuration.
+
+```bash
+docker compose config --quiet
+docker compose up -d
+docker compose ps
+docker inspect --format '{{json .HostConfig.CapAdd}}' "$(docker compose ps -q executor)"
+docker compose exec -T executor grep '^CapEff:' /proc/1/status
+docker compose exec -T executor ipset list -name
+```
+
+Wait for both services to be healthy. Expect `NET_ADMIN` and `NET_RAW` on the executor.
+With the supplied overrides those two effective capabilities give `CapEff: 0000000000003000`.
+An empty set list is normal on a new host. Reload **IP sets** and check that the setup
+warnings have cleared. For boot persistence,
+[verify the plugin and a confirmed set across a reboot](docs/operations-runbook.md#46-verify-ip-set-persistence).
+
+#### Troubleshoot IP set warnings
+
+| Warning | What to check |
+| --- | --- |
+| **IP set matches need NET_RAW** | Listing sets can succeed without this capability. Check the active backend, `COMPOSE_FILE` and any `-f` flags in [step 1](#1-enable-set-matching). After resolving any pending apply, run `docker compose up -d --force-recreate executor` and repeat the checks in step 3. |
+| **Install the 12-rulewarden-ipset boot plugin** | Repeat [step 2](#2-install-the-boot-plugin) on the host. Check the filename, executable permission and [executor mount](docs/operations-runbook.md#46-verify-ip-set-persistence). Installing `ipset` alone leaves the plugin missing. |
+| **Cannot list IP sets** | Run `docker compose exec -T executor ipset list -name` to see the error. For a missing executable, check the executor image version. For a kernel error, check the host's ipset module support and `docker compose logs executor`. |
+
+#### Manage hosts and groups
+
+Reserve `RWSET-` for rulewarden. It treats existing sets with matching names as its own.
+Keep other tools and external lists out of that namespace. Other set names appear read-only.
 
 1. Open **IP sets → New address set**. Name a host `laptop` and enter `192.0.2.10`, or
    paste addresses and networks such as `198.51.100.0/24`, separated by commas or lines.

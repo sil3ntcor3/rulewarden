@@ -10,6 +10,33 @@ import (
 	"github.com/sil3ntcor3/rulewarden/internal/rules"
 )
 
+func TestIPSetSetupLink(t *testing.T) {
+	s, err := New(Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const link = `href="https://github.com/sil3ntcor3/rulewarden/blob/main/README.md#ip-sets"`
+	for _, p := range []setsPage{
+		{},
+		{DraftConflict: true},
+		{SetupWarning: "Missing NET_RAW", Editable: true},
+		{SetupWarning: "Missing boot plugin"},
+		{SetupWarning: "Missing NET_RAW and boot plugin", DraftConflict: true},
+	} {
+		var body strings.Builder
+		if err := s.pages["ipsets"].ExecuteTemplate(&body, "content", pageData{Data: p}); err != nil {
+			t.Fatal(err)
+		}
+		html := body.String()
+		if strings.Contains(html, link) != (p.SetupWarning != "") ||
+			!strings.Contains(html, p.SetupWarning) ||
+			strings.Contains(html, "Your draft is out of date") != p.DraftConflict ||
+			strings.Contains(html, "You can prepare a draft") != (p.Editable && p.SetupWarning != "") {
+			t.Errorf("unexpected warnings for %+v: %s", p, excerpt(html))
+		}
+	}
+}
+
 func TestIPSetDraftFlow(t *testing.T) {
 	h := newHarness(t)
 	h.setup()
