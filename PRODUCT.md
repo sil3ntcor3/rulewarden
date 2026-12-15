@@ -149,8 +149,8 @@ records intent only in v1; a shared team draft is deferred past v1.
 
 In-repo and real:
 
-- Working software, end to end, released as **0.9.x** — pinned Docker Hub images (newest
-  `v0.9.1`), plus `edge` and `latest`. Status: pre-release, not yet production-hardened.
+- Working software, end to end, released as **1.0.0** — pinned Docker Hub images (newest
+  `v1.0.0`), plus `edge` and `latest`. Status: first stable release.
 - Full design record: `docs/architecture.md`, ADRs `docs/adr/0001`–`0005`,
   `docs/threat-model.md`, `docs/security-review.md`, `docs/scope-and-test-plan.md`,
   `docs/operations-runbook.md`.
