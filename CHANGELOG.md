@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-15
+
+First stable release.
+
 ### Added
 
 - Named IPv4 hosts, networks and groups through **IP sets**, with source and destination
@@ -25,6 +29,11 @@ All notable changes to this project are documented here. The format follows
   `nft.table_added` and `nft.table_removed`. The newest 200 changes are kept.
 - `GET /readyz`: 200 `ready` only while the database and the executor answer, otherwise 503. The
   container healthcheck stays on `/healthz`.
+
+### Changed
+
+- The ruleset chain page no longer shows a "Use a larger screen for editing" notice on narrow
+  screens.
 
 ## [0.9.1] - 2026-12-12
 
@@ -240,6 +249,7 @@ before creating the GitHub release and its SBOM assets; see 0.9.1.
   ran an earlier build and already shows that drift, adopt it once on that chain (Drift →
   Adopt), or confirm any new version that touches the chain.
 
-[Unreleased]: https://github.com/sil3ntcor3/rulewarden/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/sil3ntcor3/rulewarden/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/sil3ntcor3/rulewarden/compare/v0.9.1...v1.0.0
 [0.9.1]: https://github.com/sil3ntcor3/rulewarden/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/sil3ntcor3/rulewarden/tree/v0.9.0

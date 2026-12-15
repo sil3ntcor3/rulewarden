@@ -218,7 +218,7 @@ From Docker Hub, with no build step. Clone the release you will run, so the comp
 its images (for `edge`, clone without `--branch`):
 
 ```bash
-git clone --branch v0.9.1 https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
+git clone --branch v1.0.0 https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
 ```
 
 ```bash
@@ -230,7 +230,7 @@ Edit `.env`: set `RULEWARDEN_SECRET_KEY` (generate it with `openssl rand -base64
 `0.0.0.0:9473` listens on every network). Then pick the image tag:
 
 ```bash
-sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=0.9.1/' .env
+sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=1.0.0/' .env
 ```
 
 Pin the same release version as the clone, so an upgrade happens only when you change it (§5).
@@ -238,7 +238,7 @@ For `edge`, which follows `main` including changes not yet released, set `edge` 
 source, build the two images as in the README, set `RULEWARDEN_VERSION=dev`, and carry on below.
 Every later `docker compose` command reads `RULEWARDEN_VERSION` from `.env`, so keep it set.
 For IP sets, [choose a build with the feature and configure the host](../README.md#ip-sets)
-before starting the stack. The 0.9.1 example predates IP sets.
+before starting the stack.
 
 ```bash
 docker compose up -d

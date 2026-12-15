@@ -7,10 +7,10 @@ firewall without SSH-ing in and typing `iptables` commands by hand. Every change
 a staged draft, a rule-level diff, validation, an atomic apply and an automatic rollback
 timer, so a bad rule can't permanently lock you out.
 
-> **Status: pre-release (0.9.x).** Working end to end, but not yet production-hardened.
+> **Status: 1.0.0 — first stable release.** Working end to end.
 > Images are published to Docker Hub as `sil3ntcor3/rulewarden` and
 > `sil3ntcor3/rulewarden-executor`: each release as its version (the newest is
-> [0.9.1](https://github.com/sil3ntcor3/rulewarden/releases/tag/v0.9.1)) and as `latest`, and
+> [1.0.0](https://github.com/sil3ntcor3/rulewarden/releases/tag/v1.0.0)) and as `latest`, and
 > `edge` follows `main`. Try it only on a host you can reach from a console. See
 > [`docs/`](docs/) for the design and the [CHANGELOG](CHANGELOG.md) for what each release holds.
 
@@ -63,14 +63,13 @@ You need Docker with Compose on an Ubuntu or Debian host.
 ### From Docker Hub
 
 No build step. Pin a release, both the compose files (the clone) and the images (`.env`), so an
-upgrade happens only when you change it. The example uses 0.9.1, the newest release. To run
-`edge` instead, omit `--branch v0.9.1` and replace `0.9.1` with `edge` in the `sed` command.
-The 0.9.1 example predates [IP sets](#ip-sets).
+upgrade happens only when you change it. The example uses 1.0.0, the newest release. To run
+`edge` instead, omit `--branch v1.0.0` and replace `1.0.0` with `edge` in the `sed` command.
 
 ```bash
-git clone --branch v0.9.1 https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
+git clone --branch v1.0.0 https://github.com/sil3ntcor3/rulewarden.git && cd rulewarden
 cp .env.example .env        # then set RULEWARDEN_SECRET_KEY (openssl rand -base64 32) and RULEWARDEN_LISTEN
-sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=0.9.1/' .env
+sed -i 's/^RULEWARDEN_VERSION=.*/RULEWARDEN_VERSION=1.0.0/' .env
 docker compose up -d
 docker compose logs web | grep setup_token
 ```
